@@ -206,7 +206,6 @@
             <span class="k">{{ t('x.al_title') }}</span>
             <span class="v num al-sum" :class="alignIsSet() ? 'c-o5' : 'c-g5'">{{ alignSummary() }}</span>
           </div>
-          <div class="mo-note cap">{{ t('x.al_note') }}</div>
           <LBtn class="mo-b1" :label="t('x.al_go')" tone="o3" shape="pl" dot @press="goAlign" />
           <LBtn class="mo-b2" :label="t('x.al_reset')" tone="g2" shape="pr" sound="cancel" :disabled="!alignIsSet()" @press="resetAlignAsk" />
         </template>

@@ -56,7 +56,8 @@ const props = withDefaults(defineProps<{
   scanEvery: 0,
   cards: () => [],
   standby: false,
-  hud: 'tr',
+  // top left: the engineering pages lay their controls over the right of a full-width view
+  hud: 'tl',
 })
 /* hand: true while the view is turned or zoomed by hand, so a page hides what it projects with
    its own camera (leaders, datum marks) */
