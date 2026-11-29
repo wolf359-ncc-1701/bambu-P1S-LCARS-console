@@ -72,7 +72,7 @@
     <!-- ===== injector ===== -->
     <div class="hd inj-h stg" data-o="2">
       <div class="nm">{{ t('x.injector') }}</div>
-      <div class="fn"><template v-if="!same(t('x.injector_fn'), t('x.injector'))">{{ t('x.injector_fn') }} • </template><span v-if="cold" class="c-o4">{{ t('x.core_cold') }}</span></div>
+      <div v-if="!same(t('x.injector_fn'), t('x.injector'))" class="fn">{{ t('x.injector_fn') }}</div>
     </div>
     <LBtn class="inj-b b1 stg" data-o="3" :label="t('x.retract')" tone="g3" shape="pl" :disabled="cold" @press="extrude(-10)" />
     <LBtn class="inj-b b2 stg" data-o="3" :label="t('x.extrude')" tone="o3" shape="pr" :disabled="cold" @press="extrude(10)" />

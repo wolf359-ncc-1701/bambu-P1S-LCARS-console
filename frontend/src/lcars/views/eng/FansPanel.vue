@@ -26,7 +26,6 @@
 
     <div v-for="(r, i) in rowsWithAnchors" :key="r.type" class="row stg" data-o="2" :style="{ top: `${ROW_Y[i]}px` }">
       <div class="nm">{{ t(r.name) }}</div>
-      <div class="ds">{{ t(r.desc) }}</div>
       <div class="pct num" :class="r.pct > 0 ? 'c-c4' : 'c-g5'">{{ r.pct }}<span class="u">%</span></div>
       <LSlider class="sl" :value="r.pct" :target="r.pct" :max="100" :step="10" :n="10" :w="150 + stage.wing" :h="24" color="var(--c3)" hot="var(--c4)" unit="%" :aria="t(r.name)" @commit="setFan(r.type, $event)" />
       <LBtn class="tg" slop="2 0 2 0" :label="r.pct > 0 ? t('x.off') : t('x.on')" :tone="r.pct > 0 ? 'g2' : 'c3'" shape="pr" @press="setFan(r.type, r.pct > 0 ? 0 : 100)" />

@@ -14,12 +14,10 @@
         <div class="r-pct num">{{ cur.pct }}<span class="r-u">%</span></div>
         <div v-if="!zh" class="r-f">{{ t('x.warp') }} {{ cur.factor }}</div>
       </div>
-      <div class="tag cap">{{ t('x.simulated') }}</div>
       <div class="legend cap"><span class="sw hot"></span>{{ t('x.flow_hot') }} <span class="sw cold"></span>{{ t('x.flow_cold') }}</div>
     </div>
 
     <div class="mid stg" data-o="2">
-      <div class="q-tag cap">{{ t('x.qualitative') }}</div>
       <div v-for="m in meters" :key="m.key" class="meter">
         <div class="m-n">{{ t(m.key) }}</div>
         <LSeg :value="m.v" :max="1" :n="10" :w="midW" :h="14" :color="m.color" />
@@ -45,8 +43,8 @@
         @press="pick(w.level)"
       />
       <span v-for="(w, i) in RUNGS" v-show="w.level === live" :key="`l${w.level}`" class="live" :style="{ top: `${i * 52 + 18}px` }">{{ t('x.live') }}</span>
-      <div class="status cap" :class="{ 'c-o4': !active || sel !== live }">
-        {{ !active ? t('x.speed_idle_s') : sel !== live ? t('x.preview') : t('x.live_engaged') }}
+      <div v-if="active" class="status cap" :class="{ 'c-o4': sel !== live }">
+        {{ sel !== live ? t('x.preview') : t('x.live_engaged') }}
       </div>
     </div>
   </div>
