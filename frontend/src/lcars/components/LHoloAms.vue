@@ -4,14 +4,16 @@
        works. The page keeps the slot cards (tap targets) under it. -->
   <div class="ha" :style="{ width: `${w}px`, height: `${h}px` }">
     <canvas ref="cv" class="ha-cv" :style="{ width: `${w}px`, height: `${h}px` }" />
+    <LHoloHud v-if="holo.orbit" :ui="holo.orbit.ui" corner="tr" @home="holo.orbit.home()" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import LHoloHud from './LHoloHud.vue'
 import type { Cam } from '../plant3d'
 import { hexToRgb, type GroupStyle } from '../holo/gl'
-import { AH, buildAms, spoolC, type HoloSlot } from '../holo/ams'
+import { AH, FAN_C, ROLLER_Y, ROLLER_Z, SPOOL_X, buildAms, spoolC, type HoloSlot } from '../holo/ams'
 import { X, Z } from '../holo/mesh'
 import { TAU, legible, mix, useHolo, type HoloFrame, type HoloOut } from '../holo/useHolo'
 
@@ -42,7 +44,7 @@ const render = ({ step, P }: HoloFrame): HoloOut => {
     housing: { color: P.c3, alpha: .75 },
     manifold: { color: props.slots.some(s => s.active) ? P.o4 : P.c4, alpha: .9 },
     dryer: { color: P.o3, alpha: props.drying ? .9 : 0 },
-    dryerFan: { color: P.o4, alpha: props.drying ? .9 : 0, spin: { pivot: [150, -90, 16], axis: Z, angle: fan || 1e-6 } },
+    dryerFan: { color: P.o4, alpha: props.drying ? .9 : 0, spin: { pivot: FAN_C, axis: Z, angle: fan || 1e-6 } },
   }
   props.slots.forEach((s, k) => {
     const col = s.loaded ? legible(P, hexToRgb(s.color)) : P.g3
@@ -53,6 +55,8 @@ const render = ({ step, P }: HoloFrame): HoloOut => {
       spin: s.active ? { pivot: spoolC(k), axis: X, angle: spin || 1e-6 } : undefined,
     }
     groups[`fil${k}`] = { color: col, alpha: s.loaded ? (s.remain < 0 ? .45 : .9) : 0, spin: s.active ? { pivot: spoolC(k), axis: X, angle: spin || 1e-6 } : undefined }
+    // the front roller turns against the spool (rim speed ratio exaggerated a little)
+    groups[`roller${k}`] = { color: s.active ? P.o4 : P.c3, alpha: .8, spin: s.active ? { pivot: [SPOOL_X[k], ROLLER_Y, ROLLER_Z], axis: X, angle: -(spin * 3) || 1e-6 } : undefined }
     groups[`feeder${k}`] = { color: s.active ? P.o4 : P.c3, alpha: .8 }
     groups[`tube${k}`] = s.active
       ? { color: P.o4, alpha: 1, reveal: flow * 1.1 }
@@ -64,7 +68,7 @@ const render = ({ step, P }: HoloFrame): HoloOut => {
   return { cam, groups, center: [0, 0, AH / 2], fog: 260 }
 }
 
-useHolo({
+const holo = useHolo({
   canvas: cv,
   size: () => ({ w: props.w, h: props.h }),
   deps: () => [props.slots, props.drying, props.sway, props.w, props.h],

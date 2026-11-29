@@ -15,8 +15,9 @@
       :focus="['heater', 'frame', 'glass']"
       :scan-every="9000"
       @fallback="holo = false"
+      @hand="hand = $event"
     />
-    <svg class="view stg" data-o="1" width="532" height="238" viewBox="0 0 532 238" aria-hidden="true">
+    <svg class="view stg" :class="{ hand }" data-o="1" width="532" height="238" viewBox="0 0 532 238" aria-hidden="true">
       <LPrinter3D v-if="!holo" :cam="cam" :heater="heaterSys" :core="systems.core" :pad="systems.pad" :show="SHOW" :bed-z="40" />
       <path :d="`M${a.heater[0].toFixed(1)} ${a.heater[1].toFixed(1)} H${216 + stage.wing / 2} V28 H${226 + stage.wing / 2}`" fill="none" stroke-width="1.4" :data-sys="heaterSys" class="ld" />
       <circle :cx="a.heater[0]" :cy="a.heater[1]" r="3.5" :data-sys="heaterSys" fill="currentColor" />
@@ -121,6 +122,8 @@ const { t } = useI18n()
 const router = useRouter()
 const { systems } = usePlant()
 const holo = ref(holoSupported())
+// the hologram is turned or zoomed by hand: the leaders drawn with the page camera step aside
+const hand = ref(false)
 const { cam, dispose } = useCamera('iso', 108, 118, 1)
 const now = ref(Date.now())
 const a = computed(() => anchors(cam.value, { x: 128, y: 128 }, 40))
@@ -222,6 +225,9 @@ onBeforeUnmount(() => {
 .view { margin-left: calc(var(--xw, 0px) / 2); }
 .unset, .stat, .modes, .subs, .body { margin-left: var(--xw, 0px); }
 .view { position: absolute; left: 0; top: 0; }
+svg.view { pointer-events: none; }
+svg.view > *, svg.view g > * { transition: opacity .15s steps(2, end); }
+svg.view.hand > *, svg.view.hand g > * { opacity: 0 !important; }
 .ld, circle[data-sys] { stroke: currentColor; opacity: 1; }
 .lab { font: 600 12px var(--lfont); fill: var(--g5); }
 .nm { font-size: 14px; line-height: 16px; font-weight: 600; color: var(--ft); }

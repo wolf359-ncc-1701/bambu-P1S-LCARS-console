@@ -8,11 +8,13 @@
       <span class="hf-br" />{{ layerLabel }}
     </div>
     <div v-if="caption" class="hf-cap">{{ caption }}</div>
+    <LHoloHud v-if="holo.orbit" :ui="holo.orbit.ui" corner="br" @home="holo.orbit.home()" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import LHoloHud from './LHoloHud.vue'
 import type { Cam } from '../plant3d'
 import { hexToRgb, type GroupStyle } from '../holo/gl'
 import { LH, SLOTS, buildFdm, pathAt } from '../holo/fdm'
@@ -61,18 +63,26 @@ const render = ({ step, P, reveal }: HoloFrame): HoloOut => {
     const ageS = age === 0 ? 0 : ((age - 1) + k) * T / 1000
     const hot = 1 - Math.min(1, ageS / COOL_S)
     const color = props.heat ? heatColor(P, hot) : mix(fil, P.o5, age === 0 ? .55 : hot * .35)
-    groups[`L${s}`] = {
+    // infill direction alternates with the layer's parity; the other direction stays hidden
+    const odd = m % 2 !== 0
+    const st: GroupStyle = {
       color,
       alpha: (1 - age / SLOTS * .75) * reveal,
       off: [0, 0, dz],
       // the layer being laid shows only the bead behind the nozzle
       reveal: age === 0 ? k : 1.05,
     }
+    const hid: GroupStyle = { ...st, alpha: 0 }
+    groups[`L${s}`] = odd ? hid : st
+    groups[`L${s}~rib`] = odd ? hid : st
+    groups[`L${s}~b`] = odd ? st : hid
+    groups[`L${s}~rib~b`] = odd ? st : hid
   }
-  const at = pathAt(k)
+  const at = pathAt(k, n % 2 !== 0)
   const off: [number, number, number] = [at[0], at[1], 0]
   groups.nozzle = { color: P.o4, alpha: 1, off }
   groups.block = { color: props.running ? P.o3 : P.g4, alpha: .95, off }
+  groups.duct = { color: P.c3, alpha: .55, off }
   groups.sink = { color: P.c3, alpha: .8, off }
   groups.melt = { color: P.o5, alpha: props.running ? 1 : 0, off }
   groups.grid = { color: P.c2, alpha: .5 }
@@ -80,7 +90,7 @@ const render = ({ step, P, reveal }: HoloFrame): HoloOut => {
   return { cam, groups, center: [0, 0, -4], fog: 60 }
 }
 
-useHolo({
+const holo = useHolo({
   canvas: cv,
   size: () => ({ w: props.w, h: props.h }),
   deps: () => [props.rate, props.running, props.heat, props.color, props.w, props.h, props.yaw],
@@ -101,6 +111,7 @@ useHolo({
 .hf { position: relative; overflow: hidden; background: #000; }
 .hf-cv { position: absolute; left: 0; top: 0; }
 .lcars[data-tier=high] .hf-cv { filter: drop-shadow(0 0 2px rgba(255, 151, 123, .45)); }
+.hf-layer, .hf-cap { pointer-events: none; }
 .hf-layer { position: absolute; right: 6px; top: 44%; font-size: 12px; color: var(--g5); display: flex; align-items: center; gap: 4px; }
 .hf-br { display: inline-block; width: 5px; height: 12px; border: 1.4px solid var(--g5); border-left: 0; }
 .hf-cap { position: absolute; left: 6px; bottom: 4px; font-size: 13px; color: var(--g6); }

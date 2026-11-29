@@ -14,8 +14,9 @@
       :states="{ core: systems.core, pad: systems.pad }"
       :focus="['partFan', 'auxFan', 'chFan', 'head']"
       @fallback="holo = false"
+      @hand="hand = $event"
     />
-    <svg class="view stg" data-o="1" width="532" height="238" viewBox="0 0 532 238" aria-hidden="true">
+    <svg class="view stg" :class="{ hand }" data-o="1" width="532" height="238" viewBox="0 0 532 238" aria-hidden="true">
       <LPrinter3D v-if="!holo" :cam="cam" :fans="pcts" :core="systems.core" :pad="systems.pad" :show="{ fans: true, walls: true }" :bed-z="40" />
       <g fill="none" stroke-width="1.2">
         <path v-for="(r, i) in rowsWithAnchors" :key="r.type" :d="r.leader" :data-sys="r.pct > 0 ? 'nominal' : 'standby'" :class="`ld${i}`" />
@@ -52,6 +53,8 @@ import LSlider from '../../components/LSlider.vue'
 const { t } = useI18n()
 const { device, systems } = usePlant()
 const holo = ref(holoSupported())
+// the hologram is turned or zoomed by hand: the leaders drawn with the page camera step aside
+const hand = ref(false)
 const { cam, dispose } = useCamera('iso', 112, 122, 1)
 onBeforeUnmount(dispose)
 
@@ -96,6 +99,9 @@ const setFan = async (type: FanType, pct: number) => {
 <style scoped>
 .fp { position: relative; width: calc(532px + var(--xw, 0px)); height: 238px; }
 .view { position: absolute; left: 0; top: 0; }
+svg.view { pointer-events: none; }
+svg.view > *, svg.view g > * { transition: opacity .15s steps(2, end); }
+svg.view.hand > *, svg.view.hand g > * { opacity: 0 !important; }
 .view path[data-sys], .view circle[data-sys] { stroke: currentColor; opacity: 1; }
 .row { position: absolute; left: 244px; width: calc(288px + var(--xw, 0px)); height: 74px; border-left: 6px solid var(--g2); padding-left: 8px; }
 .nm { width: 200px; font-size: 15px; line-height: 17px; font-weight: 600; color: var(--ft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
