@@ -15,8 +15,9 @@
       :states="{ core: systems.core, pad: systems.pad }"
       :focus="['gantry', 'xRail', 'head', 'bed', 'screws']"
       @fallback="holo = false"
+      @hand="hand = $event"
     />
-    <svg class="view stg" data-o="1" width="250" height="238" viewBox="0 0 250 238" aria-hidden="true">
+    <svg class="view stg" :class="{ hand }" data-o="1" width="250" height="238" viewBox="0 0 250 238" aria-hidden="true">
       <LPrinter3D v-if="!holo" :cam="cam" :tool="{ x: toolPos.x, y: toolPos.y }" :bed-z="toolPos.z" :core="systems.core" :pad="systems.pad" :show="{ walls: view === 'iso' }" />
       <!-- datum annotations -->
       <g v-if="view === 'top'" class="dat">
@@ -75,6 +76,8 @@ import { holoSupported } from '../../holo/gl'
 const { t } = useI18n()
 const { systems } = usePlant()
 const holo = ref(holoSupported())
+// the hologram is turned or zoomed by hand: the leaders drawn with the page camera step aside
+const hand = ref(false)
 const { cam, view, settled, go, dispose } = useCamera('iso', 125, 110, 1)
 onBeforeUnmount(dispose)
 
@@ -131,6 +134,9 @@ const home = async (e?: Event) => {
 .views, .dial, .xy-l, .st { margin-left: calc(var(--xw, 0px) / 2); }
 .zc, .homeb { margin-left: var(--xw, 0px); }
 .view { position: absolute; left: 0; top: 0; }
+svg.view { pointer-events: none; }
+svg.view > *, svg.view g > * { transition: opacity .15s steps(2, end); }
+svg.view.hand > *, svg.view.hand g > * { opacity: 0 !important; }
 .dat text, .dat-t { font: 600 13px var(--lfont); fill: var(--o5); }
 .dat-t { fill: var(--g5); }
 .lockb { animation: lockb .5s step-end 1 forwards; }

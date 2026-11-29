@@ -3,6 +3,7 @@
        Same orthographic camera as plant3d, so anything the page projects lines up. -->
   <div class="holo" :style="{ width: `${w}px`, height: `${h}px` }">
     <canvas ref="cv" class="holo-cv" :style="{ width: `${w}px`, height: `${h}px` }" />
+    <LHoloHud v-if="holo.orbit" :ui="holo.orbit.ui" :corner="hud" @home="holo.orbit.home()" />
     <div v-for="(c, i) in cards" :key="i" :ref="el => setCard(el as HTMLElement | null, i)" class="card" :class="`tn-${c.tone ?? 'c'}`">
       <span class="card-l">{{ c.label }}</span><span class="card-v num">{{ c.value }}</span>
     </div>
@@ -10,7 +11,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
+import LHoloHud from './LHoloHud.vue'
 import { BUILD, type Cam } from '../plant3d'
 import { hexToRgb, type GroupStyle } from '../holo/gl'
 import { AUX_C, CH_C, PART_C, RING_C, RING_R, SPOOL_C, buildPrinter, type ModelShape } from '../holo/printer'
@@ -38,6 +40,7 @@ const props = withDefaults(defineProps<{
   scanEvery?: number // ms between scan sweeps; 0 = only after the build-up
   cards?: Card[]
   standby?: boolean // drawn on the standby screen
+  hud?: 'tr' | 'tl' | 'br' | 'bl' // corner of the zoom readout and reset pill
 }>(), {
   tool: () => ({ x: BUILD / 2, y: BUILD / 2 }),
   bedZ: 20,
@@ -53,8 +56,11 @@ const props = withDefaults(defineProps<{
   scanEvery: 0,
   cards: () => [],
   standby: false,
+  hud: 'tr',
 })
-const emit = defineEmits<{ (e: 'fallback'): void }>()
+/* hand: true while the view is turned or zoomed by hand, so a page hides what it projects with
+   its own camera (leaders, datum marks) */
+const emit = defineEmits<{ (e: 'fallback'): void, (e: 'hand', on: boolean): void }>()
 
 const cv = ref<HTMLCanvasElement | null>(null)
 const cardEls: (HTMLElement | null)[] = []
@@ -88,6 +94,7 @@ const render = ({ step, P }: HoloFrame): HoloOut => {
     frame: { color: s.chamber === 'alert' ? P.r : P.c3, alpha: dim('frame', .8) },
     glass: { color: P.c4, alpha: dim('glass', .5) },
     bay: { color: P.c3, alpha: dim('bay', .55) },
+    screen: { color: P.c5, alpha: dim('bay', .85) },
     screws: { color: P.g4, alpha: dim('screws', .75) },
     gantry: { color: P.c3, alpha: dim('gantry', .85) },
     xRail: { color: P.c4, alpha: dim('xRail', .9), off: [0, off[1], 0] },
@@ -158,6 +165,13 @@ const holo = useHolo({
     scanEvery: () => props.scanEvery,
   },
 })
+if (holo.orbit) {
+  const orbit = holo.orbit
+  watch(() => orbit.ui.engaged, on => emit('hand', on))
+  // the page changed its own view (a view button): the hand's turn starts over
+  watch(() => [props.cam.yaw, props.cam.pitch, props.cam.s], () => { if (orbit.ui.engaged && !orbit.touching()) orbit.reset() })
+  onBeforeUnmount(() => { if (orbit.ui.engaged) emit('hand', false) })
+}
 </script>
 
 <style scoped>

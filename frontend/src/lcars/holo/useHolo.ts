@@ -12,6 +12,7 @@ import type { Mesh, V3 } from './mesh'
 import { FX_SCALE, fxPref, kiosk, reportFrame } from '../kiosk'
 import { stage } from '../stage'
 import { standby } from '../standby'
+import { useOrbit } from './orbit'
 
 export type RGB = [number, number, number]
 export type Palette = Record<'c1' | 'c2' | 'c3' | 'c4' | 'c5' | 'g2' | 'g3' | 'g4' | 'o3' | 'o4' | 'o5' | 'y4' | 'r', RGB>
@@ -83,6 +84,11 @@ export const useHolo = (o: {
   // drawn on the standby screen (which runs at a low frame rate); every other hologram
   // stops while standby covers the page
   standby?: boolean
+  // turn and zoom by hand (default: on, except on the standby screen)
+  interactive?: boolean
+  pitchMin?: number
+  pitchMax?: number
+  maxZoom?: number
 }) => {
   const sc = o.scene
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
@@ -98,6 +104,9 @@ export const useHolo = (o: {
   let scanTimer = 0
   let builtKey = ''
   const SCAN_MS = 2600
+  const orbit = o.interactive ?? !o.standby
+    ? useOrbit({ el: o.canvas as Ref<HTMLElement | null>, size: o.size, onChange: () => kick(), pitchMin: o.pitchMin, pitchMax: o.pitchMax, maxZoom: o.maxZoom })
+    : null
   const [z0, z1] = sc.scanRange ?? [-40, 600]
   const every = () => sc.scanEvery?.() ?? 0
 
@@ -122,7 +131,8 @@ export const useHolo = (o: {
     if (standby.on !== !!o.standby) return
     const dt = lastTick ? now - lastTick : 16
     lastTick = now
-    const anim = !reduced && (reveal < 1 || scanStart >= 0 || sc.animating())
+    const handMoving = orbit ? orbit.step(Math.min(100, dt)) : false
+    const anim = handMoving || (!reduced && (reveal < 1 || scanStart >= 0 || sc.animating()))
     if (anim) reportFrame(dt)
     const minGap = o.standby ? 80 : kiosk.tier === 'high' ? 0 : 48
     if (!dirty && now - lastFrame < minGap) {
@@ -149,9 +159,15 @@ export const useHolo = (o: {
     }
     const f: HoloFrame = { now, step: reduced ? 0 : step, reveal, P: readPalette() }
     const out = sc.render(f)
+    if (orbit) out.cam = orbit.apply(out.cam)
     const { w, h } = o.size()
     r.resize(w, h, pixelScale())
-    r.draw({ cam: out.cam, w, h, reveal, scan, groups: out.groups, base: out.base ?? { color: f.P.c3, alpha: .6 }, center: out.center, fog: out.fog })
+    // zoomed in by hand: the scan band keeps its width on screen, and the fog eases so a far
+    // part being inspected is not left dim
+    const zoom = orbit ? orbit.view().zoom : 1
+    if (scan && zoom > 1) scan = { ...scan, width: scan.width / zoom, strength: orbit?.ui.dragging ? scan.strength * .4 : scan.strength }
+    const fog = (out.fog ?? 330) * (1 + (zoom - 1) * .45)
+    r.draw({ cam: out.cam, w, h, reveal, scan, groups: out.groups, base: out.base ?? { color: f.P.c3, alpha: .6 }, center: out.center, fog, zoom })
     sc.after?.(out, f)
     if (anim || dirty) schedule()
     else {
@@ -183,6 +199,7 @@ export const useHolo = (o: {
       return
     }
     rebuild()
+    orbit?.attach()
     document.addEventListener('visibilitychange', onVisible)
     kick()
   })
@@ -191,9 +208,10 @@ export const useHolo = (o: {
     window.clearTimeout(scanTimer)
     raf = 0
     document.removeEventListener('visibilitychange', onVisible)
+    orbit?.detach()
     r?.dispose()
     r = null
   })
 
-  return { kick, revealed: () => reveal >= 1 }
+  return { kick, revealed: () => reveal >= 1, orbit }
 }

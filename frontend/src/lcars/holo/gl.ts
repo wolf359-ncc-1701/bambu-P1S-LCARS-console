@@ -95,6 +95,7 @@ export type FrameState = {
   groups: Record<string, GroupStyle>
   base: GroupStyle // style for groups not listed
   center?: V3 // rotation centre in scene units (default: the printer box centre)
+  zoom?: number // the hand's zoom over the page's pose: fine-detail groups fade in with it
   fog?: number // half depth range for fog (default 330)
 }
 
@@ -227,10 +228,14 @@ export class HoloRenderer {
 
     const px = 2 / (this.canvas.width || 1), py = 2 / (this.canvas.height || 1)
     for (const g of mesh.groups) {
-      const st = f.groups[g.name] ?? f.base
+      const st = f.groups[g.name] ?? f.groups[g.base] ?? f.base
       if (st.hidden || (st.alpha ?? 1) <= 0) continue
+      // level of detail: from 75 % of the group's zoom up to its zoom the group fades in
+      const lod = g.lod > 0 ? Math.max(0, Math.min(1, ((f.zoom ?? 1) - g.lod * .75) / (g.lod * .25))) : 1
+      if (lod <= 0) continue
+      const alpha = (st.alpha ?? 1) * lod
       gl.uniform3f(u.uColor, st.color[0], st.color[1], st.color[2])
-      gl.uniform1f(u.uAlpha, st.alpha ?? 1)
+      gl.uniform1f(u.uAlpha, alpha)
       const off = st.off ?? [0, 0, 0]
       gl.uniform3f(u.uOff, off[0], off[1], off[2])
       if (st.spin) {
@@ -245,7 +250,7 @@ export class HoloRenderer {
       gl.drawArrays(gl.LINES, g.start, g.count)
       if (g.heavy && this.dpr > 1.2) {
         // the heavy pass: the same lines one device pixel over, at reduced strength
-        gl.uniform1f(u.uAlpha, (st.alpha ?? 1) * .55)
+        gl.uniform1f(u.uAlpha, alpha * .55)
         gl.uniform2f(u.uNudge, px, -py)
         gl.drawArrays(gl.LINES, g.start, g.count)
       }
