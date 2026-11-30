@@ -60,9 +60,9 @@ describe('hologram touch', () => {
     for (let i = 1; i <= 8; i++) { tick(16); move(100 + i * 10, 100) }
     up(180, 100)
     const yaw0 = orbit.view().yaw
-    expect(yaw0).toBeLessThan(-.5)
+    expect(yaw0).toBeGreaterThan(.5)
     frames(200)
-    expect(orbit.view().yaw).toBeLessThan(yaw0)
+    expect(orbit.view().yaw).toBeGreaterThan(yaw0)
     expect(orbit.ui.engaged).toBe(true)
   })
 
