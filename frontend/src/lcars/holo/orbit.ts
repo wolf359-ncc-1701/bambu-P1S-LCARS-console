@@ -138,7 +138,8 @@ export const useOrbit = (o: OrbitOpts) => {
       if (down && Math.hypot(p.x - down.x, p.y - down.y) > TAP_PX) down.moved = true
       if (down && !down.moved) return
       // a full drag across a 250 px view is about a half turn
-      const dYaw = -dx * .0125, dPitch = dy * .0105
+      // the model follows the finger: drag right, its front turns right
+      const dYaw = dx * .0125, dPitch = dy * .0105
       v.yaw += dYaw
       v.pitch += dPitch
       clampPitch()
