@@ -78,7 +78,7 @@ const zh = {
   purge: '清除', commit: '保存', back: '返回', custom: '自定义', silo: '槽位',
 
   // library
-  records: '打印文件', on_file: '个文件', reindex: '刷新', lib_offline: '文件列表需要局域网连接',
+  records: '打印文件', on_file: '个文件', tl_tab: '延时摄影', lib_files: '打印文件', tl_empty: '打印机上没有延时摄影', tl_on_printer: '在打印机上', tl_local: '已下载', tl_local_only: '已下载 • 打印机上已删除', tl_downloading: '下载中', tl_queued: '排队中', tl_recording: '录制中', tl_download: '下载', tl_cancel: '取消', tl_play: '播放', tl_pause: '暂停', tl_delete: '删除', tl_del_ask: '删除手机上 {name} 的这段录像？', tl_dl_fail: '下载失败', tl_full: '手机空间不足', tl_left: '剩余', tl_dur: '时长', tl_thumb_loading: '读取画面', tl_no_thumb: '没有画面', tl_bad_frame: '这一帧读不出来', tl_position: '播放位置', tl_prev: '上一帧', tl_next: '下一帧', tl_speed: '速度', tl_start: '开头', tl_end: '结尾', tl_frames: '帧', reindex: '刷新', lib_offline: '文件列表需要局域网连接',
   lib_empty: '打印机存储中没有可打印文件', accessing: '读取中', scanning_pattern: '读取预览',
   too_large: '文件较大 • 点按读取预览', no_preview: '无预览', fm_none: '没有对应耗材', fm_missing: '有耗材在 AMS 里找不到同类型的料，点它换一个槽位，或者关掉 AMS', preview_fail: '预览读取失败 • 点按重试', select_record: '选择一个文件', size: '大小', plate: '盘',
   use_ams: '使用 AMS', bed_level: '热床调平', commence: '开始打印', print_title: '开始打印',
@@ -87,7 +87,7 @@ const zh = {
 
   // operations
   o_vessel: '设备', o_comms: '连接', o_soft: '固件', o_diag: '校准', o_proto: '打印选项', o_kiosk: '待机与更新', o_iface: '界面', o_chamber: '仓温',
-  if_display: '显示', if_standby: '待机', if_modes: '模式',
+  if_display: '显示', if_standby: '待机', if_power: '电池', if_modes: '模式', b_chg: '充电中', b_nochg: '未充电', b_none: '读不到电池信息', k_chg: '充电保护', k_chg_min: '最低', k_chg_max: '最高',
   sim_mode: '模拟模式', sim_mode_d: '演示用：断开打印机，由页面模拟一台', sim_title: '模拟', sim_tab: '模拟 ▴', sim_fold: '收起', sim_wait: '启动中',
   sim_start: '开始打印', sim_fast: '十倍速', sim_pause: '暂停', sim_resume: '继续', sim_finish: '打印完成', sim_abort: '打印失败',
   sim_swap: '换料', sim_spike: '喷嘴超温', sim_warn: '警告', sim_runout: '断料报错', sim_clear: '清除报警', sim_exit: '退出模拟',
@@ -204,7 +204,7 @@ const en: Messages = {
   pattern_locked: 'SIGNATURE LOCKED • RFID', manufacturer: 'SOURCE', material: 'PATTERN', color: 'SPECTRUM', thermal_range: 'THERMAL RANGE',
   purge: 'PURGE', commit: 'COMMIT', back: 'STORES', custom: 'CUSTOM', silo: 'SILO',
 
-  records: 'PATTERN RECORDS', on_file: 'ON FILE', reindex: 'RE-INDEX', lib_offline: 'LIBRARY ACCESS NEEDS A LOCAL NET LINK',
+  records: 'PATTERN RECORDS', on_file: 'ON FILE', tl_tab: 'TIMELAPSE', lib_files: 'PATTERNS', tl_empty: 'NO TIMELAPSE ON FILE', tl_on_printer: 'ON PRINTER', tl_local: 'STORED', tl_local_only: 'STORED • GONE FROM PRINTER', tl_downloading: 'RETRIEVING', tl_queued: 'QUEUED', tl_recording: 'RECORDING', tl_download: 'RETRIEVE', tl_cancel: 'CANCEL', tl_play: 'PLAY', tl_pause: 'HOLD', tl_delete: 'PURGE', tl_del_ask: 'PURGE THE {name} RECORDING FROM THIS UNIT?', tl_dl_fail: 'RETRIEVAL FAILED', tl_full: 'STORAGE FULL', tl_left: 'ETA', tl_dur: 'RUN', tl_thumb_loading: 'READING IMAGE', tl_no_thumb: 'NO IMAGE', tl_bad_frame: 'FRAME UNREADABLE', tl_position: 'POSITION', tl_prev: 'PREVIOUS FRAME', tl_next: 'NEXT FRAME', tl_speed: 'RATE', tl_start: 'START', tl_end: 'END', tl_frames: 'FRAMES', reindex: 'RE-INDEX', lib_offline: 'LIBRARY ACCESS NEEDS A LOCAL NET LINK',
   lib_empty: 'NO PATTERNS ON FILE', accessing: 'ACCESSING LIBRARY', scanning_pattern: 'SCANNING PATTERN',
   too_large: 'LARGE PATTERN • TAP TO SCAN', no_preview: 'NO PREVIEW', fm_none: 'NO MATCH', fm_missing: 'A FILAMENT HAS NO MATCHING TRAY: TAP IT TO PICK ONE, OR TURN AMS OFF', preview_fail: 'SCAN FAILED • TAP TO RETRY', select_record: 'SELECT A RECORD', size: 'SIZE', plate: 'PLATE',
   use_ams: 'AMS FEED', bed_level: 'PAD SURVEY', commence: 'COMMENCE REPLICATION', print_title: 'COMMENCE REPLICATION',
@@ -212,7 +212,7 @@ const en: Messages = {
   dir_root: 'ROOT', dir_cache: 'CACHE',
 
   o_vessel: 'VESSEL', o_comms: 'COMMS', o_soft: 'SOFTWARE', o_diag: 'DIAGNOSTIC', o_proto: 'PROTOCOLS', o_kiosk: 'STANDBY', o_iface: 'INTERFACE', o_chamber: 'ATMOSPHERE',
-  if_display: 'DISPLAY', if_standby: 'STANDBY', if_modes: 'MODES',
+  if_display: 'DISPLAY', if_standby: 'STANDBY', if_power: 'POWER', if_modes: 'MODES', b_chg: 'CHARGING', b_nochg: 'ON CELL', b_none: 'NO CELL DATA', k_chg: 'CHARGE GUARD', k_chg_min: 'MIN', k_chg_max: 'MAX',
   sim_mode: 'SIMULATION', sim_mode_d: 'DEMO • PRINTER UNLINKED, ONE SIMULATED IN ITS PLACE', sim_title: 'SIMULATION', sim_tab: 'SIM ▴', sim_fold: 'FOLD', sim_wait: 'STARTING',
   sim_start: 'START JOB', sim_fast: 'TIME ×10', sim_pause: 'PAUSE', sim_resume: 'RESUME', sim_finish: 'COMPLETE', sim_abort: 'FAIL',
   sim_swap: 'AMS SWAP', sim_spike: 'TEMP SPIKE', sim_warn: 'CAUTION', sim_runout: 'RUNOUT FAULT', sim_clear: 'CLEAR FAULTS', sim_exit: 'END SIMULATION',

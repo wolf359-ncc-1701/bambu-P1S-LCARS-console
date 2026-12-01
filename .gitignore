@@ -36,3 +36,4 @@ keystore.jks
 .claude/
 
 logs/
+android/build-c2/

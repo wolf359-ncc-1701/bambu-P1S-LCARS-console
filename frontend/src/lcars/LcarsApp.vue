@@ -365,7 +365,7 @@ const autoTick = () => {
   if (document.hidden) return
   // aligning the display: nothing may take the screen away, and it counts as use
   // (its controls are outside the stage, so their touches do not reach touched())
-  if (align.editing) {
+  if (align.editing || ui.hold > 0) {
     lastInput = Date.now()
     return
   }

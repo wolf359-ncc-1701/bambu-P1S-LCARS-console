@@ -67,6 +67,30 @@ export const setBright = (p: Partial<{ auto: boolean, level: number }>) => {
   pushBrightness()
 }
 
+/* ---- charge protection: keep the cell between min and max percent. Only the preference
+   for now; the switch that cuts the charger's power comes later. ---- */
+const CHARGE_KEY = 'lcars_charge'
+export const CHARGE_GAP = 10 // max stays at least this far above min
+export const chargePref = reactive((() => {
+  try {
+    const v = JSON.parse(localStorage.getItem(CHARGE_KEY) || 'null')
+    if (v && typeof v.on === 'boolean' && typeof v.min === 'number' && typeof v.max === 'number') return { on: v.on, min: v.min, max: v.max }
+  } catch { /* ignore */ }
+  return { on: false, min: 40, max: 80 }
+})())
+export const setCharge = (p: Partial<{ on: boolean, min: number, max: number }>) => {
+  if (p.on !== undefined) chargePref.on = p.on
+  if (p.min !== undefined) {
+    chargePref.min = Math.max(10, Math.min(90 - CHARGE_GAP, Math.round(p.min)))
+    if (chargePref.max < chargePref.min + CHARGE_GAP) chargePref.max = chargePref.min + CHARGE_GAP
+  }
+  if (p.max !== undefined) {
+    chargePref.max = Math.max(20 + CHARGE_GAP, Math.min(100, Math.round(p.max)))
+    if (chargePref.min > chargePref.max - CHARGE_GAP) chargePref.min = chargePref.max - CHARGE_GAP
+  }
+  try { localStorage.setItem(CHARGE_KEY, JSON.stringify(chargePref)) } catch { /* private mode */ }
+}
+
 const DIM_KEY = 'lcars_dim'
 export const dimPref = reactive({ on: (() => { try { return localStorage.getItem(DIM_KEY) !== '0' } catch { return true } })() })
 export const setDimPref = (on: boolean) => {

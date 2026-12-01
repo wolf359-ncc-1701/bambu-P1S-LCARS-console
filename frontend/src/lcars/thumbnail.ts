@@ -40,16 +40,45 @@ export const read3mf = async (data: Uint8Array) => {
   return { plate: plate ?? '1', thumbnail: png ? bytesToDataUrl(png) : '', filaments }
 }
 
+/* One FTPS session at a time. The P1S accepts several logins, but only the first session
+   gets its transfers: the others receive empty listings without an error (measured), which
+   reads as "no files". So sessions queue here; close() hands the printer to the next. */
+let ftpChain: Promise<void> = Promise.resolve()
+export const ftpQueue = ref(0) // sessions open or waiting
+
 export const openFtp = async () => {
+  let release!: () => void
+  const turn = new Promise<void>((resolve) => { release = resolve })
+  const before = ftpChain
+  ftpChain = before.then(() => turn)
+  ftpQueue.value++
+  let released = false
+  const done = () => {
+    if (released) return
+    released = true
+    ftpQueue.value--
+    release()
+  }
+  await before
   const dev = lanTarget()
-  if (!dev) throw new Error('no local device')
+  if (!dev) {
+    done()
+    throw new Error('no local device')
+  }
   const ftp = new FTPSClient()
   try {
     await ftp.connect(createFtpUrl(dev.ip))
     await ftp.login('bblp', dev.code)
   } catch (error) {
     ftp.close()
+    done()
     throw error
+  }
+  // hooked only now: connect() itself calls close() to clear an earlier session
+  const close = ftp.close.bind(ftp)
+  ftp.close = () => {
+    close()
+    done()
   }
   return ftp
 }

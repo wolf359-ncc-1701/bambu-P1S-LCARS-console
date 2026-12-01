@@ -38,6 +38,9 @@ export const ui = reactive({
   ackedError: 0,
   // autopilot: set by the shell after two minutes without input
   autoActive: false,
+  // held open by something being watched (a timelapse playing): counts as use, so neither
+  // the autopilot nor the standby screen takes the page away
+  hold: 0,
 })
 
 let noticeTimer = 0
