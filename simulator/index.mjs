@@ -551,8 +551,51 @@ const LIBRARY = ['Benchy_PLA.gcode.3mf', 'Cable_Clip_x8.gcode.3mf', 'Calibration
 const libraryFiles = Object.fromEntries(LIBRARY.map(name => [`/${name}`, Buffer.from(build3mf())]))
 libraryFiles['/cache/Spool_Holder.gcode.3mf'] = Buffer.from(build3mf())
 
+// 延时摄影：照 P1S 实机文件的格式打包（实测：RIFF AVI，hdrl 里 avih + 一路 vids/MJPG 24fps +
+// odml，movi 一直到文件尾，每帧一个 '00db' 块，没有 idx1 索引），帧来自 fixtures/timelapse.mjpeg
+const jpegFrames = (buf) => {
+  const frames = []
+  let start = -1
+  for (let i = 0; i + 1 < buf.length; i++) {
+    if (buf[i] === 0xFF && buf[i + 1] === 0xD8 && start < 0) start = i
+    else if (buf[i] === 0xFF && buf[i + 1] === 0xD9 && start >= 0) { frames.push(buf.subarray(start, i + 2)); start = -1; i++ }
+  }
+  return frames
+}
+const bambuAvi = (frames, fps = 24, w = 1280, h = 720) => {
+  const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n >>> 0); return b }
+  const chunk = (id, body) => Buffer.concat([Buffer.from(id, 'latin1'), u32(body.length), body, body.length & 1 ? Buffer.alloc(1) : Buffer.alloc(0)])
+  const list = (type, body) => Buffer.concat([Buffer.from('LIST', 'latin1'), u32(body.length + 4), Buffer.from(type, 'latin1'), body])
+  const avih = Buffer.alloc(56)
+  avih.writeUInt32LE(Math.round(1e6 / fps), 0); avih.writeUInt32LE(0x10, 12); avih.writeUInt32LE(frames.length, 16)
+  avih.writeUInt32LE(1, 24); avih.writeUInt32LE(w, 32); avih.writeUInt32LE(h, 36)
+  const strh = Buffer.alloc(48)
+  strh.write('vids', 0, 'latin1'); strh.write('MJPG', 4, 'latin1'); strh.writeUInt32LE(1, 20); strh.writeUInt32LE(fps, 24); strh.writeUInt32LE(frames.length, 32)
+  const strf = Buffer.alloc(40)
+  strf.writeUInt32LE(40, 0); strf.writeInt32LE(w, 4); strf.writeInt32LE(h, 8); strf.writeUInt16LE(1, 12); strf.writeUInt16LE(24, 14); strf.write('MJPG', 16, 'latin1')
+  const hdrl = list('hdrl', Buffer.concat([chunk('avih', avih), list('strl', Buffer.concat([chunk('strh', strh), chunk('strf', strf), list('odml', chunk('dmlh', u32(frames.length)))]))]))
+  const movi = list('movi', Buffer.concat(frames.map(f => chunk('00db', f))))
+  const body = Buffer.concat([Buffer.from('AVI ', 'latin1'), hdrl, movi])
+  return Buffer.concat([Buffer.from('RIFF', 'latin1'), u32(body.length), body])
+}
+const timelapseFiles = (() => {
+  try {
+    const frames = jpegFrames(fs.readFileSync(path.join(DIR, 'fixtures/timelapse.mjpeg')))
+    const thumb = fs.readFileSync(path.join(DIR, 'fixtures/timelapse-thumb.jpg'))
+    return {
+      '/timelapse/video_2026-11-28_09-12-40.avi': bambuAvi(frames),
+      '/timelapse/thumbnail/video_2026-11-28_09-12-40.jpg': thumb,
+      '/timelapse/video_2026-11-30_21-05-03.avi': bambuAvi(frames.slice(0, 1)),
+      '/timelapse/thumbnail/video_2026-11-30_21-05-03.jpg': thumb,
+    }
+  } catch (e) {
+    log(`timelapse fixtures unavailable: ${e.message}`)
+    return {}
+  }
+})()
+
 const currentFiles = () => {
-  const files = { ...libraryFiles }
+  const files = { ...libraryFiles, ...timelapseFiles }
   if (state.subtask_name) files[`/cache/${state.subtask_name}.gcode.3mf`] = Buffer.from(build3mf(job.totalLayers || 120))
   return files
 }
@@ -578,12 +621,26 @@ const ftpServer = tls.createServer(tlsOptions, (socket) => {
     server.listen(0, HOST, () => resolve(server.address().port))
   })
 
-  const transfer = async (payload) => {
+  // slow: paced like the real printer's FTPS (a few hundred KB/s), so progress can be seen
+  const transfer = async (payload, slow = false) => {
     if (!dataPromise) return send('425 Use EPSV first')
     const dataSocket = await dataPromise
     dataPromise = null
     send('150 Opening data connection')
-    dataSocket.end(payload, () => send('226 Transfer complete'))
+    if (!slow) {
+      dataSocket.end(payload, () => send('226 Transfer complete'))
+      return
+    }
+    const STEP = 32 * 1024
+    let at = 0
+    const next = () => {
+      if (dataSocket.destroyed) return send('426 Connection closed; transfer aborted')
+      if (at >= payload.length) return dataSocket.end(() => send('226 Transfer complete'))
+      dataSocket.write(payload.subarray(at, at + STEP))
+      at += STEP
+      setTimeout(next, 80)
+    }
+    next()
   }
 
   socket.on('error', () => {})
@@ -628,7 +685,8 @@ const ftpServer = tls.createServer(tlsOptions, (socket) => {
           const rows = Object.entries(currentFiles())
             .filter(([file]) => file.startsWith(dir) && !file.slice(dir.length).includes('/'))
             .map(([file, data]) => `-rw-r--r--    1 1000 1000 ${data.length} Jan 01 00:00 ${file.slice(dir.length)}`)
-          if (dir === '/') rows.push('drwxr-xr-x    2 1000 1000 4096 Jan 01 00:00 cache')
+          if (dir === '/') rows.push('drwxr-xr-x    2 1000 1000 4096 Jan 01 00:00 cache', 'drwxr-xr-x    2 1000 1000 4096 Jan 01 00:00 timelapse')
+          if (dir === '/timelapse/') rows.push('drwxr-xr-x    2 1000 1000 4096 Jan 01 00:00 thumbnail')
           await transfer(rows.map(row => `${row}\r\n`).join(''))
           break
         }
@@ -640,7 +698,7 @@ const ftpServer = tls.createServer(tlsOptions, (socket) => {
         case 'RETR': {
           const file = currentFiles()[resolvePath(arg)]
           if (!file) { send('550 File not found'); break }
-          await transfer(file)
+          await transfer(file, resolvePath(arg).endsWith('.avi'))
           break
         }
         default:

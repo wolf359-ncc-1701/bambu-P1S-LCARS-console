@@ -4,11 +4,16 @@
        replication bay. Reads go over the FTPS tunnel, so this needs a LAN link. -->
   <div ref="root" class="lib">
     <div class="hd stg" data-o="1">
-      <span class="lbl">{{ t('x.records') }}</span>
-      <span class="cap">{{ state === 'ok' ? `${files.length} ${t('x.on_file')}` : '' }}</span>
-      <LBtn class="rf" slop="0 2 1 2" :label="t('x.reindex')" tone="g2" shape="pp" :disabled="!lan || state === 'loading'" @press="refresh" />
+      <!-- two shelves: the printable files, and the printer's timelapse recordings -->
+      <LBtn class="tab tab1" slop="0 1 1 0" :label="t('x.lib_files')" tone="g2" shape="pl" :active="tab === 'files'" @press="setTab('files')" />
+      <LBtn class="tab tab2" slop="0 0 1 1" :label="t('x.tl_tab')" tone="g2" shape="pr" :active="tab === 'tl'" @press="setTab('tl')" />
+      <span class="cap">{{ tab === 'tl' ? (tlCount ? `${tlCount}` : '') : state === 'ok' ? `${files.length}` : '' }}</span>
+      <LBtn class="rf" slop="0 2 1 2" :label="t('x.reindex')" tone="g2" shape="pp" :disabled="!lan || (tab === 'files' ? state === 'loading' : !!shelf?.busy())" @press="tab === 'files' ? refresh() : shelf?.refresh()" />
     </div>
 
+    <LTimelapseShelf v-if="tab === 'tl'" ref="shelf" :lan="lan" :printing="busy" @count="tlCount = $event" />
+
+    <template v-else>
     <div class="list lscroll stg" data-o="2">
       <div v-if="!lan" class="msg">{{ t('x.lib_offline') }}</div>
       <div v-else-if="state === 'loading'" class="msg">{{ t('x.accessing') }}<span class="blink">_</span></div>
@@ -75,6 +80,7 @@
       <LToggle class="d-t2" :on="opts.level" :label="t('x.bed_level')" @toggle="opts.level = $event" />
       <LBtn class="go" :label="t('x.commence')" tone="o3" shape="pr" dot :disabled="!sel || busy || detail.state === 'loading' || starting" @press="commence" />
     </div>
+    </template>
   </div>
 </template>
 
@@ -91,6 +97,7 @@ import { autoMap, loadedTrays, toAmsMapping, type FileFilament } from '../amsMap
 import { confirmPanel, notice } from '../ui'
 import LBtn from '../components/LBtn.vue'
 import LToggle from '../components/LToggle.vue'
+import LTimelapseShelf from '../components/LTimelapseShelf.vue'
 
 type Rec = { name: string, path: string, dir: string, size: number }
 
@@ -105,6 +112,17 @@ const lan = computed(() => {
 })
 const busy = computed(() => [GcodeState.Running, GcodeState.Pause, GcodeState.Prepare, GcodeState.Slicing]
   .includes(device.value?.gcode_state ?? GcodeState.Unknown))
+
+/* the shelf on show, kept for the session */
+const TAB_KEY = 'lcars_lib_tab'
+const tab = ref<'files' | 'tl'>((() => { try { return sessionStorage.getItem(TAB_KEY) === 'tl' ? 'tl' : 'files' } catch { return 'files' } })())
+const setTab = (v: 'files' | 'tl') => {
+  tab.value = v
+  try { sessionStorage.setItem(TAB_KEY, v) } catch { /* private mode */ }
+  if (v === 'files' && lan.value && state.value !== 'ok' && state.value !== 'loading') refresh()
+}
+const shelf = ref<InstanceType<typeof LTimelapseShelf> | null>(null)
+const tlCount = ref(0)
 
 const files = ref<Rec[]>([])
 const state = ref<'idle' | 'loading' | 'ok' | 'error'>('idle')
@@ -274,10 +292,10 @@ const commence = async () => {
 let stop = () => {}
 onMounted(() => {
   stop = releaseChain(root.value, [40, 220, 280])
-  if (lan.value) refresh()
+  if (lan.value && tab.value === 'files') refresh()
 })
 // the link may come up after the page opened (boot, reconnect)
-watch(lan, (ok) => { if (ok && state.value !== 'ok' && state.value !== 'loading') refresh() })
+watch(lan, (ok) => { if (ok && tab.value === 'files' && state.value !== 'ok' && state.value !== 'loading') refresh() })
 onBeforeUnmount(() => {
   stop()
   seq++
@@ -289,7 +307,10 @@ onBeforeUnmount(() => {
 .lib { position: relative; width: calc(532px + var(--xw, 0px)); height: 268px; }
 .lbl { font-size: 15px; line-height: 17px; font-weight: 600; color: var(--ft); letter-spacing: .03em; }
 .hd { position: absolute; left: 0; top: 0; width: calc(300px + var(--xw, 0px) * .55); height: 24px; }
-.hd .cap { position: absolute; left: 130px; top: 3px; }
+.hd .cap { position: absolute; left: 198px; top: 5px; }
+.tab { position: absolute; top: 0; height: 26px; font-size: 14px; }
+.tab1 { left: 0; width: 98px; }
+.tab2 { left: 100px; width: 92px; }
 /* a low-use control boxed in by the header and the list: 27 px, above the 24 px (28 pt) floor */
 .rf { position: absolute; right: 0; top: 0; width: 84px; height: 26px; font-size: 13px; }
 

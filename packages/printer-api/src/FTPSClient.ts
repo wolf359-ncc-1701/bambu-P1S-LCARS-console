@@ -79,6 +79,8 @@ const parseList = (text: string): FTPFileInfo[] => {
  */
 export class FTPSClient {
   private ws: WebSocket | null = null
+  // the open data channel, so close() can stop a transfer mid-way
+  private data: WebSocket | null = null
   private controlUrl = ''
   private buffer = ''
   private pending: PendingResponse | null = null
@@ -118,11 +120,19 @@ export class FTPSClient {
     })
 
     await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        ws.removeEventListener('open', onOpen)
+        ws.removeEventListener('error', onError)
+        try { ws.close() } catch { /* never opened */ }
+        reject(new Error(`[FTPSClient] channel open timeout: ${url}`))
+      }, this.timeout)
       const onError = () => {
+        clearTimeout(timer)
         ws.removeEventListener('open', onOpen)
         reject(new Error(`[FTPSClient] failed to open channel: ${url}`))
       }
       const onOpen = () => {
+        clearTimeout(timer)
         ws.removeEventListener('error', onError)
         this.waitForResponse().then(greeting => {
           if (greeting.code >= 400) {
@@ -159,9 +169,11 @@ export class FTPSClient {
   async list(path = ''): Promise<FTPFileInfo[]> {
     const data = await this.openPassiveChannel()
     try {
+      const collected = this.collectText(data)
+      collected.catch(() => {})
       const res = await this.sendCommand(path ? `LIST ${path}` : 'LIST')
       if (res.code >= 400) throw new FtpError(res)
-      const text = await this.collectText(data)
+      const text = await collected
       const complete = await this.waitForResponse()
       if (complete.code >= 400) throw new FtpError(complete)
       return parseList(text)
@@ -178,12 +190,38 @@ export class FTPSClient {
   async downloadContent(remotePath: string, onProgress?: (bytes: number) => void): Promise<Uint8Array> {
     const data = await this.openPassiveChannel()
     try {
+      const collected = this.collectBytes(data, onProgress)
+      collected.catch(() => {})
       const res = await this.sendCommand(`RETR ${remotePath}`)
       if (res.code >= 400) throw new FtpError(res)
-      const bytes = await this.collectBytes(data, onProgress)
+      const bytes = await collected
       const complete = await this.waitForResponse()
       if (complete.code >= 400) throw new FtpError(complete)
       return bytes
+    } finally {
+      data.close()
+    }
+  }
+
+  /**
+   * Downloads a remote file and hands each received piece to `onData` as it arrives, so a
+   * large file (a timelapse runs to 100 MB) never sits in memory whole. Binary mode is set
+   * explicitly. Resolves with the byte count once the server confirms the transfer.
+   * The printer does not support REST, so an interrupted transfer starts over.
+   */
+  async downloadStream(remotePath: string, onData: (bytes: Uint8Array) => void): Promise<number> {
+    const type = await this.sendCommand('TYPE I')
+    if (type.code >= 400) throw new FtpError(type)
+    const data = await this.openPassiveChannel()
+    try {
+      const streamed = this.streamBytes(data, onData)
+      streamed.catch(() => {})
+      const res = await this.sendCommand(`RETR ${remotePath}`)
+      if (res.code >= 400) throw new FtpError(res)
+      const total = await streamed
+      const complete = await this.waitForResponse()
+      if (complete.code >= 400) throw new FtpError(complete)
+      return total
     } finally {
       data.close()
     }
@@ -198,6 +236,12 @@ export class FTPSClient {
     this.closed = true
     this.clearResponseTimer()
     this.rejectPending(new Error('[FTPSClient] client closed'))
+    try {
+      this.data?.close()
+    } catch {
+      // ignore
+    }
+    this.data = null
     try {
       if (this.ws?.readyState === WebSocket.OPEN) {
         this.ws.send(new TextEncoder().encode('QUIT\r\n'))
@@ -222,6 +266,7 @@ export class FTPSClient {
 
   private waitForResponse(): Promise<FTPResponse> {
     if (this.pending) throw new Error('[FTPSClient] command already in flight')
+    if (this.closed && !this.buffer.includes('\r\n')) return Promise.reject(new Error('[FTPSClient] client closed'))
     this.clearResponseTimer()
     return new Promise((resolve, reject) => {
       this.pending = { resolve, reject }
@@ -331,12 +376,22 @@ export class FTPSClient {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url)
       ws.binaryType = 'arraybuffer'
+      const timer = setTimeout(() => {
+        ws.removeEventListener('open', onOpen)
+        ws.removeEventListener('error', onError)
+        try { ws.close() } catch { /* never opened */ }
+        reject(new Error(`[FTPSClient] data channel open timeout: ${url}`))
+      }, this.timeout)
       const onError = () => {
+        clearTimeout(timer)
         ws.removeEventListener('open', onOpen)
         reject(new Error(`[FTPSClient] failed to open data channel: ${url}`))
       }
       const onOpen = () => {
+        clearTimeout(timer)
         ws.removeEventListener('error', onError)
+        this.data = ws
+        ws.addEventListener('close', () => { if (this.data === ws) this.data = null })
         resolve(ws)
       }
       ws.addEventListener('open', onOpen)
@@ -380,6 +435,49 @@ export class FTPSClient {
       data.addEventListener('error', () => {
         cleanup()
         reject(new Error('[FTPSClient] data channel error'))
+      })
+    })
+  }
+
+  private streamBytes(data: WebSocket, onData: (bytes: Uint8Array) => void): Promise<number> {
+    return new Promise((resolve, reject) => {
+      let received = 0
+      let failed = false
+      // an idle timeout, not a total one: a large file over a slow link keeps going while bytes arrive
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const arm = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => {
+          failed = true
+          try { data.close() } catch { /* already closed */ }
+          reject(new Error(`[FTPSClient] data channel idle for ${this.timeout}ms`))
+        }, this.timeout)
+      }
+      arm()
+      data.addEventListener('message', (event) => {
+        if (failed) return
+        const bytes = new Uint8Array(event.data as ArrayBuffer)
+        received += bytes.length
+        arm()
+        try {
+          onData(bytes)
+        } catch (error) {
+          failed = true
+          clearTimeout(timer)
+          try { data.close() } catch { /* already closed */ }
+          reject(error)
+        }
+      })
+      data.addEventListener('close', () => {
+        clearTimeout(timer)
+        if (failed) return
+        if (this.closed) reject(new Error('[FTPSClient] client closed'))
+        else resolve(received)
+      })
+      data.addEventListener('error', () => {
+        clearTimeout(timer)
+        if (!failed) reject(new Error('[FTPSClient] data channel error'))
+        failed = true
       })
     })
   }

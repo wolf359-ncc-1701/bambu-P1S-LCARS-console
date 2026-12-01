@@ -139,7 +139,7 @@
           class="seg s3"
           slop="0 1 2 1"
           :class="{ strobe: strobing === `if-${g}` }"
-          :style="{ left: `${100 + i * 105}px` }"
+          :style="{ left: `calc(100px + ${i} * (314px + var(--xw, 0px)) / 4)` }"
           :label="t(`x.if_${g}`)"
           tone="g2"
           :shape="i === 0 ? 'pl' : i === IFACE.length - 1 ? 'pr' : ''"
@@ -199,6 +199,36 @@
           <LToggle v-if="canSleep" class="kt kt2" :on="standby.sleepIdle" :label="t('x.k_sleep')" :sub="t('x.k_sleep_d')" :disabled="!standby.enabled" @toggle="setSleepIdle" />
         </template>
 
+        <!-- power: the cell and the charge window -->
+        <template v-else-if="iface === 'power'">
+          <div class="pw">
+            <span class="k">{{ t('x.k_batt') }}</span>
+            <template v-if="kiosk.battery">
+              <span class="num pw-lv" :class="kiosk.battery.level <= 15 ? 'c-r' : 'c-c5'">{{ kiosk.battery.level }}<span class="pw-u">%</span></span>
+              <span class="num pw-t" :class="kiosk.hot ? 'c-y' : 'c-o5'">{{ kiosk.battery.temp.toFixed(1) }}°</span>
+              <span class="pw-s" :class="kiosk.battery.plugged ? 'c-c4' : 'c-g5'">{{ t(kiosk.battery.plugged ? 'x.b_chg' : 'x.b_nochg') }}</span>
+            </template>
+            <span v-else class="pw-s c-g5">{{ t('x.b_none') }}</span>
+          </div>
+          <!-- the gauge: the cell's level, and the window it is kept in -->
+          <svg class="pw-g" :width="gaugeW" height="22" aria-hidden="true">
+            <rect v-for="k in 20" :key="k" :x="(k - 1) * gaugeW / 20" y="4" :width="gaugeW / 20 - 2" height="14"
+                  :fill="kiosk.battery && (k - .5) * 5 <= kiosk.battery.level ? (k * 5 > chargePref.max || k * 5 <= chargePref.min ? 'var(--o4)' : 'var(--c3)') : 'var(--g1)'" />
+            <path :d="`M${chargePref.min * gaugeW / 100} 0 V22 M${chargePref.max * gaugeW / 100 - 2} 0 V22`" stroke="var(--y4)" stroke-width="2" :opacity="chargePref.on ? 1 : .4" />
+          </svg>
+          <LToggle class="pw-on" compact :on="chargePref.on" :label="t('x.k_chg')" @toggle="setCharge({ on: $event })" />
+          <div class="pw-r pw-r1">
+            <span class="k">{{ t('x.k_chg_min') }}</span>
+            <LSlider class="pw-sl" :reach="4" :value="chargePref.min" :target="chargePref.min" :min="10" :max="80" :step="5" :n="14" :w="sliderW" :h="22" color="var(--y4)" unit="%" :aria="t('x.k_chg_min')" @commit="setCharge({ min: $event })" />
+            <span class="num pw-v">{{ chargePref.min }}%</span>
+          </div>
+          <div class="pw-r pw-r2">
+            <span class="k">{{ t('x.k_chg_max') }}</span>
+            <LSlider class="pw-sl" :reach="4" :value="chargePref.max" :target="chargePref.max" :min="30" :max="100" :step="5" :n="14" :w="sliderW" :h="22" color="var(--y4)" unit="%" :aria="t('x.k_chg_max')" @commit="setCharge({ max: $event })" />
+            <span class="num pw-v">{{ chargePref.max }}%</span>
+          </div>
+        </template>
+
         <!-- modes: simulation and display alignment -->
         <template v-else>
           <LToggle class="kt kt0" :on="demo.on" :label="t('x.sim_mode')" :sub="t('x.sim_mode_d')" @toggle="setSim" />
@@ -227,7 +257,7 @@ import { detectLocale, getLocalePreference, setLocalePreference, type LocalePref
 import { MAC_RE, brokerUrl, chamber as ch, chamberLive, saveChamberConfig, type ChamberBroker } from '../chamber'
 import { usePlant } from '../systems'
 import { setSound, sound } from '../sfx'
-import { brightPref, dimPref, fxPref, setBright, setFxRes, type FxRes, kiosk, setDimPref } from '../kiosk'
+import { brightPref, chargePref, dimPref, fxPref, setBright, setCharge, setFxRes, type FxRes, kiosk, setDimPref } from '../kiosk'
 import { stage } from '../stage'
 import { confirmPanel, notice, run, useStrobe } from '../ui'
 import { demo, startDemo, stopDemo } from '../demo'
@@ -386,8 +416,8 @@ const setRecovery = async (on: boolean) => {
 }
 
 /* ---- interface: three pages ---- */
-type IfacePage = 'display' | 'standby' | 'modes'
-const IFACE: IfacePage[] = ['display', 'standby', 'modes']
+type IfacePage = 'display' | 'standby' | 'power' | 'modes'
+const IFACE: IfacePage[] = ['display', 'standby', 'power', 'modes']
 const IFACE_KEY = 'lcars_ops_iface'
 const readIface = (): IfacePage => {
   try {
@@ -436,6 +466,9 @@ const resetAlignAsk = async () => {
 /* ---- interface ---- */
 // each language's name in its own script (and font)
 const FXRES: FxRes[] = ['low', 'mid', 'high', 'max']
+// the power page: the gauge spans the pane, the sliders what is left after their label and value
+const gaugeW = computed(() => 414 + stage.wing)
+const sliderW = computed(() => 290 + stage.wing)
 // the brightness slider takes what is left of the row after its switch
 const brightW = computed(() => Math.max(80, 94 + Math.floor(stage.wing / 4)))
 const LANGS: { v: LocalePreference, label: string, lang?: string }[] = [
@@ -659,7 +692,21 @@ onBeforeUnmount(() => {
 .sb2 { position: absolute; left: 206px; top: 228px; width: 208px; height: 38px; }
 .dx1 { position: absolute; left: 0; top: 222px; width: 188px; height: 42px; }
 /* boxed in by the pane top and the first row (8 px below): 28 high, 30 to touch */
-.seg { position: absolute; top: 0; width: 103px; height: 28px; font-size: 13px; }
+.seg { position: absolute; top: 0; width: calc((314px + var(--xw, 0px)) / 4 - 2px); height: 28px; font-size: 13px; }
+.pw { position: absolute; left: 0; top: 40px; height: 30px; display: flex; align-items: baseline; }
+.pw .k { width: 64px; }
+.pw-lv { font-size: 28px; line-height: 30px; margin-right: 14px; }
+.pw-u { font-size: 15px; margin-left: 2px; }
+.pw-t { font-size: 18px; margin-right: 14px; }
+.pw-s { font-size: 15px; }
+.pw-g { position: absolute; left: 0; top: 76px; }
+.pw-on { position: absolute; left: 0; top: 110px; width: calc(220px + var(--xw, 0px) / 2); }
+.pw-r { position: absolute; left: 0; width: calc(414px + var(--xw, 0px)); height: 34px; }
+.pw-r1 { top: 160px; }
+.pw-r2 { top: 206px; }
+.pw-r .k { position: absolute; left: 0; top: 9px; }
+.pw-sl { position: absolute; left: 64px; top: 6px; }
+.pw-v { position: absolute; right: 0; top: 7px; font-size: 16px; color: var(--y4); }
 .mo1 { position: absolute; left: 0; top: 76px; width: calc(414px + var(--xw, 0px)); }
 .al-sum { font-size: 14px !important; }
 .mo-note { position: absolute; left: 0; top: 114px; width: calc(414px + var(--xw, 0px)); text-transform: none; line-height: 15px; }
