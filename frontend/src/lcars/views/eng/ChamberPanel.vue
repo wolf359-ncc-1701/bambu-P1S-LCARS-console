@@ -79,6 +79,7 @@
             <LBtn class="tmin tkey" :label="t('x.keypad')" tone="o4" shape="pp" @press="keyMinutes" />
             <LBtn class="tset" :label="`${tmin} ${t(tkind === 'start' ? 'x.ch_timer_start' : 'x.ch_timer_stop')}`" tone="o3" shape="pr" dot :disabled="!live" @press="setTimer" />
           </template>
+          <LBtn class="after" :label="t('x.ch_after_print')" :tone="ch.afterPrint ? 'o3' : 'g2'" shape="pr" :dot="ch.afterPrint" :active="ch.afterPrint" @press="toggleAfter" />
           <div class="note">{{ t('x.ch_local_note') }}</div>
         </template>
 
@@ -106,7 +107,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
   chamber as ch, chamberLive, clearChamberTimer, savePlan, setChamberMode, setChamberPoll, setChamberRelay,
-  setChamberStart, setChamberStop, setChamberTimer, setChamberWork,
+  setChamberAfterPrint, setChamberStart, setChamberStop, setChamberTimer, setChamberWork,
 } from '../../chamber'
 import { anchors, useCamera } from '../../plant3d'
 import { stage } from '../../stage'
@@ -190,6 +191,12 @@ const setTimer = () => {
   notice(`${t('x.ch_timer')} • ${tmin.value} ${t(tkind.value === 'start' ? 'x.ch_timer_start' : 'x.ch_timer_stop')}`, 'o')
 }
 
+const toggleAfter = () => {
+  const on = !ch.afterPrint
+  setChamberAfterPrint(on)
+  notice(on ? t('x.ch_after_print') : `${t('x.ch_after_print')} • ${t('x.off')}`, on ? 'o' : 'c')
+}
+
 /* ---- schedule ---- */
 const addPlan = async () => {
   const hm = await keypad({ title: t('x.ch_plan_at'), sub: t('x.ch_hhmm'), value: 730, min: 0, max: 2359, unit: '', maxLen: 4 })
@@ -267,12 +274,13 @@ svg.view.hand > *, svg.view.hand g > * { opacity: 0 !important; }
 .k2 { left: 150px; }
 .tmin { position: absolute; top: 34px; width: 56px; height: 26px; font-size: 14px; }
 .tkey { left: 240px; width: 60px; font-size: 12px; }
-.tset { position: absolute; left: 0; top: 66px; width: 300px; height: 36px; font-size: 15px; }
-.tm-on { position: absolute; left: 0; top: 0; width: 300px; height: 100px; }
+.tset { position: absolute; left: 0; top: 66px; width: 300px; height: 32px; font-size: 15px; }
+.after { position: absolute; left: 0; top: 102px; width: 300px; height: 26px; font-size: 13px; }
+.tm-on { position: absolute; left: 0; top: 0; width: 300px; height: 98px; }
 .tm-left { font-size: 34px; line-height: 38px; }
 .tm-k { display: block; font-size: 14px; color: var(--g6); }
 .tm-x { position: absolute; left: 160px; top: 4px; width: 140px; height: 36px; }
-.note { position: absolute; left: 0; top: 116px; font-size: 11px; line-height: 13px; color: var(--g5); }
+.note { position: absolute; left: 0; top: 131px; font-size: 11px; line-height: 11px; color: var(--g5); }
 .big-note { top: 4px; font-size: 14px; }
 
 .plan { position: absolute; left: 0; width: 300px; height: 26px; background: var(--g1); }

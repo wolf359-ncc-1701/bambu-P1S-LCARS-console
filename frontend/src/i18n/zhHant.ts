@@ -386,6 +386,8 @@ export const zhHant = {
     "ch_unset": "未配置加熱器",
     "ch_cfg": "在 設置 → 倉溫 中填寫設備 MAC",
     "ch_local_note": "定時由本屏執行，請保持本屏運行",
+    "ch_after_print": "本輪打印結束後停止",
+    "ch_after_done": "打印已結束 • 倉溫加熱已停止",
     "ch_confirm_halt": "確定要停止加熱器工作嗎？",
     "ch_confirm_run": "確定要讓加熱器開始工作嗎？",
     "ch_hyst_err": "停止溫度必須高於開始溫度",

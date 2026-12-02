@@ -1,10 +1,11 @@
 /* The printer modelled as a replicator plant: a small dependency graph of systems whose
    states colour the MSD and the readout blocks together, so a fault visibly cascades.
    States: off, standby, nominal, caution, alert. A node is never healthier than its feeds. */
-import { computed } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import { GcodeState, type DevicePrint } from '@bambulab-p1screen/printer-api'
 import { client } from '../printer'
 import { usePrinterStore } from '../stores/printer'
+import { JobEnd } from './jobEnd'
 
 export type SysState = 'off' | 'standby' | 'nominal' | 'caution' | 'alert'
 export type SysId = 'link' | 'stores' | 'feed' | 'core' | 'pad' | 'coolant' | 'chamber'
@@ -69,8 +70,33 @@ export const computeSystems = (p: DevicePrint | undefined, connected: boolean) =
 
 export type Condition = 'none' | 'green' | 'yellow' | 'red'
 
+/* One shared watcher decides when a finished job leaves the screen (see jobEnd.ts). */
+const JOB_KEY = 'lcars_job_cleared'
+const jobHidden = ref(false)
+let jobWatch = false
+const watchJobEnd = (device: Ref<DevicePrint | undefined>) => {
+  if (jobWatch) return
+  jobWatch = true
+  let saved = ''
+  try { saved = localStorage.getItem(JOB_KEY) ?? '' } catch { /* private mode */ }
+  const end = new JobEnd(saved)
+  let timer = 0
+  const check = () => {
+    window.clearTimeout(timer)
+    const { hide, wake } = end.step(device.value, Date.now())
+    jobHidden.value = hide
+    if (end.cleared !== saved) {
+      saved = end.cleared
+      try { localStorage.setItem(JOB_KEY, saved) } catch { /* private mode */ }
+    }
+    if (wake) timer = window.setTimeout(check, Math.max(1000, wake - Date.now()))
+  }
+  watch(device, check, { immediate: true })
+}
+
 export const usePlant = () => {
   const { device, modules, linkVersion } = usePrinterStore()
+  watchJobEnd(device)
   const connected = computed(() => {
     void linkVersion.value // connection state lives outside Vue; this re-reads it on every change
     return !!client.mqttClient?.connected && !!device.value
@@ -83,7 +109,8 @@ export const usePlant = () => {
     if (p.gcode_state === GcodeState.Pause || p.gcode_state === GcodeState.Failed || (p.hms?.length ?? 0) > 0) return 'yellow'
     return 'green'
   })
-  const printing = computed(() => [
+  // a finished job stays on screen until it is cleared (filament back + five minutes)
+  const printing = computed(() => !jobHidden.value && [
     GcodeState.Slicing, GcodeState.Prepare, GcodeState.Running, GcodeState.Pause, GcodeState.Finish, GcodeState.Failed,
   ].includes(device.value?.gcode_state ?? GcodeState.Unknown))
   const active = computed(() => [GcodeState.Running, GcodeState.Pause, GcodeState.Prepare, GcodeState.Slicing]

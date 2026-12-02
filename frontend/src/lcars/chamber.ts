@@ -11,7 +11,9 @@
    timer API needs the account login), so they only fire while the console runs. */
 import { reactive } from 'vue'
 import type { MqttClient } from 'mqtt'
+import type { DevicePrint } from '@bambulab-p1screen/printer-api'
 import { client as printer } from '../printer'
+import { END_CAP_MS, filamentBack } from './jobEnd'
 
 export type ChamberBroker = 'cloud' | 'sim'
 type Config = { mac: string, broker: ChamberBroker }
@@ -21,6 +23,7 @@ type Timer = { kind: 'start' | 'stop', at: number } | null
 const CFG_KEY = 'lcars_chamber'
 const TIMER_KEY = 'lcars_chamber_timer'
 const PLAN_KEY = 'lcars_chamber_plan'
+const AFTER_KEY = 'lcars_chamber_after'
 
 const read = <T>(key: string, fallback: T): T => {
   try {
@@ -54,6 +57,8 @@ export const chamber = reactive({
   seen: 0,
   timer: read<Timer>(TIMER_KEY, null),
   plan: read<PlanEntry[]>(PLAN_KEY, []),
+  // stop heating once the current print ends (one-shot: clears itself when it fires)
+  afterPrint: read<boolean>(AFTER_KEY, false),
 })
 
 export const brokerUrl = (b: ChamberBroker) =>
@@ -206,10 +211,65 @@ export const savePlan = (plan: PlanEntry[]) => {
   write(PLAN_KEY, plan)
 }
 
+/* ---- stop when the print ends ---- */
+export const setChamberAfterPrint = (on: boolean) => {
+  chamber.afterPrint = on
+  write(AFTER_KEY, on)
+}
+
+/* The same rule as the home page (jobEnd.ts): a print is over once the job has left the
+   running states AND the AMS has drawn the filament back (an external spool or no AMS has
+   nothing to draw back). If the unload never shows, the stop comes twenty minutes after the
+   job ended. */
+const ACTIVE = ['RUNNING', 'PAUSE', 'PREPARE', 'SLICING']
+let wasActive: boolean | null = null
+let lastReport: DevicePrint | undefined
+let endedAt = 0 // the job left the running states while armed: waiting for the filament
+let owedAt = 0 // the filament is back: the stop is owed from here
+let onAfterPrint: (() => void) | null = null
+export const onChamberAfterPrint = (fn: () => void) => { onAfterPrint = fn }
+
+const stopAfterPrint = () => {
+  const now = Date.now()
+  if (!chamber.afterPrint) {
+    endedAt = owedAt = 0
+    return
+  }
+  if (endedAt && !owedAt && lastReport && (filamentBack(lastReport) || now - endedAt >= END_CAP_MS)) owedAt = now
+  if (!owedAt) return
+  // the heater may be offline at that moment: keep trying for ten minutes, like the timer
+  if (now - owedAt > 600000) {
+    endedAt = owedAt = 0
+    return
+  }
+  if (!client?.connected || !chamberLive()) return
+  try { heat(false) } catch { return }
+  endedAt = owedAt = 0
+  setChamberAfterPrint(false)
+  onAfterPrint?.()
+}
+
+/* Fed with every status report from the printer. */
+export const chamberPrintReport = (p: DevicePrint | undefined) => {
+  const state = p?.gcode_state
+  // a lost link reports nothing or UNKNOWN: that is not the end of the print
+  if (!p || !state || state === 'UNKNOWN' || printer.isDemo) return
+  lastReport = p
+  const active = ACTIVE.includes(state)
+  if (active) {
+    endedAt = owedAt = 0
+  } else if (wasActive && chamber.afterPrint) {
+    endedAt = Date.now()
+  }
+  wasActive = active
+  stopAfterPrint()
+}
+
 const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
 
 const runSchedule = () => {
   // act only on a heater that is reporting: its state decides what to send
+  stopAfterPrint()
   if (!client?.connected || !chamberLive()) return
   const now = Date.now()
   const tm = chamber.timer

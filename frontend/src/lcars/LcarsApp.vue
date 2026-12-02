@@ -126,7 +126,7 @@ import { usePlant } from './systems'
 import { notice, ui } from './ui'
 import { ensureGcode } from './gcode'
 import { isNight } from './night'
-import { startChamber } from './chamber'
+import { chamberPrintReport, onChamberAfterPrint, startChamber } from './chamber'
 import { initKiosk, kiosk, setLight, wake, wakeScreen, type Light } from './kiosk'
 import { AFTER_JOB_MS, STANDBY_AFTER_MS, enterStandby, exitStandby, standby } from './standby'
 import { dropGcode } from './gcode'
@@ -454,6 +454,8 @@ watch(condition, (c, prev) => {
   // at night only a red alert wakes the screen
   if (c === 'red' || (c === 'yellow' && !isNight())) wake()
 })
+// every report: the bay heater's "stop when this print ends" waits for the filament unload
+watch(device, p => chamberPrintReport(p))
 watch(() => device.value?.gcode_state, (s, prev) => {
   if (!prev || s === prev) return
   if (s === GcodeState.Running && (prev === GcodeState.Prepare || prev === GcodeState.Idle || prev === GcodeState.Slicing)) play('printStart')
@@ -495,6 +497,7 @@ watch(autoActive, (on, was) => {
 onMounted(() => {
   bindPrinterClient()
   startChamber()
+  onChamberAfterPrint(() => notice(t('x.ch_after_done'), 'o'))
   voice.allowed = () => lang.value === 'en'
   initSound(() => autoActive.value || Date.now() - lastInput > 60000)
   // backlight stays up while the printer works, an alert is up or someone was here lately
