@@ -1,0 +1,73 @@
+No Chrome 57–70 CSS/JS incompatibilities appear in these two files (neither uses `gap`, `inset`, `clamp()`, `:focus-visible`, etc.). The concrete performance and correctness issues found are:
+
+### Performance (Adreno 506 / DPR 3)
+
+1. **`src/lcars/components/LRedAlert.vue` — lines 5–13, 70–74, 91–102** (`(b)` many composited layers / continuous compositor work)
+   ```html
+   <span v-for="i in 9" :key="i" class="ra-bar" :style="barStyle(side, i)"><i></i></span>
+   ```
+   ```css
+   .ra-bar { animation: raBar 2s steps(6) infinite; }
+   ```
+   Two sides × 2 rows × 9 bars create **36 elements** with active `transform` keyframe animations and 9 distinct `animation-delay` offsets (`25ms * k`), promoting 36 separate GPU texture layers at DPR 3. Moreover, CSS `steps(6)` applies per keyframe segment (`0%→37%`, `37%→42%`, `42%→70%`, `70%→100%`) across 9 staggered delays, keeping the compositor ticking continuously.
+   **Fix:** Drive the stepped pulse from the shared 100 ms `ambient` clock via `opacity` (or a single CSS class toggle per column pair), or render all 36 bars inside one `<svg>`/`<canvas>` and step group opacity without 36 promoted DOM layers.
+
+2. **`src/lcars/views/StoresView.vue` — lines 24, 47, 347–363** (`(b)` CPU rasterization / large SVG repaint)
+   ```ts
+   ambientAdd(el, steps, steps.map(() => 140), 'stroke-dashoffset')
+   ```
+   Mutating `stroke-dashoffset` every 140 ms (~7 Hz) on `<path ref="flowPath">` inside `<svg class="bank" width="316" height="200">` (`948×600` device pixels at DPR 3) cannot be compositor-accelerated and invalidates the entire `<svg>` paint surface, forcing CPU re-rasterization of all 4 silos, clipPaths, hatch lines, and text ~7 times/sec while filament is flowing.
+   **Fix:** Move the animated conduit `<path>` into its own tightly bounded `<svg>` overlay (sized to the `y=144..188` conduit area only), or replace `stroke-dashoffset` animation with a static conduit and a tiny CSS-transformed pulse/opacity indicator.
+
+---
+
+### Correctness Bugs
+
+3. **`src/lcars/views/StoresView.vue` — lines 85–86, 243, 281–285** (`(c)` null-dereference crash when no AMS is attached)
+   ```html
+   <LBtn ... label="SCAN SIGNATURE" ... :disabled="selKey === 'ext' || !connected" @press="scan" />
+   <LBtn ... label="PATTERN" ... :disabled="!connected" @press="edit" />
+   ```
+   `selKey` initializes to `'0'`. When `units` is empty (`unit.value` is `undefined`) and `connected` is `true`, both `SCAN SIGNATURE` and `PATTERN` remain enabled; clicking either runs `unit.value!.id` (`scan()` line 281, `edit()` line 284) and throws `TypeError: Cannot read properties of undefined (reading 'id')`.
+   **Fix:** Disable `SCAN SIGNATURE` when `!unit` (`:disabled="selKey === 'ext' || !unit || !connected"`), disable `PATTERN` when `!unit && selKey !== 'ext'`, and guard `if (!unit.value) return` in `scan()` and `edit()`.
+
+4. **`src/lcars/views/StoresView.vue` — lines 99, 143–149, 329–335** (`(c)` crash in Store Config when `p.ams` is missing)
+   ```ts
+   if (ok && p) {
+     if (key === 'tray_read_option') p.ams.insert_flag = on
+     if (key === 'startup_read_option') p.ams.power_on_flag = on
+   ```
+   `STORE CONFIG` is only gated on `!connected`. On a printer without `client.device.print.ams` populated, toggling `SCAN ON INSERTION` or `SCAN ON POWER-UP` throws `TypeError: Cannot set properties of undefined`.
+   **Fix:** Guard `if (p.ams)` before mutating `p.ams.insert_flag` / `p.ams.power_on_flag`, and disable the AMS-only toggles (or `cfg-b`) when `!units.value.length`.
+
+5. **`src/lcars/views/StoresView.vue` — lines 32, 38–39, 192–195, 211–213** (`(c)` invisible black text on black background at low remaining %)
+   ```ts
+   ink: loaded && tray.tray_color ? inkFor(tray.tray_color) : 'var(--g5)',
+   ```
+   ```html
+   <rect x="6" :y="140 - s.fill * 110" width="42" :height="s.fill * 110" :fill="s.color" ... />
+   <text x="27" y="92" ... :fill="s.ink">{{ s.material }}</text>
+   <text v-if="s.loaded" x="27" y="106" ... :fill="s.ink">{{ s.known ? `${s.remain}%` : '?' }}</text>
+   ```
+   `inkFor` returns `'#000'` for bright filament colors regardless of fill height. When `remain < 44%` (`140 - s.fill * 110 > 91.6`), `y="92"` sits above the colored fill over the `#000` silo background; below `31%`, both `y="92"` and `y="106"` sit over `#000`, making light-filament labels `#000` on `#000` (invisible).
+   **Fix:** Use `'var(--g6)'` whenever the fill doesn't reach behind the text (e.g., `s.fill < 0.5`), or add a dark `stroke="#000" stroke-width="2" paint-order="stroke"` / backing pill behind the text.
+
+6. **`src/lcars/views/StoresView.vue` — line 260** (`(c)` black swatch for empty slot)
+   ```ts
+   const selColor = computed(() => (selTray.value?.tray_color ? `#${selTray.value.tray_color.slice(0, 6)}` : 'var(--g2)'))
+   ```
+   Unlike `silos` (line 212) and `ext` (line 238), `selColor` does not check `selTray.value?.tray_type`. Empty slots whose `tray_color` is `'00000000'` render `#000000` (invisible against `#000`) instead of `'var(--g2)'`.
+   **Fix:** Check `selTray.value?.tray_type && selTray.value?.tray_color ? \`#${selTray.value.tray_color.slice(0, 6)}\` : 'var(--g2)'`.
+
+7. **`src/lcars/views/StoresView.vue` — lines 181–182, 245–252** (`(c)` stale `unitId` desyncs active unit button)
+   ```ts
+   watch(units, (list) => {
+     if (!unitId.value && list.length) { ... }
+   }, { immediate: true })
+   ```
+   If `units` changes (e.g. printer switch / AMS disconnected) so the previous `unitId.value` is no longer in `list`, `unit` falls back to `units.value[0]` while `unitId.value` stays stale, leaving no unit button `:active`.
+   **Fix:** Check `if (list.length && (!unitId.value || !list.some(u => u.id === unitId.value)))` when assigning `unitId.value`.
+
+8. **`src/lcars/views/StoresView.vue` (lines 30–31) & `src/lcars/components/LRedAlert.vue` (lines 18, 23)** (`(c)` document-global SVG `clipPath` ID collisions)
+   `<clipPath :id="\`silo${i}\`">` and `<clipPath id="raWing">` use un-scoped IDs. If two instances coexist briefly (e.g., during a route `<Transition>`), `url(#...)` resolves to the first matching ID in the DOM (the leaving instance).
+   **Fix:** Prefix `clipPath` IDs and `url(#...)` references with a per-component-instance unique ID (e.g. `useId()` or a module counter).

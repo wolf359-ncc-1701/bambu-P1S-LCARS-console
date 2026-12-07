@@ -1,0 +1,19 @@
+### 1. [Low] `frontend/src/lcars/views/OpsView.vue` — Vessel list mislabels `'auto'` connection mode as local/LAN
+
+**Exact code (line 27):**
+```vue
+<span class="ship-s">{{ d.serial }} • {{ t(d.connect === 'cloud' && d.from !== 'local' ? 'x.link_cloud' : 'x.link_local') }}</span>
+```
+
+**Why it is wrong:**
+`DeviceConnectionMode` now includes `'auto'` (which this view sets via `setLink('auto')` and reloads into `devices.value`), but the vessel list still uses a two-way check for `d.connect === 'cloud'`. Any device with `d.connect === 'auto'` falls into the `else` branch and is labeled `x.link_local`.
+
+**Failure scenario:**
+1. On a cloud-registered printer, open **Ops → Comms** and press **Auto** (`setLink('auto')` writes `{ connect: 'auto' }` and refreshes `devices`).
+2. Switch to **Ops → Vessel**.
+3. The printer row displays `t('x.link_local')` (LAN) instead of `t('x.lk_auto')` (Auto).
+
+**Minimal fix:**
+```vue
+<span class="ship-s">{{ d.serial }} • {{ t(d.from !== 'local' && d.connect === 'cloud' ? 'x.link_cloud' : d.from !== 'local' && d.connect === 'auto' ? 'x.lk_auto' : 'x.link_local') }}</span>
+```

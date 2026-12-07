@@ -1,0 +1,71 @@
+### 1. High — `frontend/src/printer.ts`
+**Code:**
+```ts
+client.on(PrinterEvent.MQTT_STATE_CHANGE, () => {
+  ...
+})
+
+export const connectPrinter = (device: DeviceRecord) => {
+  // while the simulated printer is on, the real one is not linked (simulation mode ends first)
+  if (client.isDemo) return client.mqttClient
+  stopAuto()
+  if (device.connect === 'auto' && device.from !== 'local' && canCloud(device) && device.ip && device.code) {
+    auto.device = device
+```
+(along with `PrinterClient.connectDemo()` in `packages/printer-api/src/PrinterClient.ts`, which installs the stand-in and emits `PrinterEvent.MQTT_STATE_CHANGE` directly).
+
+**Why it is wrong:**
+`connectDemo()` bypasses `connectPrinter()`, so `stopAuto()` is never called when entering simulation mode, and `client.on(PrinterEvent.MQTT_STATE_CHANGE, ...)` has no `client.isDemo` guard. Any active `auto` state (`auto.device` and armed failover/LAN-probe timers) remains alive while `client.isDemo` is `true` — and `MQTT_STATE_CHANGE` receives `getPrinterConnectionMode() === 'demo'` (which is not `'local'`) while `auto.device` is still set.
+
+**Concrete failure scenario:**
+The user's printer is configured with `connect: 'auto'` while Bambu Studio holds LAN 8883, so either the LAN failover timer is running or the console is on cloud fallback with the periodic LAN probe timer armed. The user starts demo mode; `connectDemo()` closes the real MQTT socket and installs the stand-in, but `auto` keeps running. When the failover or LAN probe timer fires, `printer.ts` probes the real printer on LAN 8883 or calls `client.connect(...)` directly (bypassing `connectPrinter()`), which ends the demo stand-in, flips `client.isDemo` back to `false`, and silently reconnects to the real printer while the user believes simulation mode is active — allowing subsequent commands to reach the real printer.
+
+**Minimal fix:**
+At the top of the `client.on(PrinterEvent.MQTT_STATE_CHANGE, ...)` listener in `frontend/src/printer.ts`, stop `auto` whenever demo mode is active:
+```ts
+if (client.isDemo) {
+  stopAuto()
+  return
+}
+```
+(and guard any async failover/probe callback in `auto` with `if (client.isDemo) return`).
+
+---
+
+### 2. Medium — `frontend/src/lcars/gcode.ts`
+**Code:**
+```ts
+let index: GcodeIndex | null = null
+let loadSeq = 0
+/* the simulated printer's plate (demo mode has no file to read it from) */
+let demoPlate: PlateObject[] | null = null
+export const setDemoPlate = (objs: PlateObject[] | null) => {
+  demoPlate = objs
+  if (!objs) gcode.objects = []
+}
+```
+and in `ensureGcode`:
+```ts
+  const mine = ++loadSeq
+  if (!lanTarget()) {
+    gcode.status = 'cloud'
+    if (demoPlate) gcode.objects = demoPlate.map(o => ({ ...o, box: [...o.box] as PlateObject['box'] }))
+    return
+  }
+```
+
+**Why it is wrong:**
+`setDemoPlate()` does not increment `loadSeq`, so it does not cancel an in-flight `ensureGcode()` download that was already running for the real printer.
+
+**Concrete failure scenario:**
+While connected to the real printer over a slow relayed LAN link, `ensureGcode()` is in flight downloading the active job's G-code (`mine === loadSeq`). The user enters demo mode and `setDemoPlate(...)` runs without immediately triggering a new `ensureGcode()` call (e.g., demo starts idle or `setDemoPlate(null)` clears the plate). When the slow real-printer download finishes, `mine === loadSeq` still holds and it overwrites `gcode.objects`, `gcode.status`, and `index` with the real printer's data while demo mode is active.
+
+**Minimal fix:**
+Invalidate in-flight loads inside `setDemoPlate`:
+```ts
+export const setDemoPlate = (objs: PlateObject[] | null) => {
+  loadSeq++
+  demoPlate = objs
+  if (!objs) gcode.objects = []
+}
+```

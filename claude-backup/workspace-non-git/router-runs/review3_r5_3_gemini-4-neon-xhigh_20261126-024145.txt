@@ -1,0 +1,139 @@
+### 1. Medium — `frontend/src/lcars/LcarsApp.vue`: `linkLine` gets permanently stuck on `x.no_link` when a newly added printer cannot connect
+
+**Code:**
+```ts
+const linkLine = computed(() => {
+  // read the reactive link first: the stored device list itself is not reactive
+  const online = connected.value
+  void device.value
+  const dev = getCurrentDevice()
+  if (!dev) return t('x.no_link')
+  if (!online) return `${dev.name} • ${linkTrouble()}`
+  ...
+})
+const linkTrouble = () => {
+  void clock.value
+  ...
+}
+```
+
+**Why it is wrong:**
+`getCurrentDevice()` is not reactive. When no device is configured (`!dev`), `linkLine` returns `t('x.no_link')` before calling `linkTrouble()`, so `clock.value` is never tracked as a dependency.
+
+**Concrete failure scenario:**
+On a fresh setup (or after deleting the only device), `connected.value` is `false` and `device.value` is `null`, so `linkLine` caches `t('x.no_link')` without subscribing to `clock`. The user adds a printer with a wrong access code/IP or while port 8883 is held by Bambu Studio. Because `connected.value` stays `false` and `device.value` stays `null`, `linkLine` never recomputes: the header stays stuck on `x.no_link` instead of showing the device name, auth/muted reason, and retry countdown (even while the Relink button appears, since `showRelink` does read `clock.value` first).
+
+**Minimal fix:**
+Read `clock.value` whenever `!online`, before the `!dev` early return:
+```ts
+const online = connected.value
+if (!online) void clock.value
+void device.value
+const dev = getCurrentDevice()
+if (!dev) return t('x.no_link')
+if (!online) return `${dev.name} • ${linkTrouble()}`
+```
+
+---
+
+### 2. Medium — `frontend/src/lcars/LcarsApp.vue`: `watch(jobKey)` never re-triggers `ensureGcode` when LAN becomes available mid-job
+
+**Code:**
+```ts
+const jobKey = computed(() => {
+  const p = device.value
+  if (!p || !active.value || (!p.task_id && !p.subtask_name && !p.gcode_file)) return ''
+  return `${p.task_id || ''}|${p.subtask_name || ''}|${p.gcode_file || ''}`
+})
+watch(jobKey, (k) => {
+  if (k) ensureGcode(k, device.value?.subtask_name, device.value?.gcode_file)
+}, { immediate: true })
+```
+
+**Why it is wrong:**
+`jobKey` depends only on `active`, `task_id`, `subtask_name`, and `gcode_file`. If a job starts while control is on the cloud broker (or LAN is unreachable) and the link later switches to LAN, none of those fields change, so `jobKey` returns the same string and `watch(jobKey)` never calls `ensureGcode` again.
+
+**Concrete failure scenario:**
+A device in `auto` mode (without LAN media) fails over to the cloud broker because Bambu Studio is holding LAN 8883. A print starts, cloud MQTT populates `jobKey`, and `ensureGcode` runs while on cloud (cannot read LAN FTPS). Three minutes later, the LAN probe succeeds and switches back to LAN keeping the job state. Because `jobKey` is unchanged, `ensureGcode` is never re-invoked, leaving standby G-code lines and skip-objects plate objects unavailable for the remainder of the print.
+
+**Minimal fix:**
+Include the connection state/mode in the watch trigger while still passing `jobKey.value` to `ensureGcode`:
+```ts
+const gcodeTrigger = computed(() => {
+  const k = jobKey.value
+  if (!k) return ''
+  void device.value
+  return `${k}|${connected.value ? getPrinterConnectionMode() : ''}`
+})
+watch(gcodeTrigger, (v) => {
+  if (v && jobKey.value) ensureGcode(jobKey.value, device.value?.subtask_name, device.value?.gcode_file)
+}, { immediate: true })
+```
+
+---
+
+### 3. Medium — `frontend/src/lcars/LcarsApp.vue`: Yellow alert still calls `wake()` during night mode
+
+**Code:**
+```ts
+const freshAlert = computed(() => {
+  void now.value
+  // at night only a red alert wakes the console
+  return condition.value === 'red' || (condition.value === 'yellow' && Date.now() - yellowSince < AFTER_JOB_MS && !isNight())
+})
+...
+watch(condition, (c, prev) => {
+  if (c === 'yellow' && prev === 'green') play('caution')
+  if (c === 'red' || c === 'yellow') wake()
+})
+```
+
+**Why it is wrong:**
+The night-mode change explicitly prevents yellow alerts from triggering `freshAlert` (`// at night only a red alert wakes the console`), but `watch(condition)` still unconditionally calls `wake()` from `./kiosk` when `condition` becomes `'yellow'`.
+
+**Concrete failure scenario:**
+During the night window while the console is dimmed/asleep, the printer raises a yellow warning (e.g., an HMS caution). `freshAlert` stays `false`, but `watch(condition)` still invokes `wake()`, waking the kiosk display at night.
+
+**Minimal fix:**
+```ts
+watch(condition, (c, prev) => {
+  if (c === 'yellow' && prev === 'green') play('caution')
+  if (c === 'red' || (c === 'yellow' && !isNight())) wake()
+})
+```
+
+---
+
+### 4. Low — `frontend/src/lcars/LcarsApp.vue`: `downSince` is not reset when adding a device or switching from an offline device, bypassing the 4 s relink delay
+
+**Code:**
+```ts
+/* Relink control, shown once the link has been down for a few seconds (not during a normal connect) */
+const downSince = ref(0)
+watch(connected, (on) => { downSince.value = on ? 0 : Date.now() }, { immediate: true })
+const showRelink = computed(() => {
+  void clock.value
+  void device.value
+  return !!getCurrentDevice() && !connected.value && downSince.value > 0 && Date.now() - downSince.value > 4000
+})
+```
+
+**Why it is wrong:**
+`watch(connected, ..., { immediate: true })` stamps `downSince` on mount even when no device is configured, and never resets it when a device is added or when switching from an offline device to another device because `connected` stays `false`.
+
+**Concrete failure scenario:**
+The kiosk boots with no device configured (or Printer A has been offline for >4 s). The user adds or switches to Printer B over a slow relayed link (200–700 ms handshake). Since `connected` remained `false`, `Date.now() - downSince.value > 4000` is immediately `true` and the Relink button slides over the section title during the normal initial connection.
+
+**Minimal fix:**
+Track the selected device's serial alongside `connected` and only start `downSince` when a device is present:
+```ts
+const downSince = ref(0)
+const devSerial = computed(() => {
+  void clock.value
+  void device.value
+  return getCurrentDevice()?.serial ?? ''
+})
+watch([connected, devSerial], ([on, serial]) => {
+  downSince.value = !on && serial ? Date.now() : 0
+}, { immediate: true })
+```

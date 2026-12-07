@@ -1,0 +1,40 @@
+1. **[Bug] `views/AlertsView.vue` (lines 4–5, 20, 39, 57)** — `.list` and `.det` use `class="stg"` with `data-o="1"/"2"` and declare `root = ref<HTMLElement | null>(null)`, but `releaseChain` is never imported or called (unlike `LibraryView` and `PatternView`). If `.stg` starts hidden until released, the entire Alerts view stays invisible.  
+   **Fix:** Import `releaseChain` from `../ambient`, call `stop = releaseChain(root.value, [40, 180])` in `onMounted`, and call `stop()` in `onBeforeUnmount`.
+
+2. **[Bug / Perf] `views/LibraryView.vue` (`select`, lines 104–127)** — Rapidly tapping files opens concurrent FTPS connections (`openFtp()`) and downloads multiple up-to-8MB `.3mf` files into RAM simultaneously; `seq` is only checked *after* `downloadContent()` resolves, and neither re-selection nor `onBeforeUnmount` closes the in-flight FTP handle. This exhausts the P1S's limited FTPS slots and spikes memory on the Redmi Note 4X.  
+   **Fix:** Store the active preview FTP handle at component scope and call `previewFtp?.close()` immediately at the start of `select()` and inside `onBeforeUnmount()`.
+
+3. **[Bug] `views/LibraryView.vue` (`commence`, lines 46, 129–158)** — The commence button is only `:disabled="!sel || busy"`, not while `detail.state === 'loading'` or while a print request is in flight. Tapping start before `read3mf()` finishes sends the reset default `Metadata/plate_1.gcode` instead of the file's actual `detail.plate`, and double-tapping sends duplicate `print.project_file` commands.  
+   **Fix:** Add a `starting` ref, guard `commence()`, and disable the button when `!sel || busy || detail.state === 'loading' || starting`.
+
+4. **[Bug] `views/PatternView.vue` (lines 84–85, 98–105)** — `amsId` and `trayId` are captured once as plain constants (`String(route.params.ams_id)`) and `seeded` never resets. If Vue Router reuses `PatternView` when navigating between slots, the form remains bound to the previous tray and writes changes to the wrong slot.  
+   **Fix:** Make `amsId` and `trayId` `computed`, and watch `[amsId, trayId]` to reset `seeded = false` and re-seed from `tray.value`.
+
+5. **[Layout] `views/PatternView.vue` (`.grid` / `.chip`, lines 164–169)** — `.grid` is fixed at `228px × 128px` with `overflow: visible` and no clearfix. Each floated `.chip` takes `33px × 32px` (6 cols × 4 rows = 24 chips max); any `COLORS` array with >24 items overflows below `.grid` directly onto `.temps` (`y ≈ 178px`) and `.save` (`y = 224px`).  
+   **Fix:** Add `overflow-y: auto` (or class `lscroll`) to `.grid` so extra rows stay contained within `128px`.
+
+6. **[Layout] `views/PatternView.vue` (`.hd > .cap` vs `.lock`, lines 7, 157–158)** — `<span class="lock cap">` matches both `.hd > .cap` (`left: 150px`) and `.lock` (`right: 0`), stretching the badge across `150px..532px` left-aligned instead of right-aligned (`.hd > .cap` matches nothing else).  
+   **Fix:** Remove `.hd > .cap` or add `left: auto` to `.lock`.
+
+7. **[Layout] `views/LibraryView.vue` (`.hd`, lines 10–12, 174–176)** — Inside the `300px` `.hd`, `.lbl` (`PATTERN RECORDS`, 15px bold) starts at `left: 0`, `.hd .cap` is pinned at `left: 130px`, and `.rf` (`84px`) sits at `right: 0` (`x = 216..300px`). In English (especially with fallback fonts), `.lbl` can collide with `left: 130px`, and `.hd .cap` has only `86px` before colliding with `.rf`.  
+   **Fix:** Use flex layout on `.hd` (`display: flex; align-items: center; justify-content: space-between`) with `min-width: 0` and ellipsis on the text spans instead of hardcoded `left: 130px`.
+
+8. **[Layout] `views/LibraryView.vue` (`.rec-n` vs `.rec-s`, lines 193–195)** — `.rec-n` has fixed `left: 34px; width: 200px` (ends at `x = 234px`), while `.rec-s` (`15px` font, ~50–60px wide) is at `right: 6px`. When `.list` (`300px`) shows a vertical scrollbar (~8–12px), `.rec-s` shifts left to `x ≈ 222–232px` and overlaps `.rec-n`.  
+   **Fix:** Replace `width: 200px` on `.rec-n` with `right: 68px`.
+
+9. **[Layout] `views/LibraryView.vue` (`.d-n`, line 202) & `views/AlertsView.vue` (`.d-t`, line 73)** — Both clip text mid-line: `.d-n` has `line-height: 16px; max-height: 60px` (cuts line 4 at `3.75` lines) and lacks `word-break: break-all` so unbroken `.3mf` filenames cannot wrap in `86px`; `.d-t` has `line-height: 17px; max-height: 96px` (cuts line 6 at `5.65` lines).  
+   **Fix:** Set `max-height: 48px` (or `64px`) plus `word-break: break-all; overflow: hidden` on `.d-n`, and `max-height: 85px` (or `102px`) on `.d-t`.
+
+10. **[Bug] `views/PatternView.vue` (`save` / `reset` / `Custom`, lines 19, 114–146)** — `save()` and `reset()` have no in-flight lock, so double-tapping sends duplicate `print.ams_filament_setting` requests and triggers two `router.back()` calls. Also, the `Custom` manufacturer button is always `disabled` (line 19), so once a user taps another brand on a custom tray they cannot return to `Custom` (e.g. just to edit color).  
+    **Fix:** Track a `saving` ref to disable both buttons while in flight, and bind `:disabled="readonly"` on the `Custom` button with `@press="manufacturer = 'Custom'; filamentId = tray?.tray_info_idx ?? ''"`.
+
+11. **[Bug] `views/LibraryView.vue` (`refresh`, lines 80–101, 165–168)** — Unlike `select()`, `refresh()` has no unmount/cancellation check and does not close its FTP handle on unmount, so leaving the view mid-listing leaves the FTP call running and mutates component state after unmount.  
+    **Fix:** Keep a `listFtp` reference and an `unmounted` flag; close `listFtp` and skip state updates when `unmounted` is true.
+
+12. **[i18n] `views/LibraryView.vue` (`refresh`, lines 89, 96)** — `f.dir` (`t('x.dir_root' | 'x.dir_cache')`) and `error.value` (`t('x.failed', ...)`) are translated eagerly when fetched and stored as plain strings; if the locale changes while mounted/cached, those strings remain in the old language.  
+    **Fix:** Store `dirKey: 'x.dir_root' | 'x.dir_cache'` and the raw error message, and call `t(...)` in the template.
+
+**Categories with no defects in the provided files:**
+- **(3) Chrome 57 incompatibilities:** None found (no CSS flex `gap`, `inset`, `backdrop-filter`, `box-shadow`, or `blur`; `var()`, `object-fit`, `image-rendering: pixelated`, and flexbox are all supported in Chrome 57).
+- **(2) Per-frame re-renders / uncancelled timers or rAF:** None in these 4 files (only the unaborted FTP downloads in item #2).
+- **(4) Hard-coded UI text / Chinese sci-fi metaphors:** None in `i18n.ts` or templates (only the eagerly translated strings in item #12).

@@ -1,0 +1,1 @@
+No verifiable bugs found in `frontend/src/lcars/views/HomeView.vue` from this diff alone.

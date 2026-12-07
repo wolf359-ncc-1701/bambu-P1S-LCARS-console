@@ -1,0 +1,38 @@
+{
+  "request": {
+    "model": "gemini-4-neon",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Xiaomi Redmi Note 4X hardware variants: list SoC (Snapdragon 625 'mido' vs MediaTek Helio X20 'nikel'), GPU, RAM options, screen resolution and ppi, CSS viewport size in landscape with devicePixelRatio, launch Android/MIUI versions and last official MIUI/Android update. Be concise, mark uncertainty."
+      }
+    ],
+    "max_tokens": 6000
+  },
+  "elapsed_s": 19.85,
+  "response": {
+    "id": "chatcmpl-cfe2c781-2f43-4efc-a7f3-866219f07169",
+    "object": "chat.completion",
+    "created": 1795452208,
+    "model": "gemini-4-neon-high",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "### Hardware Variants (`mido` vs. `nikel`)\n\n| Spec | Snapdragon Variant (`mido`) | MediaTek Variant (`nikel`) |\n| :--- | :--- | :--- |\n| **SoC** | Qualcomm Snapdragon 625 (MSM8953) | MediaTek Helio X20 (MT6797) |\n| **GPU** | Adreno 506 | Mali-T880 MP4 |\n| **RAM Options** | 3 GB, 4 GB *(storage: 16 / 32 / 64 GB; 2 GB existed on Indian Redmi Note 4 `mido`, uncertain if sold under \"4X\" branding)* | 4 GB *(specifically as the 4X 4/64 GB \"High Edition\"; original non-X Note 4 `nikel` also had 2 GB / 3 GB)* |\n| **Launch OS / MIUI** | Android 6.0.1 (Marshmallow) / MIUI 8 | Android 6.0 (Marshmallow) / MIUI 8 |\n| **Last Official Update** | Android 7.0 (Nougat) / MIUI 11 *(11.0.2.0)* | Android 6.0 (Marshmallow) / MIUI 10 *(10.2.x; exact final minor build varied by region)* |\n\n---\n\n### Shared Display & Viewport Specs\n* **Screen Resolution & Density:** 1080 × 1920 px (5.5-inch, 16:9), **~401 ppi**\n* **CSS Viewport (Landscape):** **640 × 360 px** at default **`devicePixelRatio` = 3**\n  * *Caveat/Uncertainty:* This is the full-screen logical CSS size; usable viewport height in browsers is reduced by status/address bars, and `devicePixelRatio` can shift *(e.g., to ~2.75 or 3.375)* if the user adjusts Display Size scaling on Android 7.0 (`mido`).",
+          "reasoning_content": "Initial hypothesis: user needs a comparison between the \"mido\" and \"nikel\" variants of the Redmi Note 4X. The critical differentiating factor appears to be the System on a Chip (SoC) used by each variant.\n\n\nThe \"mido\" variant uses a Snapdragon 625, while \"nikel\" has a Helio X20; these are the core differences. \"Mido\" has an Adreno 506 GPU, \"nikel\" uses a Mali-T880 MP4. RAM options appear to vary slightly by region but generally include 3GB/32GB and 4GB/64GB configurations for \"mido\".\n\n\n3GB/4GB RAM options available with 16/32/64GB storage, though \"mido\" also had a 2GB option in some regions. \"Nikel\" (Redmi Note 4X High Edition) primarily offered 4GB/64GB, though the standard Redmi Note 4 \"nikel\" had varied RAM configurations. The screen resolution is 1080 x 1920 pixels with approximately 401 ppi.\n\n\nInitial focus was on screen dimensions, specifically the viewport size on Redmi Note 4X. The landscape viewport is approximately 640x360 pixels at a device pixel ratio of 3. Browser chrome and MIUI display size settings could affect the visible viewport height, which requires consideration.\nExamining the launch and last official MIUI/Android versions for both variants is essential. \"Mido\" launched with Android 6.0.1 and MIUI 8, and was last updated to Android 7.0 and MIUI 11. \"Nikel\" launched with Android 6.0 and MIUI 8, but appears to have stopped at MIUI 10.\n\n\nMIUI version details require precise confirmation. Though `nikel` appears to be capped at MIUI 10, minor version discrepancies exist; for simplicity, focusing on the major versions (MIUI 10 for `nikel` and MIUI 11 for `mido`) seems appropriate. Reviewing the initial launch configurations showed both variants sharing an identical display. `Nikel` had a 3/32 variant at launch. The \"X\" variant, introduced later, presented an option for 4/64.\n\n\n"
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 109,
+      "completion_tokens": 2201,
+      "total_tokens": 2310,
+      "completion_tokens_details": {
+        "reasoning_tokens": 1744
+      }
+    }
+  }
+}

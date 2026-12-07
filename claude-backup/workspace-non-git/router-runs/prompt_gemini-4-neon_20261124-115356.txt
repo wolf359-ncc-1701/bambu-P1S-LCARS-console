@@ -1,0 +1,59 @@
+1. **[Bug/Safety] `components/LSlider.vue` (`up`, `down`, `onBeforeUnmount`)** — `window.addEventListener('pointercancel', up)` and `onBeforeUnmount(up)`.
+   - **Why:** `up()` emits `commit` whenever `dragging.value` is true. An OS-cancelled touch (notification shade, palm rejection) or unmounting mid-drag (switching tabs) commits a half-dragged setpoint to a 300°C heater or fan.
+   - **Fix:** Split into `cancel()` (removes listeners, sets `dragging.value = false`) for `pointercancel` and `onBeforeUnmount`, and emit `commit` only inside `pointerup`.
+
+2. **[Performance] `components/LSlider.vue` (`move`, `axis`, `fromX`, `<svg>`)** — `preview.value = fromX(axis(e))` on every `pointermove`.
+   - **Why:** Calls `el.value!.getBoundingClientRect()` twice per `pointermove` (synchronous layout thrashing) and mutates reactive `preview.value` at ~60Hz, forcing Vue to re-render and diff up to 30 SVG `<rect>`s (`ThermalPanel`) per frame on the Snapdragon 625.
+   - **Fix:** Cache `rect` and `portrait` once in `down()`. During `move()`, update the bracket `<g>` via direct `setAttribute('transform', ...)` and `.sl-tip` via `textContent` outside Vue reactivity; commit the final snapped value on `pointerup`.
+
+3. **[Bug] `views/eng/ThermalPanel.vue` (`setNozzle`, `setBed`)** — `client.setTemperature(...)` followed immediately by `notice(...)`.
+   - **Why:** Fire-and-forget call without `run()`, `await`, error handling, or `refreshPrinter()`. A failed heater command triggers an unhandled Promise rejection while showing a misleading success notice.
+   - **Fix:** Wrap both in `await run(..., () => client.setTemperature(...), m => t('x.failed', { message: m }))` and call `refreshPrinter()`.
+
+4. **[Bug] `views/eng/ThermalPanel.vue` (`+` buttons, lines 69 & 83)** — `setNozzle(Math.min(300, (p?.nozzle_target_temper ?? 0) + 5))` and same for `bed_target_temper`.
+   - **Why:** Lines 64 & 79 explicitly cast via `Number(p?.nozzle_target_temper)` / `Number(p?.bed_target_temper)`, indicating these fields can arrive as strings. Without `Number(...)`, `"200" + 5` becomes `"2005"`, jumping straight to `300°` / `110°` on a single `+` tap.
+   - **Fix:** Coerce once via `computed(() => Number(p.value?.nozzle_target_temper ?? 0))` (and bed) and pass those numeric values to `+`/`−`, `LSlider`, and `keypad`.
+
+5. **[Bug] `components/LSlider.vue` (`down`, `move`, `up`)** — global `window` pointer listeners with no `pointerId` / `isPrimary` check.
+   - **Why:** A second finger touching the screen during a drag moves the slider or fires `pointerup` early, committing the wrong value.
+   - **Fix:** Guard `down` with `if (!e.isPrimary) return`, track `activeId = e.pointerId`, call `el.value.setPointerCapture?.(e.pointerId)`, and ignore `move`/`up`/`cancel` events with `e.pointerId !== activeId`.
+
+6. **[Bug] `views/eng/SpeedPanel.vue` (`pick`, lines 89–98)** — `sel.value = lv` set before `await run(...)`.
+   - **Why:** If `client.setPrintSpeedLevel(lv)` fails while printing, `live.value` never changes so `watch(live)` never runs; the wheel, meters, and FDM rate remain stuck on the rejected speed with a permanent `x.preview` label.
+   - **Fix:** Reset `sel.value = live.value` when the command fails (or check the result of `run()` before keeping `sel.value`).
+
+7. **[Bug] `views/eng/SpeedPanel.vue` (`<g :transform>`, line 26)** — `:transform="\`rotate(${ANG[WARPS.findIndex(w => w.level === sel)]})\`"`.
+   - **Why:** If `device.value?.spd_lvl` is an unexpected value or stringified number, `findIndex` returns `-1` and produces invalid SVG `transform="rotate(undefined)"` (unlike `cur`, which falls back to `WARPS[1]`).
+   - **Fix:** Add `const curIdx = computed(() => { const i = WARPS.findIndex(w => w.level === sel.value); return i >= 0 ? i : 1 })` and use `curIdx` for `cur`, `arc`, and `rotate(ANG[curIdx])`.
+
+8. **[Performance] `views/eng/ThermalPanel.vue` (`conduit` ambient animation, line 164)** — `onMounted(() => { if (conduit.value) ambientAdd(conduit.value, ...) })`.
+   - **Why:** Animates `stroke-dashoffset` every 160ms even when `padHeating` is `false` (`stroke="transparent"`), causing continuous idle SVG repaints on the phone.
+   - **Fix:** `watch(padHeating, on => ...)` to call `ambientAdd` only while `padHeating` is true and `ambientRemove` when false (and on unmount).
+
+9. **[Bug] `views/eng/ThermalPanel.vue` (`hotRun` interval, lines 153–158)** — `if (!el || document.hidden || top < 3) return`.
+   - **Why:** If `litCells` drops below 3 while `coreSys === 'caution'`, the interval returns early without hiding `hotRun`, leaving a bright bar frozen over unlit cells.
+   - **Fix:** When `top < 3`, call `el.setAttribute('visibility', 'hidden')` before returning.
+
+10. **[Layout] `views/eng/ThermalPanel.vue` (`.inj-h` vs `.inj-b.b1`)** — `.inj-h` (`left: 204px; top: 6px`, `white-space: nowrap`, no width) vs `.inj-b.b1` (`left: 316px; top: 4px; width: 106px; height: 40px`).
+    - **Why:** Only `112px` separates `x=204` and `x=316`. `t('x.injector_fn') + ' • ' + t('x.core_cold')` (and `.nm`) easily exceeds `112px` and overlaps the Retract button.
+    - **Fix:** Set `width: 108px; overflow: hidden;` on `.inj-h` with `text-overflow: ellipsis` on `.nm`/`.fn` (or narrow `.inj-b` buttons / relocate the cold badge).
+
+11. **[Layout] `views/eng/ThermalPanel.vue` (`.core-h` vs `.core-p`)** — `.core-h` (`left: 204px; top: 54px`, `.nm` `white-space: nowrap`) vs `.core-p` (`left: 418px; top: 56px; width: 114px; height: 50px`).
+    - **Why:** Available width before `.core-p` is `214px`. One unwrapped line containing `core + core_fn + 0.4MM + nozzleKind` overflows `x=418` and collides with the top row of preset buttons.
+    - **Fix:** Constrain `.core-h` to `width: 210px; overflow: hidden;` with `text-overflow: ellipsis` on `.nm` (or move the nozzle spec out of the header).
+
+12. **[Layout] `components/LSlider.vue` (`.sl-tip` and bracket clipping)** — `.sl-tip { top: -24px; }` and `<rect x="-5" width="10">` at `markX = 0` or `w`.
+    - **Why:** During drag, `.sl-tip` overlaps `.core-r` (`y: 72..112` vs tip `96..116`) and `.pad-r` (`y: 174..206` vs tip `186..206`) in `ThermalPanel.vue`, and `.ds` (`y: 17..30` vs tip `16..36`) in `FansPanel.vue`. At `shown === max` or dragging to `min`, half of the 10px bracket clips outside `<svg viewBox="0 0 w h">`.
+    - **Fix:** Give `.sl-tip` an opaque `#000` background pill (or offset horizontally into free space) and clamp `markX` to `[5, w - 5]` or set `overflow: visible` on `.sl svg`.
+
+13. **[Layout] `views/eng/SpeedPanel.vue` (wheel detents vs ring, `.wname` overflow)** — `<circle r="70" stroke-width="10">` (`r=65..75`) vs detent circles at `r=52`, `r="15" stroke-width="2"` (`r=36..68`); `.wname` at `top: 156px` with unwrapped `.wn`.
+    - **Why:** Detent circles overlap the inner edge of the outer ring/arc by `3px`. Also, if a localized `t(cur.name)` wraps to 2 lines, `.wname` extends to `~254px`, overflowing the `238px` deck onto `.tabs` (`top: 242px`).
+    - **Fix:** Reduce detent orbit radius to `48` or detent `r` to `13` (outer edge `<= 63`), and add `white-space: nowrap; overflow: hidden; text-overflow: ellipsis;` to `.wn`.
+
+14. **[Layout/Perf] `views/eng/FansPanel.vue` (`.row` `.nm` and `rowsWithAnchors`)** — `.nm` unconstrained above `.sl` (`top: 40px`) / beside `.pct` (`right: 0; top: 0`), and `v-for` of `.row` bound to `rowsWithAnchors`.
+    - **Why:** A long fan name either overlaps `.pct` or wraps to 2 lines, pushing `.ds` down to `y: 34..47` over `.sl` (`top: 40px`) and `.tg` (`top: 38px`). Coupling `anchors(cam.value, ...)` and `pctOf(...)` in one computed also re-projects 3D anchors on every telemetry tick and re-renders all 3 HTML rows if `cam` animates.
+    - **Fix:** Constrain `.nm` to `width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`, and separate the `anchors` computed from the `pct` values.
+
+---
+- **Category (3) Chrome 57 incompatibilities:** **None** strictly for Chrome 57 (all CSS and SVG features used are supported in Chrome 57; note as a caveat that `LSlider.vue`'s Pointer Events fail on un-updated stock Android 7.0 WebView Chrome 51–54 unless Touch Events fallback is added, and TS `?.`/`??` depends on the build target transpiling for Chrome 57).
+- **Category (4) Hard-coded English/Chinese text bypassing i18n:** **None** (all user-visible strings use `x.*` keys; remaining literals are unit symbols `MM`/`°`/`%`, numbers, and filament type acronyms `PLA`/`PETG`/`ABS`).

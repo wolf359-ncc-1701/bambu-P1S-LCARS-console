@@ -1,0 +1,45 @@
+### 1. [High] External spool (`vt_tray` / `254`) is mixed into AMS auto-mapping and sent with `use_ams: true`
+
+**Files & Code:**
+- `frontend/src/lcars/amsMap.ts`:
+```ts
+export const loadedTrays = (p: DevicePrint | undefined): Tray[] => {
+  ...
+  const vt = p?.vt_tray
+  if (vt?.tray_type) out.push({ value: EXTERNAL_TRAY, label: 'EXT', type: vt.tray_type, color: normColor(vt.tray_color ?? '') })
+  return out
+}
+```
+```ts
+export const autoMap = (fils: FileFilament[], trays: Tray[]): Record<number, number | null> => {
+  ...
+    const pick = (pool.length ? pool : same).sort((a, b) => colorDistance(a.color, f.color) - colorDistance(b.color, f.color))[0]
+```
+- `frontend/src/lcars/views/LibraryView.vue`:
+```ts
+const opts = reactive({ ams: true, level: true })
+...
+const amsMapping = !opts.ams ? [] : detail.fils.length ? toAmsMapping(detail.fils, fmap.value) : [0]
+...
+  use_ams: opts.ams,
+  ams_mapping: amsMapping,
+```
+
+**Why it is wrong:**
+On a Bambu Lab P1S (single extruder, single PTFE path), the external spool (`vt_tray`, tray `254`) is unmotorized and physically separate from the AMS:
+1. Printing from the external spool requires `use_ams: false` (which turning off `opts.ams` already sends), and a P1S cannot mix AMS trays with the external spool in a single job.
+2. Unlike AMS slots, the external spool holder has no filament-presence sensor, so `device.vt_tray.tray_type` remains populated with whatever filament was last configured even when the rear holder is empty and an AMS is connected.
+3. Because `loadedTrays()` appends `EXTERNAL_TRAY` (`254`) into the same pool as AMS slots, `autoMap()` ranks it equally by type and color distance (and `nextTray()` allows mixing it with AMS slots), while `commence()` always sends `use_ams: true` whenever `amsMapping` is used.
+
+**Concrete failure scenarios:**
+- **Mixed AMS + external spool on a multi-filament print:** The AMS has Red PLA in `A1`, and `vt_tray` still remembers White PLA (or PETG). Opening a 2-filament Red+White PLA (or PLA+PETG) `.3mf` with "Use AMS" on auto-maps filament 1 → `0` and filament 2 → `254`, sending `use_ams: true, ams_mapping: [0, 254]`, which a P1S cannot execute (rejected as invalid AMS mapping or fails on filament change).
+- **Stale `vt_tray` hijacks an AMS print, or a P1S without an AMS sends `use_ams: true`:** With colored PLA in the AMS and stale White PLA on `vt_tray`, a White PLA `.3mf` auto-maps to `EXT` (`254`, color distance 0) and sends `use_ams: true, ams_mapping: [254]` instead of using an AMS slot. On a P1S with no AMS attached (`opts.ams` defaults to `true`), `autoMap()` maps to `EXT` (`254`), the UI shows a valid mapping, and `commence()` sends `use_ams: true, ams_mapping: [254]` to a printer with no AMS.
+
+**Minimal fix:**
+Remove `vt_tray` (`EXTERNAL_TRAY`) from `loadedTrays()` in `frontend/src/lcars/amsMap.ts`, since `loadedTrays` is only used for AMS mapping when `opts.ams` is enabled and toggling "Use AMS" off already prints from the external spool (`use_ams: false, ams_mapping: []`):
+```diff
+-  const vt = p?.vt_tray
+-  if (vt?.tray_type) out.push({ value: EXTERNAL_TRAY, label: 'EXT', type: vt.tray_type, color: normColor(vt.tray_color ?? '') })
+   return out
+```
+*(If keeping `EXT` selectable for single-filament prints is specifically required, exclude `EXTERNAL_TRAY` from `autoMap()` whenever any AMS tray exists, reject mixed AMS + `EXTERNAL_TRAY` mappings in `commence()`, and send `use_ams: false, ams_mapping: []` when all mapped filaments point to `EXTERNAL_TRAY`.)*

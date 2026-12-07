@@ -1,0 +1,432 @@
+下面是一份可直接落地的【主页】改版设计方案。所有坐标基于内容区 `532 + wing × 268`（CSS px），严格遵循现有代码结构、LCARS 阶跃动效约定、老 WebView 性能约束与触控标准。
+
+---
+
+## A. 主页新布局（532×268 基准 + `wing` 弹性分配）
+
+### 1. 全局分栏与 `wing` 分配公式
+沿用 `HomeView.vue` 的 `xa` 思路并消除奇偶 1px 误差：
+- `xa = Math.floor(stage.wing / 2)`（分给左列）
+- `xr = stage.wing - xa`（分给右列）
+- **左列**：`x = 0`, `w = 212 + xa`（基准 `212`，LG G7 `wing≈140` 时 `282`）
+- **中缝**：`6px`
+- **右列**：`RX = 218 + xa`, `RW = 314 + xr`（基准 `314`，G7 时 `384`）
+
+### 2. 打印中 + 有摄像头（`printing && showCam`）区块坐标
+
+| 区块 | x | y | w | h | 关键尺寸与说明 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **摄像头顶栏** (`vs-head`) | `0` | `0` | `212 + xa` | `24` | 原 16px 过扁。内含标题（12px）、状态徽章（10px）及「灯」「实时/抓拍」按钮（每键 `≥36×24`，间距 `8px`，满足最小触控 ≥24px） |
+| **摄像头画面** (`vs-pic`) | `0` | `26` | `212 + xa` | `picH` | **顶对齐**消除上下黑边。`picH = Math.min(162, Math.floor((212 + xa) / aspect))`（16:9 时基准 `119`，G7 `158`）。整块为点击全屏热区（≫38px） |
+| **帧信息细条** (`vs-foot`) | `0` | `26 + picH` | `212 + xa` | `14` | 贴在画面正下沿，显示 `1280×720` / `FPS` / `#帧号` / `KB`，文字 `10px` Antonio |
+| **G-code 内嵌细 Elbow** (`LCodeElbow`) | `0` | `44 + picH` | `212 + xa` | `224 - picH` | 基准 `y=163, h=105`（显示 5 行）；G7 `y=202, h=66`（显示 3 行）。细弯角顶臂 `12px`、左竖臂 `16px`、内弧 `r=8px`；内文 `13px` Antonio，行高 `16px` |
+| **任务名与状态** (`.task`) | `RX` | `0` | `RW` | `36` | 任务名 `18px / lh 21px` 单行省略；状态行 `12px / lh 14px` |
+| **进度数字** (`.pct`) | `RX` | `38` | `94` | `70` | Antonio 窄体 `58px / lh 64px`（原 `78px` 缩小以腾出空间，仍为全场最大视觉锚点），`%` `18px` |
+| **紧凑参数列** (`.facts`) | `RX + 98` | `38` | `138 + xr` | `70` | 3 行（层 / 剩余 / 完成于），每行高 `22px` + `2px` 间距。前缀标识**放大加粗至 `14px / 700`**（宽 `44px`，左对齐紧靠进度数字），数值 `19px` Antonio（分母 `/20` `13px`），整体向左紧凑收束 |
+| **模型缩略图** (`.thumb`) | `RX + RW - 70` | `38` | `70` | `70` | 居进度区最右侧。左侧 `3px` 青色 LCARS 竖条 + 四角缺口细框；无图时显示低亮度线框占位。**移除**原 `HomeView.vue` 左上角的 `.spec`（同时消灭其中的 `8px` 极小字） |
+| **像素渐变进度条** (`.track`) | `RX` | `114` | `RW` | `6` | 较细的 `6px` 像素块渐变条（替代原 `8px` `LSeg`），带阶跃扫光呼吸感 |
+| **LCARS 框架分隔梁** (`.divider`) | `RX` | `124` | `RW` | `12` | 隔开进度区与下半区：左段 `36×8` 圆角橙块（含 `SYS-3` 标识）+ `3px` 缝 + 中段 `4px` 青细梁 + 状态指示小块（随 `systems.ts` 的 `condition` 变绿/黄/红）+ 右段灰细梁至圆角端盖 |
+| **3 个状态标签容器** (`.blocks`) | `RX` | `140` | `160 + floor(xr/2)` | `128` | 3 个槽位绝对定位：`Slot 0 (y=140)`、`Slot 1 (y=185)`、`Slot 2 (y=230)`；每槽高 **`38px`**、间距 **`7px`**（`38×3+7×2=128`）。主名 `15px` 滑油字、副标 `10px`、数值 `22px` Antonio |
+| **暂停/恢复按钮** (`.ctl.c1`) | `RX + 168 + floor(xr/2)` | `140` | `146 + ceil(xr/2)` | `40` | ≥38px，字号 `17px` |
+| **中止按钮** (`.ctl.c2`) | 同上 | `186` | 同上 | `38` | 与 c1 间距 `6px`，≥38px，字号 `16px` |
+| **跳过对象按钮** (`.ctl.c3`) | 同上 | `230` | 同上 | `38` | 与 c2 间距 `6px`，≥38px，字号 `15px` |
+
+> **触控与文字自检**：所有主操作按钮与状态槽均 `≥ 38px`；摄像头顶栏辅助按钮 `≥ 36×24px` 且有 `8px` 间距；全页最小字号 `10px`（高于 `9.5px` 下限）。
+
+### 3. 无摄像头（WebGL 全息 / SVG 剖面）与空闲时布局变化
+- **无摄像头 + 打印中（`!showCam && printing`）**：
+  - 左侧上半区 `x: 0, y: 0, w: 212 + xa, h: 200` 给 `LHoloPrinter`（或降级 SVG 剖面，`homeCam.oy` 由 `140` 调至 `106`，`s` 调为 `0.235 + xa / 1500` 以完整入框）；
+  - 左侧下半区 `x: 0, y: 204, w: 212 + xa, h: 64` 仍保留 **`LCodeElbow`**（显示 3 行实时 G-code），保证无论有无摄像头左栏信息架构一致。
+  - 缩略图仍显示在右侧最右边 `70×70`。
+- **空闲状态（`!printing`）**：
+  - 右侧顶区（`y: 0..36`）：待命标题（`24px`）+ 设备联机提示（`12px`）；
+  - 右侧中上区（`y: 40..120`）：保留 `LLights`（`y: 44`）+ 单行轮播真实遥测 `.ready`（`y: 66`, `15px`），右侧 `70×70` 缩略图位改为静态设备摘要块（Wi-Fi 信号 % 与 AMS 最大湿度，避免空洞）；
+  - **LCARS 分隔梁固定保留在 `y: 124, h: 12`**（待机/打印切换时骨架不跳动）；
+  - 右侧下半区保持不变：左侧仍是 **3 个状态标签**（走五选三轮换机，若刚打完正在降温则降温项置顶），右侧为「文件 / 运动控制 / 耗材」（或未连接时的「建立连接」），高度保持 `40 / 38 / 38`；
+  - 左侧：有摄像头时底部 elbow 切换为 `IDLE LOG`（显示最近 3 条连接/温控状态码）；无摄像头时全息模型展开至 `h: 268` 全高。
+
+---
+
+## B. 五选三轮换状态机
+
+五项候选：`core`（喷嘴）、`pad`（热床）、`feed`（送料/换料）、`coolant`（风扇）、`chamber`（仓温）。
+
+### 1. 状态等级（Tier）与迟滞防抖阈值
+每个标签经迟滞器（Schmitt Trigger）计算其真实状态，避免温度在目标值 ±0.5° 反复抖动导致标签闪跳：
+
+| 状态等级 | 触发进入条件 | 退出条件 | 视觉表现 |
+| :--- | :--- | :--- | :--- |
+| `ALERT` | `sys[id] === 'alert'`（或 `heaterSys === 'alert'` / 打印报错关联项） | 告警清除 | **强制置顶**，黑底 + `2px` 红框高频阶跃闪 |
+| `ACTIVE` | **加热中**：`core/pad`：`target > 0 && target - temp >= 4°C`；`chamber`：`heaterTarget > 0 && heaterTarget - temp >= 2°C`。<br>**换料中**：`feed`：`tray_now !== tray_tar && tray_tar !== 255` 或 `stg_cur` 处于换料阶段（切/退/进/冲刷） | **加热完成**：`target === 0 \|\| target - temp <= 1.5°C`（仓温 `<= 0.5°C`），退出前保留 **`3s` 达温确认态**。<br>**换料完成**：`tray_now === tray_tar` 且持续 `2.5s` | **置顶优先**，黑底 + `2px` 橙框阶跃闪（类侧栏选中态） |
+| `PINNED` | 打印仓温敏感耗材（匹配 `/(ABS\|ASA\|PC\|PA\|NYLON)/i`，数据源优先 `tray_type`，空值回退 `subtask_name`）且 `printing` 时的 `chamber` | 打印结束或切换为非敏感耗材 | 常驻可见，不被轮换挤出；左下角标注 `敏感监控` |
+| `ELEVATED` | **降温偏离**：`target > 0 && temp - target >= 5°C`；<br>**余热烫手**：`target === 0 && (core >= 52°C \|\| pad >= 38°C)`；<br>**风扇跳变**：`fanCount` 变化后 `8s` 内 | 降温收敛至 `<= 2°C`；余热降至 `core <= 46°C / pad <= 33°C`；跳变计时到期 | 常规灰底，左侧亮黄/橙色条，优先展示但**不闪烁** |
+| `IDLE` | 其余稳态（达温运行、待机、关闭） | — | 常规灰底，参与平稳轮换 |
+
+### 2. 重要度打分规则
+用于多候选竞争 3 个槽位时的排序：
+- `ALERT`：`900`
+- `ACTIVE`：
+  - `feed` 换料中：`760`（换料是短时高关注事件，优先于伴随出现的喷嘴调温）
+  - `core` 加热中：`720 + min(30, (target - temp) / 5)`
+  - `pad` 加热中：`700 + min(30, (target - temp) / 2)`
+  - `chamber` 加热中：`680`
+- `PINNED`（ABS/ASA 仓温常驻）：`500`（若同时在加热则走 `ACTIVE` 680）
+- `ELEVATED`：降温偏离 `360`，余热警示 `320`，风扇/料槽刚变动 `280`
+- `IDLE` 基础分：
+  - 打印中：`core 200` > `pad 150` > `feed 120` > `coolant 100` > `chamber 80`（未接入仓温传感/加热器时 `chamber` 为 `20`）
+  - 空闲中：`core 120` > `pad 110` > `feed 100` > `chamber 90` > `coolant 80`
+
+### 3. 槽位分配与轮换策略
+- **槽位职责**：
+  - `Slot 0`（顶槽）：优先承载分值最高的 `ALERT / ACTIVE`；无活跃项时，打印中固定承载 `core`（最常看）。
+  - `Slot 1`（中槽）：承载第 2 个 `ALERT / ACTIVE`；否则优先承载 `PINNED`（ABS/ASA 仓温）；否则进入常规轮换位。
+  - `Slot 2`（底槽）：承载第 3 个活跃/常驻项；否则作为轮换展示位。
+- **最短停留时间（Min Dwell）**：
+  - `ALERT` 抢占：`0 ms`（立即切入）
+  - `ACTIVE` 停留：进入后至少保持 **`3000 ms`** 不被同级微弱分差顶出
+  - 普通轮换项：每次切入后至少停留 **`5000 ms`**
+- **无活跃项时的平稳轮换**：
+  - 打印中（无 `ALERT/ACTIVE`）：`Slot 0` 固定 `core`；若有 `PINNED` 仓温则 `Slot 1` 固定 `chamber`，仅 `Slot 2` 每 **`6000 ms`** 在剩余 3 项中轮换；若无 `PINNED`，则 `Slot 1 & Slot 2` 作为 2 格滑窗，每 **`6000 ms`** 向前步进 **1 项**（一次只换 1 个，避免三行齐跳）。
+  - 空闲中（无 `ALERT/ACTIVE/ELEVATED`）：3 个槽位作为滑窗，每 **`7000 ms`** 向上步进 **1 项**。
+
+### 4. 换料时 `feed` 标签显示文案
+- **主名**（左上 `15px`）：活跃换料时由 `送料` 切换为 **`换料`**
+- **副标**（左下 `10px`）：映射当前子阶段 —— `切料` / `退料` / `进料` / `冲刷`（按 `stg_cur` / `ams_status` 映射，未知时显示目标耗材名如 `ASA` 或 `换料中`）
+- **数值**（右侧 `22px` Antonio）：显示**换料次序箭头**：
+  - AMS 间切换：`A1→A3`、`A4→B1`（复用 `HomeView.vue` 的 `amsPrefix`）
+  - 空槽进料（`now === 255`）：`→A2`
+  - 退料回仓（`tar === 255`）：`A1→—`
+  - 外挂料槽（`254`）：`EXT`
+
+### 5. 状态机伪代码
+
+```ts
+type BlockId = 'core' | 'pad' | 'feed' | 'coolant' | 'chamber'
+type Tier = 'IDLE' | 'ELEVATED' | 'PINNED' | 'ACTIVE' | 'ALERT'
+
+interface SlotMemory {
+  shown: BlockId[]                 // 当前 3 个槽位 [slot0, slot1, slot2]
+  enteredAt: Record<BlockId, number>
+  activeFlags: Record<BlockId, boolean> // 迟滞状态记忆
+  hotFlags: Record<BlockId, boolean>
+  rotateCursor: number
+  lastRotateAt: number
+}
+
+function stepSelector(ctx: PrinterCtx, mem: SlotMemory, now: number): { slots: BlockId[], tiers: Record<BlockId, Tier> } {
+  // 1. 迟滞更新各标签状态与打分
+  const tiers = {} as Record<BlockId, Tier>
+  const score = {} as Record<BlockId, number>
+  const sensitiveMat = ctx.printing && /(ABS|ASA|PC|PA|NYLON)/i.test(ctx.activeMaterial || ctx.taskName)
+
+  for (const id of ALL_IDS) {
+    mem.activeFlags[id] = updateHysteresisActive(id, ctx, mem.activeFlags[id])
+    mem.hotFlags[id]    = updateHysteresisHot(id, ctx, mem.hotFlags[id])
+    const { tier, pts } = evaluateItem(id, ctx, mem.activeFlags[id], mem.hotFlags[id], sensitiveMat)
+    tiers[id] = tier
+    score[id] = pts
+  }
+
+  // 2. 强制区：所有 ALERT / ACTIVE / PINNED / ELEVATED 按分值降序
+  const urgent = ALL_IDS
+    .filter(id => tiers[id] !== 'IDLE')
+    .sort((a, b) => score[b] - score[a])
+
+  // 防抖：若某正在显示的 ACTIVE/ELEVATED 未满最短停留且没有更高 Tier 抢占，给予 +40 粘性分
+  const stickySort = (list: BlockId[]) => list.sort((a, b) => {
+    const ba = score[a] + (mem.shown.includes(a) && now - mem.enteredAt[a] < 3000 ? 40 : 0)
+    const bb = score[b] + (mem.shown.includes(b) && now - mem.enteredAt[b] < 3000 ? 40 : 0)
+    return bb - ba
+  })
+  const locked = stickySort([...urgent]).slice(0, 3)
+
+  // 3. 补齐剩余槽位
+  const slots: BlockId[] = [...locked]
+  // 打印平稳时若 core 未在 locked 中，固定补进最靠前空位
+  if (ctx.printing && slots.length < 3 && !slots.includes('core')) {
+    slots.unshift('core') // 放 Slot 0（如果上面没有 ALERT/ACTIVE）
+    if (urgent.some(id => tiers[id] === 'ALERT' || tiers[id] === 'ACTIVE')) {
+      // 有活跃项时 core 排在活跃项之后
+      slots.shift()
+      slots.push('core')
+    }
+  }
+
+  // 4. 剩余空位由平稳轮换队列填充
+  const need = 3 - slots.length
+  if (need > 0) {
+    const pool = ALL_IDS.filter(id => !slots.includes(id))
+    const interval = ctx.printing ? 6000 : 7000
+    const canRotate = slots.every(id => now - (mem.enteredAt[id] || 0) >= 5000)
+    if (now - mem.lastRotateAt >= interval && canRotate && pool.length > need) {
+      mem.rotateCursor = (mem.rotateCursor + 1) % pool.length
+      mem.lastRotateAt = now
+    }
+    for (let k = 0; k < need; k++) {
+      slots.push(pool[(mem.rotateCursor + k) % pool.length])
+    }
+  }
+
+  // 5. 记录新进入时间戳
+  for (const id of slots) {
+    if (!mem.shown.includes(id)) mem.enteredAt[id] = now
+  }
+  mem.shown = slots
+  return { slots, tiers }
+}
+```
+
+---
+
+## C. 动画规范（LCARS 阶跃风格，仅 `transform` / `opacity`）
+
+全站严禁对 `top` / `width` / `background-color` / `border-color` 做过渡，全部通过 `transform`、`opacity` 和伪元素合成层实现。
+
+### 1. 状态标签换位、换入与换出
+- **DOM 策略**：5 个标签 DOM 常驻，不销毁重建；全部 `position: absolute; top: 0; left: 0;`。
+- **换位（已在场标签在 3 个槽位间移动）**：
+  - 通过 `style="transform: translateY(${slot * 45}px)"` 定位；
+  - `transition: transform 180ms steps(3, end);`（每步 60ms，3 拍卡入目标槽）。
+- **换出（离开 3 槽）**：
+  - `160ms steps(2, end)`：`transform: translateY(var(--y)) translateX(-16px)`，`opacity: 0`，结束后设 `pointer-events: none`。
+- **换入（新标签切入空槽）**：
+  - 延迟 `80ms`（等离开项抽出一半不重叠），`180ms steps(3, end)`：从 `translateY(var(--y)) translateX(18px); opacity: 0` 盖章切入到 `translateY(var(--y)) translateX(0); opacity: 1`。
+
+### 2. 活跃标签置顶与闪烁
+- **容器底色**：瞬变（无过渡）为 `#000`，文字与数字**不闪烁**（保证读数稳定）。
+- **闪烁边框**：由 `::before` 伪元素承担（`inset: 0; border: 2px solid var(--o4)`，`ALERT` 时为 `var(--r4)`），只动画伪元素的 `opacity`：
+  - `ACTIVE` 橙框：`animation: blkPulse 1000ms step-end infinite;`
+    ```css
+    @keyframes blkPulse { 0% { opacity: 1 } 65% { opacity: .28 } 100% { opacity: 1 } }
+    ```
+  - `ALERT` 红框：`animation: blkAlert 560ms step-end infinite;`
+    ```css
+    @keyframes blkAlert { 0% { opacity: 1 } 50% { opacity: .15 } 100% { opacity: 1 } }
+    ```
+- **刚置顶强调**：切入 `Slot 0` 时附加 `240ms steps(2, end)` 一次性的前导色块闪亮。
+
+### 3. 像素渐变进度条呼吸感
+放弃原 `LSeg.vue` 的 40+ SVG `<rect>` 动态填色，改用纯 CSS 双层合层：
+- **底轨**：`h: 6px`，静态 3px 像素块 + 1px 黑缝的 `var(--g1)` 网格背景。
+- **已填充层**：全宽静态像素渐变背景（`linear-gradient(90deg, var(--c2) 0%, var(--c3) 55%, var(--c5) 88%, var(--o4) 100%)` 叠加 `repeating-linear-gradient(90deg, transparent 0 3px, #000 3px 4px)` 切出离散像素格），通过 `transform: scaleX(pct / 100)`（`transform-origin: left center`）推进进度。
+- **呼吸扫光（仅运行中开启，暂停/完成静止）**：
+  - 已填充层内裁切一个 `44×6px` 半透明像素高光块 `.pbar-sweep`，`animation: barSweep 2200ms steps(16, end) infinite;`
+    ```css
+    @keyframes barSweep { from { transform: translateX(-44px) } to { transform: translateX(390px) } }
+    ```
+  - 进度前缘附一个 `4×6px` 亮白/橙前导点（位置 `translateX(filledPx)`），`animation: barLead 760ms step-end infinite;`（`opacity: 1 ↔ 0.3`）。
+
+### 4. 重要进度数字闪烁
+- **重要数字定义**：
+  - **强里程碑**（3 拍闪烁 + 瞬时提亮至 `var(--o5)`）：**`1%`、`25%`、`50%`、`75%`、`90%`、`95%`、`99%`、`100%`**
+  - **轻里程碑**（1 拍微闪）：其余整十 **`10%、20%、30%、40%、60%、70%、80%`**
+- **触发约束**：记录 `lastMilestone`，仅当 `printPercent` **严格递增跨越**时触发一次（避免回主页或停在 `100%` 时重复闪）。
+- **关键帧**（仅改 `opacity`，不动画 `color`）：
+  ```css
+  /* 强里程碑：900ms 3 拍阶跃 */
+  @keyframes pctMajor {
+    0%, 33%, 66%, 100% { opacity: 1 }
+    16%, 50%, 83%      { opacity: .22 }
+  }
+  /* 轻里程碑：260ms 1 拍 */
+  @keyframes pctMinor { 0%, 100% { opacity: 1 } 45% { opacity: .35 } }
+  ```
+
+### 5. G-code 行滚动与逐字读取
+- **行滚动**：固定渲染可见窗口（3 行或 5 行）+ 下方 1 行缓冲；换行时整列列表瞬时置 `transform: translateY(16px)`，下一帧以 `transition: transform 120ms steps(2, end)` 推至 `translateY(0)`。
+- **逐字高亮**：当前行拆分为单字符 `<span>` 数组（上限 38 字符，超长截断 `…`），**不走 Vue 响应式**，由定时器直接改写 `spanRefs[i].style.opacity`：
+  - 已读字符：`opacity: 1`
+  - 正在读取字头（`charIdx`）：`opacity: 1` + 高亮类（`var(--o5)`，呈扫描光点效果）
+  - 未读字符：`opacity: 0.30`
+- 同步将待机页（Standby）的 G-code 显示统一为 `Antonio` 字体并接入同一光标状态源。
+
+---
+
+## D. G-code 逐字高亮的预测算法
+
+### 1. 数据前提与核心参数
+- 输入：`device.mc_print_line_number`（LAN 下 1–2s 上报一次，可能缺失或滞后）、本地 G-code 行索引 `lines[]` 与每层行区间 `layerRanges[layer]`。
+- 关键参数：
+  - `TICK_MS = 80`（12.5 fps LCARS 节拍，兼顾逐字流畅与 G7 CPU 预算）
+  - `ALPHA = 0.35`（行速率 EMA 平滑系数）
+  - `MAX_VISUAL_LPS = 5.5`（视觉最大翻行速率，保证每行至少停留 `~180ms` 看清扫字，高频微段抽样跳追）
+  - `STALL_LEAD_S = 1.8`（超前上限，超过后软减速等待报告，绝不跑飞）
+
+### 2. 速率估计 + 单行耗时权重 + 无倒退校正伪代码
+
+```ts
+interface CursorState {
+  vLine: number          // 浮点虚拟行号：floor=当前行，frac=行内字符进度 [0, 1)
+  rateEma: number        // 估计行速率 (lines/sec)，初始 2.5
+  lastReportLine: number
+  lastReportAt: number
+  pace: number           // 临时调速系数（追赶>1，等待<1，正常=1）
+  lastX: number; lastY: number
+  layerEnteredAt: number // 退化模式用
+  lastLayer: number
+  mode: 'line' | 'layer_est' | 'stage_synth'
+}
+
+// 轻量 O(1) 单行耗时权重，让长直线慢读、短控制指令快读
+function lineWeight(text: string, st: CursorState): number {
+  const s = text.trim()
+  if (!s || s.startsWith(';')) return 0.08
+  if (/^(M109|M190|G28|G29)\b/.test(s)) return 3.0 // 阻塞等待型指令
+  if (/^G[01]\b/.test(s)) {
+    const xm = s.match(/X(-?\d+\.?\d*)/), ym = s.match(/Y(-?\d+\.?\d*)/)
+    const nx = xm ? +xm[1] : st.lastX, ny = ym ? +ym[1] : st.lastY
+    const dist = Math.abs(nx - st.lastX) + Math.abs(ny - st.lastY)
+    st.lastX = nx; st.lastY = ny
+    return Math.min(4.0, Math.max(0.4, 0.4 + dist / 25))
+  }
+  if (/^G[23]\b/.test(s)) return 1.2
+  return 0.3
+}
+
+// 收到 MQTT 报告时调用：只调速、不倒退
+function onMqttReport(st: CursorState, reportLine: number, layerNum: number, remainingMin: number, totalLayers: number, now: number) {
+  if (reportLine > 0 && hasLocalGcode()) {
+    st.mode = 'line'
+    const dt = (now - st.lastReportAt) / 1000
+    if (st.lastReportLine > 0 && reportLine > st.lastReportLine && dt >= 0.25 && dt <= 10) {
+      const vRaw = Math.min(60, Math.max(0.3, (reportLine - st.lastReportLine) / dt))
+      st.rateEma = 0.35 * vRaw + 0.65 * st.rateEma
+    }
+    const diff = reportLine - st.vLine // >0 落后，<0 超前
+
+    if (st.lastReportLine === 0 || diff > 15 || diff < -15) {
+      // 首次进入、大幅跳跃或重开任务：硬同步
+      st.vLine = reportLine
+      st.pace = 1.0
+    } else if (diff < 0) {
+      // 预测轻微超前（0 ~ 15 行）：绝不倒退！慢放等真实进度追上
+      st.pace = Math.max(0.12, 1 + diff / 8)
+    } else {
+      // 预测轻微落后（0 ~ 15 行）：1.2s 内平滑加速追赶
+      st.pace = Math.min(2.8, 1 + diff / Math.max(1.5, st.rateEma * 1.2))
+    }
+    st.lastReportLine = reportLine
+    st.lastReportAt = now
+    return
+  }
+
+  // ---- 退化方案 Tier 2：无行号，但有本地 G-code + 层号 ----
+  if (hasLocalGcode() && layerNum > 0) {
+    st.mode = 'layer_est'
+    const [lStart, lEnd] = getLayerLineRange(layerNum)
+    if (layerNum !== st.lastLayer) {
+      st.lastLayer = layerNum
+      st.layerEnteredAt = now
+      if (st.vLine < lStart || st.vLine > lEnd) st.vLine = lStart
+    }
+    const leftLayers = Math.max(1, totalLayers - layerNum + 1)
+    const estLayerSec = Math.max(12, Math.min(300, (remainingMin * 60) / leftLayers || 45))
+    const targetLine = lStart + Math.min(0.96, (now - st.layerEnteredAt) / (estLayerSec * 1000)) * (lEnd - lStart)
+    st.rateEma = Math.max(0.4, (lEnd - lStart) / estLayerSec)
+    st.pace = targetLine >= st.vLine ? Math.min(2.2, 1 + (targetLine - st.vLine) / 6) : 0.2
+    st.lastReportAt = now
+    return
+  }
+
+  // ---- 退化方案 Tier 3：无本地 G-code（或准备/校准阶段） ----
+  st.mode = 'stage_synth' // 根据 stg_cur 生成对应真实语义指令序列循环逐字读取
+}
+
+// 每 80ms 执行一次推进虚拟光标
+function tickCursor(st: CursorState, dtSec: number, now: number) {
+  const curIdx = Math.floor(st.vLine)
+  const curText = getGcodeLine(curIdx)
+  const w = lineWeight(curText, st)
+
+  // 防跑飞软刹车：超前最后报告超过阈值时减速并停驻在行尾 0.92 处呼吸等待
+  const maxLead = Math.max(3, st.rateEma * 1.8)
+  let stallFactor = 1.0
+  if (st.mode === 'line' && st.vLine - st.lastReportLine > maxLead) {
+    stallFactor = 0.15
+    if (st.vLine - curIdx >= 0.92) return // 行尾光标微闪等待新报告
+  }
+
+  // pace 每帧向 1.0 缓慢回归
+  st.pace += (1.0 - st.pace) * 0.08
+
+  // 单行视觉限速：即便微段速率 40 行/秒，视觉推进仍 <= 5.5 行/秒；大落后靠 onMqttReport 抽样同步
+  const effLps = Math.min(5.5, (st.rateEma / w) * st.pace * stallFactor)
+  st.vLine += effLps * dtSec
+
+  // 算出当前行已读字符索引
+  const frac = st.vLine - Math.floor(st.vLine)
+  const charCount = Math.min(38, curText.length)
+  const litChars = Math.min(charCount, Math.floor(frac * (charCount + 1)))
+  paintLineCharsDirect(Math.floor(st.vLine), litChars) // 直接改 DOM opacity，不触发 Vue 重渲染
+}
+```
+
+---
+
+## E. 全屏摄像头控制界面（`LCamFullscreen.vue`）
+
+### 1. 整体架构与布局（`532 + wing × 268`）
+放弃原 `LViewscreen.vue` 的"点任意位置即关闭"做法，改为**左画面 + 右固定控制坞（Control Dock）**，确保操控零误触、视野最大化：
+
+- **左取景主区**：`x: 0, y: 0, w: 330 + wing, h: 268`（右留 `6px` 竖缝）
+  - 顶信息条：`x: 0, y: 0, w: 330 + wing, h: 24`（标题 + 状态徽章 + 「灯」「实时/抓拍」`≥36×24px` 按钮）
+  - 画面视口：`x: 0, y: 24, w: 330 + wing, h: 228`（内嵌 `overflow: hidden`；16:9 画面居中最大化：基准 `330×186`，G7 宽屏达 **`405×228`** 撑满全高！）
+  - 底帧信息条：`x: 0, y: 252, w: 330 + wing, h: 16`（左：分辨率 / FPS / `#帧号` / `KB`；右：帧龄 `T+0.4` 及模式回显，如控制模式显示 `CMD: X +10MM`，缩放模式显示 `2.0×  +24,-18`）
+- **右控制坞（Control Dock）**：`x: 336 + wing, y: 0, w: 196, h: 268`
+
+| 控制坞区块 | 相对 x | y | w | h | 控件尺寸与说明 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **模式切换键** | `0` | `0` | `104` | `38` | 明确双态切换：**`控制` / `缩放`**（青色 `c3` vs 橙色 `o4`；打印锁定时显示 `控制🔒`） |
+| **返回按钮** | `112` | `0` | `84` | `38` | 右上角醒目橙色右胶囊 `← 返回`，间距 `8px`，唯一关闭入口 |
+| **双环十字旋钮** | `22` | `44` | `152` | `152` | 复用 `AlignPanel.vue` 的 `sector()` 双环 SVG：外环 `r: 44..74`（厚 `30px`）、内环 `r: 19..41`（厚 `22px`）、中心圆 `r: 16`（直径 `32px`） |
+| **底部辅控 4 键** | `0` | `202` | `196` | `38` | 4 键横排，高均为 **`38px`**、间距 `4px`（内容随模式切换，见下） |
+| **坞底状态行** | `0` | `246` | `196` | `20` | `12px` Antonio，控制模式显示估计坐标 `X 128 Y 128 Z 0` 或锁止警示；缩放模式显示当前视口比例 |
+
+### 2. 两种模式语义与安全表现
+
+#### 模式一：控制模式（Control，与 `AlignPanel.vue` 完全一致）
+- **十字旋钮**：
+  - 外环 4 扇区：`+Y / −Y / +X / −X`，步长 **`10 mm`**
+  - 内环 4 扇区：`+Y / −Y / +X / −X`，步长 **`1 mm`**
+  - 中心圆按钮：回零 **`G28`**
+- **底部辅控 4 键（热床 Z 轴，每键 `46×38px`）**：`升10` / `升1` / `降1` / `降10`（逻辑与 `AlignPanel.vue` 的 `ZS = [-10, -1, 1, 10]` 及 `print.gcode_line` 指令完全一致，保留 `sending` 串行互斥锁防止摄像头延迟导致的连点排队）。
+- **打印中禁止移动的表现**：
+  - 判定复用 `AlignPanel.vue`：`busy = !device || [Running, Prepare, Pause, Slicing].includes(gcode_state)`。
+  - **自动分流**：当 `busy === true` 时点开全屏，**默认直接进入「缩放」模式**（打印中用户最需要放大看喷嘴和首层）。
+  - **显式锁态**：若用户主动点切回「控制」模式，十字旋钮与 Z 轴 4 键整体 `.locked`（`opacity: 0.32`），旋钮中心叠放 LCARS 橙色警戒条 `打印中禁止移动`；点击任意键不下发指令，触发 `notice(t('x.printing_lock'), 'o')` + `play('deny')`。
+
+#### 模式二：缩放模式（Zoom & Pan）
+- **视觉区分**：旋钮外环/内环切为青色系（`c3 / c2`），与控制模式（灰/橙色系）一眼区分。
+- **十字旋钮**：
+  - 外环 4 扇区：画面**大步平移**（每步移动当前视口短边的 **20%**，并按当前倍率自动钳位至画面边缘，禁止拖出黑边）
+  - 内环 4 扇区：画面**微调平移**（步长 **7%**，方便精准对准喷嘴）
+  - 中心圆按钮：**一键复位**（标签 `1×`，倍率归 `1.0×`、偏移归 `(0, 0)`）
+  - 当倍率 `=== 1.0×` 时，8 个平移扇区灰显禁用。
+- **底部辅控 4 键（倍率控制）**：
+  - `−`（`44×38`）、`+`（`44×38`）、`2×`（`48×38`，一键直达看喷嘴常用倍率）、`复位`（`48×38`）
+  - 离散倍率档位：**`1.0× → 1.5× → 2.0× → 2.5× → 3.0× → 4.0×`**（阶跃式切换，单手点按比捏合更可靠）
+- **渲染方式**：仅对画面 `<img>` 应用 `transform: translate3d(panX, panY, 0) scale(zoom)`（`transition: transform 120ms steps(2, end)`），十字准星覆盖层保持 `1×` 不放大以维持 1px 锐利线条。
+
+---
+
+## F. 风险与取舍（面向 LG G7 老 WebView）
+
+1. **G-code 逐字动画引发 Vue 频繁重渲染**
+   - *风险*：若用响应式数组逐字符驱动模板，叠加摄像头 JPEG 解码会在骁龙 845 老 WebView 上掉帧。
+   - *取舍与降级*：逐字高亮彻底绕过 Vue，采用 `80ms`（12.5fps）定时器直接修改缓存的 `span.style.opacity`；单行硬截断 38 字符；进入 `standby`、`camBig` 全屏或 `document.hidden` 时立即停表。
+2. **进度条呼吸扫光与 SVG 重绘**
+   - *风险*：沿用 `LSeg.vue` 40+ 个 SVG 节点动态染色会产生高分屏（564ppi）大面积重绘。
+   - *取舍与降级*：改用纯 CSS 静态像素渐变底 + 单层 `transform: translateX()` 扫光块；若实测掉帧，保留前缘单格 `step-end` 闪烁即可降级。
+3. **摄像头全屏 `4×` 放大与后台模块争抢资源**
+   - *风险*：P1S 局域网流仅 720p 且压缩重，放大超 `4×` 只剩马赛克；同时后台 WebGL 全息与小取景窗若未暂停会吃满 GPU。
+   - *取舍与降级*：缩放上限封顶 `4.0×`；全屏打开（`camBig = true`）时，必须同步暂停主页小 `LViewscreen`、`LHoloPrinter` WebGL 循环、G-code 定时器和扫描线动画。
+4. **低帧率流下的盲点运动控制风险**
+   - *风险*：P1S 实时流仅 ~0.5–2 FPS，存在 1–2s 视觉延迟，用户易误以为没生效而连点撞限位。
+   - *取舍与降级*：强制继承 `AlignPanel.vue` 的 `sending` 串行锁，命令未回包前锁定旋钮，并在画面底条瞬时回显刚发出的指令 `CMD: X +10MM` 与帧龄 `T+x.xs`，明确反馈状态。
+5. **五选三标签切换的 DOM 抖动**
+   - *风险*：`<TransitionGroup>` 频繁挂载/卸载节点在老 Chromium 上易闪烁。
+   - *取舍与降级*：5 个状态块 DOM 常驻，仅通过 `transform: translateY()` 与 `opacity` 控制在场与离场，零 DOM 创建销毁开销。
+
+---
+
+你可以先按这个方向实现（建议拆分顺序：**布局骨架 + 分隔梁 + 进度条 → 五选三状态机 → `LCodeElbow` 及预测算法 → `LCamFullscreen`**），完成后把代码发给我复审。如果有任何一处需要微调（比如全屏控制坞宽度或特定耗材白名单），告诉我即可。

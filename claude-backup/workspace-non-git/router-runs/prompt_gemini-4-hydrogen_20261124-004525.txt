@@ -1,0 +1,31 @@
+*Note: I do not have live web access in this environment to fetch/verify URLs or inspect current Chromium source entries for Adreno 506 specifically. Below are only the items backed by canonical, well-known official URLs; items where I cannot verify an exact source URL offline are listed under gaps.*
+
+### Verified Canonical Sources
+
+* **CSS animations (non-compositor properties)**
+  Animating properties other than `transform` and `opacity` (including layout/paint properties like `top`, `left`, or `box-shadow`) forces main-thread layout/paint and rasterization on every frame instead of staying on the compositor thread.
+  Source: `https://web.dev/articles/stick-to-compositor-only-properties-and-manage-layer-count`
+
+* **Compositor layer counts**
+  Overusing `will-change` or `translateZ(0)` causes layer explosion—each promoted layer consumes scarce GPU texture memory and adds compositing passes, degrading performance on constrained mobile GPUs.
+  Sources:
+  * `https://web.dev/articles/stick-to-compositor-only-properties-and-manage-layer-count`
+  * `https://www.chromium.org/developers/design-documents/gpu-accelerated-compositing-in-chrome/`
+
+* **GPU rasterization & driver blocklists**
+  Chrome and Android WebView disable GPU rasterization/compositing features or enable costly driver workarounds on specific Android GPU/driver combinations via Chromium's blocklists (falling back to CPU rasterization or slower GL/Skia paths). *(Without live lookup, I cannot verify which exact entries currently match Adreno 506 or its specific Qualcomm driver versions.)*
+  Sources:
+  * `https://chromium.googlesource.com/chromium/src/+/main/gpu/config/software_rendering_list.json`
+  * `https://chromium.googlesource.com/chromium/src/+/main/gpu/config/gpu_driver_bug_list.json`
+
+* **Large JS bundle parse/compile time**
+  V8 benchmarks on low-end Snapdragon devices (specifically the Moto G4, Snapdragon 617 class—similar to Snapdragon 625) show that large JS bundles cause multi-second main-thread parse/compile/execution bottlenecks, delaying first input and dropping frames.
+  Source: `https://v8.dev/blog/cost-of-javascript-2019`
+
+### Gaps (Omitted — No Offline-Verifiable Source URL)
+
+* **`backdrop-filter` / blur** (GPU render-pass/readback & multi-pass blur cost on tile-based mobile GPUs like Adreno 506)
+* **Static `box-shadow`** (Skia blur mask rasterization/upload cost, separate from animating `box-shadow` covered above)
+* **SVG animation** (SMIL/SVG attribute animation vs. CSS `transform` performance in Blink/Skia on low-end Android)
+
+Without web access to verify exact Chromium issue tracker links, Skia/Blink docs, or Adreno 506 benchmarks for these three, I have omitted them rather than guessing URLs.

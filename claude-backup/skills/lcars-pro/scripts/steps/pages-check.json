@@ -1,0 +1,8 @@
+[
+  { "wait": 1500 },
+  { "key": "Enter", "wait": 5000 },
+  { "key": "ArrowLeft", "wait": 3000, "shot": "left" },
+  { "key": "ArrowRight", "wait": 2200 },
+  { "key": "ArrowRight", "wait": 3000, "shot": "right" },
+  { "key": "ArrowLeft", "wait": 2200 }
+]

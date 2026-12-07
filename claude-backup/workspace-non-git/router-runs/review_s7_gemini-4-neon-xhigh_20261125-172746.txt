@@ -1,0 +1,259 @@
+### 1. Path traversal / destructive deletion via `version` `"."` or `".."`
+- **Severity**: High
+- **File**: `android/app/src/main/java/com/bambulab/p1screen/WebUpdater.java`
+- **Code**:
+  ```java
+  if (!version.matches("[A-Za-z0-9._-]{1,64}") || bundle.isEmpty() || sha.length() != 64) throw new IOException("no bundle offered");
+  ...
+  File dir = new File(root, version);
+  deleteTree(dir);
+  ```
+- **Why it is wrong**: The regex `[A-Za-z0-9._-]{1,64}` accepts `"."` and `".."`. `new File(root, "..")` resolves to `context.getFilesDir()` (outside `files/www`), and `new File(root, ".")` resolves to `files/www` itself. `deleteTree(dir)` then recursively deletes that directory before `renameTo`.
+- **Concrete failure scenario**: A compromised or MITM'd `http://` update server serves `version.json` with `"version": ".."` and a valid `web.zip` containing `index.html` matching `size` and `sha256`. Download, SHA-256 check, and extraction into `files/www/...tmp` succeed; `deleteTree(new File(root, ".."))` then wipes the app's entire `files/` directory (deleting the active build, rollback build, `tmp`, and any logs stored in `files/`). `"version": "."` similarly wipes all builds under `files/www`.
+- **Minimal fix**: Require `version` to start with an alphanumeric character (and check `dir` stays a direct child of `root`):
+  ```java
+  if (!version.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}") || bundle.isEmpty() || sha.length() != 64)
+    throw new IOException("no bundle offered");
+  ```
+
+---
+
+### 2. Installing a build while `PREF_TRIAL` is active corrupts rollback and can blacklist an unloaded build
+- **Severity**: High
+- **File**: `android/app/src/main/java/com/bambulab/p1screen/WebUpdater.java` (interacting with `frontend/src/lcars/update.ts`)
+- **Code**:
+  ```java
+  // WebUpdater.java — onPageLoaded()
+  if (bootDeadline == deadline && prefs.getBoolean(PREF_TRIAL, false)) {
+    String bad = prefs.getString(PREF_ACTIVE, "");
+    ...
+    prefs.edit()
+      .putString(PREF_ACTIVE, prefs.getString(PREF_PREV, ""))
+      .putBoolean(PREF_TRIAL, false)
+      .putString(PREF_BAD, bad)
+      .apply();
+  ```
+  ```java
+  // WebUpdater.java — install()
+  File dir = new File(root, version);
+  deleteTree(dir);
+  if (!tmp.renameTo(dir)) throw new IOException("cannot move build into place");
+
+  String current = prefs.getString(PREF_ACTIVE, "");
+  boolean currentGood = !prefs.getBoolean(PREF_TRIAL, false);
+  prefs.edit()
+    .putString(PREF_PREV, currentGood ? current : prefs.getString(PREF_PREV, ""))
+    .putString(PREF_ACTIVE, version)
+    .putBoolean(PREF_TRIAL, true)
+    .apply();
+  ```
+- **Why it is wrong**: `install()` is allowed to overwrite `PREF_ACTIVE` while a trial build is already pending (`PREF_TRIAL == true`), and `onPageLoaded()` reads `PREF_ACTIVE` 20.5 s later instead of the version that actually loaded. This causes two broken state transitions:
+  1. A newly installed `v3` replaces `PREF_ACTIVE` while `v2` is still inside its boot-confirmation window; `v2`'s `confirmBoot("v2")` is then rejected (`!active.equals(build)`), and `v2`'s timer rolls back and marks `v3` as `PREF_BAD` before `v3` ever loads.
+  2. If the server reverts to `v1` while `v2` is on trial (`PREF_PREV = "v1"`, `PREF_ACTIVE = "v2"`, `PREF_TRIAL = true`) and `v1` is still running, `install("v1")` deletes `files/www/v1` while it is live and writes `PREF_PREV = "v1"` and `PREF_ACTIVE = "v1"`. The running `v1` page sees `version === BUILD_ID` (`update.pending = false`), never reloads to confirm, and a subsequent rollback points `PREF_ACTIVE` back to the same `"v1"`.
+- **Concrete failure scenario**:
+  - `v2` (on trial) finishes loading (`onPageLoaded` starts the 20.5 s timer). Before `update.ts`'s 3 s `confirmBoot("v2")` fires, `check()` installs `v3` (`PREF_ACTIVE = "v3"`). At 3 s, `confirmBoot("v2")` is ignored because `active` is `"v3"`. `update.ts` waits until its 30 s `setInterval` to reload into `v3`, so at 20.5 s `v2`'s timer fires, reads `bad = "v3"`, rolls back to `v1`, and permanently blacklists healthy `v3` in `PREF_BAD`.
+- **Minimal fix**: Skip installing while a trial is pending, and capture the trial version in `onPageLoaded`:
+  ```java
+  // In install(), right after reading prefs / before downloading:
+  if (prefs.getBoolean(PREF_TRIAL, false)) {
+    state = "awaiting boot confirm";
+    return;
+  }
+
+  // In onPageLoaded():
+  final String trial = prefs.getString(PREF_ACTIVE, "");
+  ...
+  if (bootDeadline == deadline && prefs.getBoolean(PREF_TRIAL, false)
+      && trial.equals(prefs.getString(PREF_ACTIVE, ""))) {
+    ...
+  ```
+
+---
+
+### 3. `webBundle` runs in `closeBundle()` even when a Vite/Rollup build fails, publishing a mismatched `version.json`
+- **Severity**: High
+- **File**: `frontend/vite.config.ts`
+- **Code**:
+  ```ts
+  const webBundle = (): Plugin => ({
+    name: 'web-bundle',
+    apply: 'build',
+    closeBundle() {
+      const out = path.resolve(__dirname, '../dist/web')
+      if (!fs.existsSync(out)) return
+      ...
+      files['version.json'] = Buffer.from(JSON.stringify({ version: buildId, built }))
+      const zip = zipSync(files, { level: 6 })
+      fs.writeFileSync(path.join(out, 'web.zip'), zip)
+      const sha256 = crypto.createHash('sha256').update(zip).digest('hex')
+      fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify({ version: buildId, built, bundle: 'web.zip', size: zip.length, sha256 }))
+    },
+  })
+  ```
+- **Why it is wrong**: Rollup invokes `closeBundle(err)` when a build fails (and Vite's `finally { await bundle.close() }` invokes `closeBundle()` if `bundle.write()` throws). Because `webBundle` ignores `err` and does not verify that `writeBundle` completed, a failed build when `../dist/web` still exists from a prior build zips the stale JS/HTML (which still contain the *old* `__BUILD_ID__`) and writes a *new* `buildId` into both `dist/web/version.json` and the zipped `version.json`.
+- **Concrete failure scenario**:
+  1. `dist/web` has working build `A` served by the Node backend.
+  2. A new `vite build` fails with a syntax or import error; Rollup calls `closeBundle(err)`.
+  3. `webBundle` packs the stale `dist/web` (with `BUILD_ID = A`) and stamps `version.json` with a new `buildId` `B`.
+  4. Browsers served by the Node backend see `version.json` (`B`) `!== BUILD_ID` (`A`) and reload every 30 s in an infinite loop whenever idle.
+  5. Android consoles download and install `B`, boot the stale JS which calls `confirmBoot(A)` (`!== B`), fail confirmation after 20 s, and roll back.
+- **Minimal fix**: Track successful output writes in `writeBundle` and exit early in `closeBundle` on error or incomplete write:
+  ```ts
+  const webBundle = (): Plugin => {
+    let wrote = false
+    return {
+      name: 'web-bundle',
+      apply: 'build',
+      writeBundle() { wrote = true },
+      closeBundle(err?: Error) {
+        if (err || !wrote) return
+        ...
+      },
+    }
+  }
+  ```
+
+---
+
+### 4. `shutdown()` does not cancel the `"web-boot-watch"` thread
+- **Severity**: Medium
+- **File**: `android/app/src/main/java/com/bambulab/p1screen/WebUpdater.java`
+- **Code**:
+  ```java
+  void onPageLoaded(Runnable rollbackAndReload) {
+    if (!prefs.getBoolean(PREF_TRIAL, false)) return;
+    final long deadline = System.currentTimeMillis() + BOOT_CONFIRM_MS;
+    bootDeadline = deadline;
+    new Thread(() -> {
+      try {
+        Thread.sleep(BOOT_CONFIRM_MS + 500);
+      } catch (InterruptedException ignored) {
+        return;
+      }
+      if (bootDeadline == deadline && prefs.getBoolean(PREF_TRIAL, false)) {
+        ...
+        listener.onRollback(bad);
+        rollbackAndReload.run();
+      }
+    }, "web-boot-watch").start();
+  }
+  ...
+  void shutdown() {
+    worker.shutdownNow();
+  }
+  ```
+- **Why it is wrong**: The `"web-boot-watch"` thread reference is discarded and `shutdown()` neither clears `bootDeadline` nor interrupts the thread. It retains `this`, `listener`, and `rollbackAndReload` for 20.5 s past teardown and can still execute rollback and UI/WebView callbacks after the Activity is destroyed.
+- **Concrete failure scenario**: A healthy trial build `v2` finishes loading (`onPageLoaded` starts the 20.5 s sleep). Within 3 s (before `update.ts`'s `confirmBoot` timeout runs), the Activity is destroyed and calls `updater.shutdown()`. 20.5 s later, the orphaned thread wakes up, sees `bootDeadline == deadline && PREF_TRIAL == true`, permanently blacklists healthy `v2` in `PREF_BAD`, rolls back `PREF_ACTIVE`, and invokes `listener.onRollback` and `rollbackAndReload.run()` on the destroyed Activity/WebView.
+- **Minimal fix**: Track `private volatile Thread bootWatch;`, interrupt any prior thread in `onPageLoaded()` and `confirmBoot()`, and cancel it in `shutdown()`:
+  ```java
+  void shutdown() {
+    bootDeadline = 0;
+    Thread t = bootWatch;
+    if (t != null) t.interrupt();
+    worker.shutdownNow();
+  }
+  ```
+
+---
+
+### 5. Race between `setOrigin()` and an in-flight `install()` on `worker`
+- **Severity**: Medium
+- **File**: `android/app/src/main/java/com/bambulab/p1screen/WebUpdater.java`
+- **Code**:
+  ```java
+  void setOrigin(String origin) {
+    ...
+    prefs.edit().putString(PREF_ORIGIN, o).apply();
+    if (o.isEmpty()) {
+      prefs.edit().putString(PREF_ACTIVE, "").putString(PREF_PREV, "").putBoolean(PREF_TRIAL, false).apply();
+      state = "";
+      error = "";
+    } else {
+      check();
+    }
+  }
+  ...
+  void check() {
+    final String o = origin();
+    if (o.isEmpty() || busy) return;
+    busy = true;
+    worker.execute(() -> {
+      try {
+        install(o);
+      } catch (Exception e) {
+        Log.w(TAG, "update failed", e);
+        error = String.valueOf(e.getMessage());
+        state = "failed";
+      } finally {
+        at = System.currentTimeMillis();
+        busy = false;
+      }
+    });
+  }
+  ```
+- **Why it is wrong**: `setOrigin()` does not cancel an in-flight check/download, `install()` does not verify the origin hasn't changed before committing `PREF_ACTIVE`/`PREF_TRIAL` or reporting errors, and `check()` silently drops the new check whenever `busy` is `true` (with a non-atomic check-then-act on `volatile boolean busy`).
+- **Concrete failure scenario**:
+  1. While a slow download from an old origin is in flight, the user clears the origin (`setOrigin("")`) to return to the bundled build. `install()` finishes and writes `PREF_ACTIVE = version` and `PREF_TRIAL = true`, re-activating a build from the cleared origin.
+  2. User enters an unreachable IP; `worker` blocks for up to 8–30 s (`busy == true`). User fixes the IP via `setOrigin(goodOrigin)`; `check()` sees `busy == true` and drops the request. When the old call times out, `catch` overwrites `state`/`error` with the stale origin's error, and the new origin isn't checked for 15 minutes.
+- **Minimal fix**: Add an `AtomicInteger originGen` incremented in `setOrigin()`, call `http.dispatcher().cancelAll()` in `setOrigin()`, guard pref/state writes in `install()` and `check()` with `gen == originGen.get()`, and replace `volatile boolean busy` with an `AtomicBoolean` plus a `recheck` flag (or re-trigger `check()` in `finally` if `originGen` changed).
+
+---
+
+### 6. Unbounded decompression (zip bomb) in `WebUpdater.unzip()`
+- **Severity**: Medium
+- **File**: `android/app/src/main/java/com/bambulab/p1screen/WebUpdater.java`
+- **Code**:
+  ```java
+  private static void unzip(File zip, File dir) throws IOException {
+    ...
+        try (OutputStream out = new FileOutputStream(f)) {
+          int n;
+          while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+      }
+    }
+  }
+  ```
+- **Why it is wrong**: `MAX_BUNDLE` (64 MB) only caps the *compressed* `.zip` download size, not the *uncompressed* bytes written or number of entries extracted in `unzip()`. Because plaintext `http://` update origins are allowed, a MITM or compromised update server can serve a small zip (with valid matching `size` and `sha256` in `version.json`) that expands to gigabytes.
+- **Concrete failure scenario**: A MITM on the LAN intercepts an `http://` update check and serves a ~1 MB zip bomb; download and SHA-256 verification pass, and `unzip()` writes until the phone's `/data` partition is full (`ENOSPC`), breaking the console and other apps.
+- **Minimal fix**: Enforce total uncompressed byte and entry count limits inside `unzip()`:
+  ```java
+  long total = 0;
+  int entries = 0;
+  while ((e = in.getNextEntry()) != null) {
+    if (++entries > 4096) throw new IOException("too many entries");
+    ...
+    while ((n = in.read(buf)) > 0) {
+      total += n;
+      if (total > 256L * 1024 * 1024) throw new IOException("unpacked bundle too large");
+      out.write(buf, 0, n);
+    }
+  }
+  ```
+
+---
+
+### 7. Partial `.zip` and `.tmp` files leak on disk when download, unzip, or rename fails
+- **Severity**: Low
+- **File**: `android/app/src/main/java/com/bambulab/p1screen/WebUpdater.java`
+- **Code**:
+  ```java
+  File zip = new File(root, version + ".zip");
+  ...
+  try (Response r = http.newCall(...).execute()) { ... }
+  if (got != size || !hex(md.digest()).equals(sha)) {
+    zip.delete();
+    throw new IOException("checksum mismatch");
+  }
+
+  state = "installing " + version;
+  File tmp = new File(root, version + ".tmp");
+  deleteTree(tmp);
+  unzip(zip, tmp);
+  zip.delete();
+  ...
+  if (!tmp.renameTo(dir)) throw new IOException("cannot move build into place");
+  ```
+- **Why it is wrong**: `zip` is only deleted on checksum mismatch or after `unzip()` returns normally, and `tmp` is only deleted when `index.html` is missing. Any exception during download (network drop, timeout, `got > MAX_BUNDLE`), during `unzip()` (corrupt zip, bad entry, I/O error), or on failed `renameTo()` leaves `<version>.zip` (up to 64 MB) and/or `<version>.tmp` behind. `prune()` only runs after a future build succeeds and confirms boot.
+- **Concrete failure scenario**: Repeated interrupted downloads or malformed bundles across new build IDs accumulate multi-megabyte `<version>.zip` and `<version>.tmp` leftovers in `files/www/` until some later build succeeds and confirms.
+- **Minimal fix**: Wrap download, unzip, and rename in `try { ... } finally { zip.delete(); deleteTree(tmp); }` (after a successful `tmp.renameTo(dir)`, `tmp` no longer exists so `deleteTree(tmp)` is a no-op).

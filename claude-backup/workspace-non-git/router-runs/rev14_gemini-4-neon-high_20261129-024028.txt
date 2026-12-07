@@ -1,0 +1,142 @@
+Here are the real bugs found in this release, ordered roughly by impact.
+
+---
+
+### 1. Double-tap to go home is completely broken
+**File:** `lcars/holo/orbit.ts` (`onUp`, lines 135–153)
+```ts
+        if (now - lastTap < DOUBLE_MS) {
+          if (ui.engaged) home()
+          else zoomGoal = { z: 2.2, x: down.x, y: down.y }
+          lastTap = 0
+        } ...
+    }
+    touch()
+  }
+```
+**What goes wrong:** `home()` sets `homing = true`, and then the unconditional `touch()` at the end of `onUp` immediately overwrites `homing = false`. Double-tapping an engaged hologram never returns home. The same happens if the user taps the HUD reset button while another finger is still on the canvas and then lifts that finger.
+**Fix:** In `onUp`, don’t call `touch()` after `home()` (or only reset `homing = false` on `onDown`/`onMove`/`onWheel`, not on `onUp` — in `onUp`, update `lastInput = now` only when `!homing`, then call `sync(); o.onChange()`).
+
+---
+
+### 2. 25-second idle auto-return never fires when the scene is static
+**Files:** `lcars/holo/orbit.ts` (`step`, line 183) & `lcars/holo/useHolo.ts` (`frame`, lines 147–153)
+```ts
+// orbit.ts
+if (!homing && ui.engaged && performance.now() - lastInput > IDLE_MS) homing = true
+```
+```ts
+// useHolo.ts
+if (anim || dirty) schedule()
+else {
+  lastTick = 0
+  window.clearTimeout(scanTimer)
+  if (!reduced && every() > 0) scanTimer = window.setTimeout(kick, ...)
+}
+```
+**What goes wrong:** `IDLE_MS` is only checked inside `orbit.step()`. On any hologram where `sc.animating()` is `false` (idle `LHoloPrinter`, paused `LHoloFdm`, non-swaying idle `LHoloAms`) and `scanEvery === 0` (or `prefers-reduced-motion: reduce`), `useHolo` stops the rAF loop as soon as inertia/`zoomGoal` finishes. `orbit.step()` is never called again, so auto-return never triggers. Even when `scanEvery > 0`, return timing is tied to the scan interval instead of 25 s.
+**Fix:** Manage an `idleTimer` (`window.setTimeout`) inside `orbit.ts` that arms for `IDLE_MS` when `pts.size === 0 && ui.engaged && !homing` (re-armed on `touch()` and when inertia/`zoomGoal` finishes; cleared on `onDown`, `home`, `reset`, and `detach`), calling `home()` when it expires so `o.onChange()` wakes the rAF loop.
+
+---
+
+### 3. `pointercancel` triggers taps, double-taps, and flicks
+**File:** `lcars/holo/orbit.ts` (`attach`, lines 212–213; `onUp`, lines 127–153)
+```ts
+el.addEventListener('pointerup', onUp)
+el.addEventListener('pointercancel', onUp)
+```
+**What goes wrong:** Android WebView frequently fires `pointercancel` on palm rejection, edge gestures, or notification shade pulls. Because `onUp` treats `pointercancel` identically to `pointerup`, a cancelled touch can register as a tap/double-tap (triggering 2.2× zoom or home) or leave `velYaw`/`velPitch` non-zero (causing an unintended flick).
+**Fix:** Check `const cancelled = e.type === 'pointercancel'` in `onUp` (or use a separate `onCancel`): on cancel, delete the pointer from `pts`, zero `velYaw = velPitch = 0`, clear `down = null`, `lastTap = 0`, `lastMove = 0`, update `pinch`/`ui.dragging`, and sync without running tap or flick logic.
+
+---
+
+### 4. Uncaptured pointer lifted off-canvas leaks in `pts` permanently (old WebView)
+**File:** `lcars/holo/orbit.ts` (`onDown`, line 94; `attach`/`detach`, lines 207–223)
+```ts
+try { o.el.value?.setPointerCapture(e.pointerId) } catch { /* old WebView */ }
+```
+**What goes wrong:** If `setPointerCapture` throws or is ignored on old Android WebView (or capture is lost) and the user drags off the canvas before lifting, `el` never receives `pointerup`/`pointercancel`. That `pointerId` stays in `pts` forever: `step()` immediately returns `false` (`if (pts.size) return false`), permanently killing inertia, double-tap zoom, and auto-return; `ui.dragging` stays `true`; and the next one-finger drag becomes a broken 2-finger pinch against the phantom pointer.
+**Fix:** Listen for `pointerup` and `pointercancel` on `window` (removed in `detach()`), plus `lostpointercapture` on `el` as a fallback cleanup, and clear `pts`/`pinch`/`down`/`ui.dragging` in `detach()`.
+
+---
+
+### 5. Lifting a finger during a 3+ finger touch causes a pan/zoom jump
+**File:** `lcars/holo/orbit.ts` (`onUp`, lines 127–135)
+```ts
+if (!pts.delete(e.pointerId)) return
+const now = performance.now()
+if (pts.size < 2) pinch = null
+```
+**What goes wrong:** If a third finger or palm touches down (`pts` has A, B, C; `pinch` tracks A & B) and A or B lifts, `pts.size` is still `2`, so `pinch` keeps A & B’s distance/midpoint. On the next `pointermove`, `onMove` compares B & C against A & B’s `pinch`, causing a large instantaneous pan and zoom jump.
+**Fix:** When `pts.size >= 2` in `onUp`, recompute `pinch` from the first two remaining entries in `pts`:
+```ts
+if (pts.size >= 2) {
+  const [a, b] = [...pts.values()]
+  pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }
+}
+```
+
+---
+
+### 6. `LHoloPrinter` camera watcher fights tweens/drags, skips turntable view changes, and leaks `hand: true` on unmount/fallback
+**File:** `lcars/components/LHoloPrinter.vue` (lines 139–145)
+```ts
+if (holo.orbit) {
+  const orbit = holo.orbit
+  watch(() => orbit.ui.engaged, on => emit('hand', on))
+  // the page changed its own view (a view button): the hand's turn starts over
+  watch(() => [props.cam.yaw, props.cam.pitch, props.cam.s], () => { if (orbit.ui.engaged && !props.turntable) orbit.reset() })
+}
+```
+**What goes wrong:**
+1. **Mid-drag reset during page camera tweens:** If the page tweens `props.cam` over multiple frames and the user touches/drags during the tween, `orbit.reset()` fires on every tween frame while `pts.size > 0`, snapping `v` back to 0 every frame under the user’s finger. Also, if a view button is tapped right after a double-tap while `zoomGoal` is pending (`ui.engaged` not yet `true`), `zoomGoal` is not cancelled.
+2. **Broken reset when `turntable > 0`:** `LHoloPrinter` applies `turntable` internally via `spinPh.turn` (`render()`, line 71) without mutating `props.cam`. Gating the reset on `!props.turntable` means clicking a view button on a turntable hologram fails to reset the hand’s offset.
+3. **Stuck `hand` state on WebGL fallback/unmount:** If WebGL context is lost (or the component unmounts) while `orbit.ui.engaged` is `true`, `emit('hand', false)` is never fired, leaving the parent page’s SVG leaders/datum marks permanently hidden on the SVG fallback.
+
+**Fix:**
+- Guard against resetting mid-drag (or pass an explicit view-change counter/key from the page rather than watching per-frame tweened `props.cam` values), cancel `zoomGoal` as well, and remove `!props.turntable` (unless the parent itself mutates `props.cam.yaw`, in which case watch `pitch`/`s` or an explicit view key instead).
+- In `onBeforeUnmount`, emit `emit('hand', false)` if `orbit.ui.engaged` is `true`.
+
+---
+
+### 7. `zoomGoal` never terminates if `maxZoom < 2.2`
+**File:** `lcars/holo/orbit.ts` (`onUp`, line 141; `step`, lines 176–182)
+```ts
+else zoomGoal = { z: 2.2, x: down.x, y: down.y }
+...
+if (Math.abs(v.zoom - zoomGoal.z) < .01) zoomGoal = null
+else moving = true
+```
+**What goes wrong:** If a hologram configures `maxZoom < 2.2`, `zoomAt` clamps `v.zoom` to `maxZoom`, so `Math.abs(v.zoom - 2.2)` never drops below `0.01`. The rAF loop spins forever (`moving = true`) and `lastInput = performance.now()` runs every frame, also blocking auto-return.
+**Fix:** Clamp the target when setting `zoomGoal`: `z: Math.min(2.2, maxZoom)`.
+
+---
+
+### 8. Deadband mismatch between `ui.engaged` and `homing` causes a snap and wasted rAF frames
+**File:** `lcars/holo/orbit.ts` (`sync`, line 57; `step`, line 193; `apply`, line 201)
+```ts
+ui.engaged = Math.abs(v.yaw) > .01 || Math.abs(v.pitch) > .01 || Math.abs(v.zoom - 1) > .02 || Math.abs(v.px) > 1 || Math.abs(v.py) > 1
+...
+if (!ui.engaged && !pts.size) return cam
+```
+**What goes wrong:**
+- During `homing`, `ui.engaged` flips to `false` at `0.01 / 0.02 / 1px`, causing `apply()` to snap immediately to `cam` (a 2% zoom / 1 px pop), while `step()` continues requesting rAF frames invisibly until `v` reaches `0.002 / 0.004 / 0.3px`.
+- Releasing a small drag below the `ui.engaged` deadband snaps `apply()` back to `cam`, but leaves the non-zero offset in `v`, which pops back in as soon as the next touch sets `pts.size = 1`.
+
+**Fix:** In `apply()`, only short-circuit when `v` is actually at identity (`!homing && !pts.size && v.yaw === 0 && v.pitch === 0 && v.zoom === 1 && v.px === 0 && v.py === 0`), and when a touch ends with `!ui.engaged && !zoomGoal && velYaw === 0 && velPitch === 0`, zero `v` (or call `home()`).
+
+---
+
+### 9. Inline `pointer-events: auto` on `<canvas>` can block underlying tap targets on `LHoloAms`
+**Files:** `lcars/holo/orbit.ts` (`attach`, line 209) & `lcars/components/LHoloAms.vue` (lines 2–8, 76–79)
+```ts
+// orbit.ts
+el.style.pointerEvents = 'auto'
+```
+```html
+<!-- LHoloAms.vue: "The page keeps the slot cards (tap targets) under it." -->
+<div class="ha" :style="{ width: `${w}px`, height: `${h}px` }">
+  <canvas ref="cv" class="ha-cv" :style="{ width: `${w}px`, height: `${h}px` }" />
+```
+**What goes wrong:** `orbit.attach()` sets inline `pointer-events: auto` across the entire `w × h` `<canvas>`, overriding any ancestor `pointer-events: none`. If the page’s slot cards (in `LHoloAms`) overlap any part of the `w × h` canvas box and sit below `.ha` in paint/z-order, they become untappable. Similarly, `.holo { z-index: 0 }` in `LHoloPrinter.vue` traps `<LHoloHud>` (`z-index: 4`) inside `.holo`’s stacking context, so any page overlay above `.holo` with `pointer-events: auto` over the HUD corner will block the reset button.
+**Fix:** Ensure the slot cards in the AMS page are either outside the `w × h` bounds or given a higher `z-index` than `.ha` (and verify no page layer with `pointer-events: auto` covers `<LHoloHud>` in `LHoloPrinter`).

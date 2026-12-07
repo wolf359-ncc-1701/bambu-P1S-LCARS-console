@@ -1,0 +1,172 @@
+### 1. High — Fallback unzip decompresses all plates in a multi-plate `.3mf` simultaneously
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+    const pick = (want: (name: string) => boolean) => Object.values(unzipSync(zip, {
+      filter: (f) => {
+        if (!want(f.name)) return false
+        if (f.originalSize > MAX_BYTES) { tooLarge = true; return false }
+        return true
+      },
+    }))[0]
+    const bytes = pick(n => n === `Metadata/plate_${plate}.gcode`) ?? pick(n => /^Metadata\/plate_\d+\.gcode$/.test(n))
+```
+
+**Why it is wrong:** `fflate`'s `unzipSync` decompresses every entry for which `filter` returns `true`. When the fallback `pick(n => /^Metadata\/plate_\d+\.gcode$/.test(n))` runs, `filter` returns `true` for *every* plate `<= MAX_BYTES`, decompressing all of them into RAM at once before `Object.values(...)[0]` discards all but the first. This bypasses the `MAX_BYTES` memory cap.
+
+**Concrete failure scenario:** A 4-plate `.3mf` (40 MB G-code per plate) without a matching `slice_info.config` (or where the target plate exceeds `MAX_BYTES`, see #2) hits the fallback `pick`, allocating ~160 MB of decompressed buffers on top of the `.3mf` buffer simultaneously and OOM-crashing the Android WebView renderer.
+
+**Minimal fix:** Stop accepting entries after the first match:
+```ts
+    const pick = (want: (name: string) => boolean) => {
+      let matched = false
+      return Object.values(unzipSync(zip, {
+        filter: (f) => {
+          if (matched || !want(f.name)) return false
+          if (f.originalSize > MAX_BYTES) { tooLarge = true; return false }
+          matched = true
+          return true
+        },
+      }))[0]
+    }
+```
+
+---
+
+### 2. Medium — Oversized target plate falls back to a different plate's G-code instead of reporting `'large'`
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+    const bytes = pick(n => n === `Metadata/plate_${plate}.gcode`) ?? pick(n => /^Metadata\/plate_\d+\.gcode$/.test(n))
+    if (!bytes) throw new Error(tooLarge ? 'large' : 'no gcode')
+```
+
+**Why it is wrong:** If `Metadata/plate_${plate}.gcode` exists and exceeds `MAX_BYTES`, the first `pick` sets `tooLarge = true` and returns `undefined`. Because of `??`, the fallback `pick` still runs and returns another plate's G-code instead of failing with `'large'`.
+
+**Concrete failure scenario:** A multi-plate `.3mf` prints plate 1 (130 MB) while plate 2 is 15 MB. The first `pick` rejects plate 1 as too large, the fallback picks `Metadata/plate_2.gcode`, and the standby screen silently displays plate 2's G-code for plate 1's print.
+
+**Minimal fix:** Skip the fallback when `tooLarge` is already set:
+```ts
+    const bytes = pick(n => n === `Metadata/plate_${plate}.gcode`)
+      ?? (tooLarge ? undefined : pick(n => /^Metadata\/plate_\d+\.gcode$/.test(n)))
+```
+
+---
+
+### 3. Medium — Cloud-mode early return in `ensureGcode` does not increment `loadSeq`, causing an in-flight LAN load to overwrite state
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+  if (getPrinterConnectionMode() === 'cloud') {
+    gcode.status = 'cloud'
+    return
+  }
+  const mine = ++loadSeq
+```
+
+**Why it is wrong:** `loadSeq` is the cancellation token for in-flight loads, so returning early before incrementing it leaves any in-flight LAN load with `mine === loadSeq`.
+
+**Concrete failure scenario:** Job A starts loading in LAN mode (`loadSeq = 1`, awaiting `download3mf` or `buildIndex`). The connection switches to cloud mode and Job B starts, calling `ensureGcode('jobB')`: `gcode.key` becomes `'jobB'` and `gcode.status` becomes `'cloud'`, while `loadSeq` stays `1`. When Job A's download/indexing resolves (or throws), `mine !== loadSeq` is false, so Job A overwrites `index`, `gcode.lines`, `gcode.layers`, `gcode.progress`, and `gcode.status` (`'ready'` or `'error'`) with Job A's data under `gcode.key === 'jobB'`.
+
+**Minimal fix:** Increment `loadSeq` before the cloud-mode check:
+```ts
+  const mine = ++loadSeq
+  if (getPrinterConnectionMode() === 'cloud') {
+    gcode.status = 'cloud'
+    return
+  }
+```
+
+---
+
+### 4. Medium — Cancelled `buildIndex` runs to completion and pins up to 120 MB of G-code bytes concurrently with a new load
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+export const buildIndex = async (key: string, bytes: Uint8Array, slice = true, onProgress?: (k: number) => void): Promise<GcodeIndex> => {
+...
+    if (slice && (line & 4095) === 0 && performance.now() - t0 > SLICE_MS) {
+      onProgress?.(pos / n)
+      await yieldFrame()
+      t0 = performance.now()
+    }
+```
+```ts
+    const ix = await buildIndex(key, bytes, true, (k) => { if (mine === loadSeq) gcode.progress = k })
+    if (mine !== loadSeq) return
+```
+
+**Why it is wrong:** `buildIndex` has no cancellation check. Once `dropGcode()` or a new `ensureGcode()` increments `loadSeq`, the old `buildIndex` keeps scanning all remaining slices on the main thread and retaining its `bytes` buffer until EOF.
+
+**Concrete failure scenario:** Job A (80 MB G-code) enters `buildIndex`. The job is cancelled (`dropGcode()`) and Job B (80 MB G-code) starts immediately. Job A's `buildIndex` stays live on the event loop and pins Job A's 80 MB `Uint8Array` while Job B downloads, unzips, and indexes its own file, doubling peak memory on the WebView and starving Job B's main-thread slices.
+
+**Minimal fix:** Accept an optional `cancelled?: () => boolean` callback in `buildIndex` and bail out before/after `yieldFrame()`:
+```ts
+export const buildIndex = async (
+  key: string,
+  bytes: Uint8Array,
+  slice = true,
+  onProgress?: (k: number) => void,
+  cancelled?: () => boolean,
+): Promise<GcodeIndex> => {
+...
+    if (slice && (line & 4095) === 0 && performance.now() - t0 > SLICE_MS) {
+      if (cancelled?.()) return { key, bytes: new Uint8Array(0), lines: 0, sparse: new Uint32Array(0), layerLine: new Int32Array(0) }
+      onProgress?.(pos / n)
+      await yieldFrame()
+      if (cancelled?.()) return { key, bytes: new Uint8Array(0), lines: 0, sparse: new Uint32Array(0), layerLine: new Int32Array(0) }
+      t0 = performance.now()
+    }
+```
+And pass `() => mine !== loadSeq` from `ensureGcode`.
+
+---
+
+### 5. Low — Superseded load still downloads the full `.3mf` if cancelled while `openFtp()` is pending
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+    const ftp = await openFtp()
+    let zip: Uint8Array
+    try {
+      zip = await download3mf(ftp, subtask, gcodeFile)
+    } finally {
+      ftp.close()
+    }
+    if (mine !== loadSeq) return
+```
+
+**Why it is wrong:** `mine !== loadSeq` is only checked after `download3mf` completes, not after `await openFtp()`.
+
+**Concrete failure scenario:** Job A starts `openFtp()`. Before the FTPS handshake resolves, `dropGcode()` or Job B's `ensureGcode()` increments `loadSeq`. When Job A's `openFtp()` resolves, it still downloads the entire multi-megabyte `.3mf` over the P1S FTPS server (holding an FTPS slot and competing with Job B) only to immediately discard `zip`.
+
+**Minimal fix:** Check cancellation inside the `try` block so `finally` still closes the socket:
+```ts
+    const ftp = await openFtp()
+    let zip: Uint8Array
+    try {
+      if (mine !== loadSeq) return
+      zip = await download3mf(ftp, subtask, gcodeFile)
+    } finally {
+      ftp.close()
+    }
+```
+
+---
+
+### 6. Low — `readLines` slices UTF-8 at `maxLen * 2` bytes, corrupting and silently truncating non-ASCII lines
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+    let text = dec.decode(b.subarray(pos, Math.min(end, pos + maxLen * 2)))
+    if (text.length > maxLen) text = `${text.slice(0, maxLen - 1)}…`
+```
+
+**Why it is wrong:** UTF-8 characters can take 3 bytes per UTF-16 code unit (e.g. CJK). Slicing at `maxLen * 2` bytes can decode to fewer than `maxLen` code units while splitting the final multi-byte character across the byte boundary, producing a trailing `` (U+FFFD) without triggering `text.length > maxLen`.
+
+**Concrete failure scenario:** With default `maxLen = 72`, a G-code comment containing a 60-character CJK model/filament name (`; model_id=` + 180 bytes) is sliced at 144 bytes (11 ASCII + 44 CJK + 1 orphaned lead byte). `dec.decode` yields 56 code units ending in ``; because `56 <= 72`, the line is returned truncated with a stray `` and no `…`.
+
+**Minimal fix:** Decode up to `maxLen * 4` bytes (since every UTF-16 code unit uses at most 3 UTF-8 bytes, `maxLen * 4` bytes always decodes to `> maxLen` code units whenever `end` exceeds the cap, ensuring the subsequent `.slice(0, maxLen - 1)` strips any split trailing byte and appends `…`):
+```ts
+    let text = dec.decode(b.subarray(pos, Math.min(end, pos + maxLen * 4)))
+```

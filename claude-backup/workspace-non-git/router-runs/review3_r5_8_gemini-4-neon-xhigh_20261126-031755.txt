@@ -1,0 +1,20 @@
+### 1. [Low] `simulator/index.mjs` — `startJob` deletes `state.s_obj` instead of resetting it to `[]`
+
+**Code:**
+```js
+const startJob = ({ name = 'Benchy_sim', duration = 300, layers = 120, calibration = false, lineNumbers = true } = {}) => {
+  Object.assign(job, { active: true, elapsed: 0, duration, totalLayers: layers, calibration, lineNumbers })
+  delete state.mc_print_line_number
+  delete state.s_obj
+```
+
+**Why it is wrong:**
+In Bambu Lab's MQTT protocol, `push_status` reports are partial/delta updates where omitted keys mean "unchanged", and real firmware explicitly reports `"s_obj": []` when no objects are skipped. Deleting `state.s_obj` omits the key from every subsequent `pushStatus()` payload instead of publishing an empty array to clear the previous job's skipped list.
+
+**Concrete failure scenario:**
+Run a simulated print and skip object `101` (`pushStatus()` publishes `s_obj: [101]`). When that job ends and a second job starts via `project_file`, `startJob` deletes `state.s_obj`, so all subsequent status payloads omit `s_obj`. Any client using standard Bambu delta-merge semantics (updating its skipped-object list only when `s_obj` is present in the `print` payload) keeps object `101` stuck as skipped in the new job until another `skip_objects` command is sent.
+
+**Minimal fix:**
+```js
+state.s_obj = []
+```

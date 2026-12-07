@@ -1,0 +1,99 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>CJK specimen 2</title>
+<style>
+@font-face{font-family:Antonio;src:url(antonio-latin.woff2) format('woff2');font-weight:100 700}
+@font-face{font-family:GSC;src:url(GSC-Regular.woff);font-weight:400}
+@font-face{font-family:GSC;src:url(GSC-Medium.woff);font-weight:500}
+@font-face{font-family:GSC;src:url(GSC-Bold.woff);font-weight:600 700}
+@font-face{font-family:GTC;src:url(GTC-Regular.woff);font-weight:400}
+@font-face{font-family:GTC;src:url(GTC-Medium.woff);font-weight:500}
+@font-face{font-family:GTC;src:url(GTC-Bold.woff);font-weight:600 700}
+@font-face{font-family:PSC;src:url(PSC-Medium.woff);font-weight:400 500}
+@font-face{font-family:PSC;src:url(PSC-Bold.woff);font-weight:600 700}
+@font-face{font-family:PTC;src:url(PTC-Medium.woff);font-weight:400 500}
+@font-face{font-family:PTC;src:url(PTC-Bold.woff);font-weight:600 700}
+@font-face{font-family:LSC;src:url(LSC.woff);font-weight:100 900}
+@font-face{font-family:LTC;src:url(LTC.woff);font-weight:100 900}
+html,body{margin:0;background:#000;color:#FF9966}
+body{width:780px;font:500 13px/1.2 Antonio,sans-serif;font-synthesis:none}
+.blk{height:360px;box-sizing:border-box;padding:10px 14px;overflow:hidden;border-bottom:1px solid #333}
+h2{font:600 11px Antonio,GSC;color:#9999CC;margin:0 0 6px;letter-spacing:.06em}
+.g{display:grid;grid-template-columns:92px 1fr 1fr 1fr;column-gap:10px;row-gap:5px;align-items:center}
+.k{font:500 10px Antonio,GSC;color:#777}
+.c{color:#FFCC99}
+.gsc{font-family:Antonio,GSC}.gtc{font-family:Antonio,GTC}
+.psc{font-family:Antonio,PSC}.ptc{font-family:Antonio,PTC}
+.lsc{font-family:Antonio,LSC}.ltc{font-family:Antonio,LTC}
+.pill{display:inline-block;background:#FF9966;color:#000;border-radius:12px;height:24px;line-height:24px;padding:0 12px;font-size:14px;font-weight:600;margin:0 4px 6px 0}
+.pill.b{background:#9999CC}.pill.c2{background:#CC6666}
+.bar{background:#CC6699;color:#000;height:22px;line-height:22px;padding:0 10px;text-align:right;font-weight:600;font-size:14px;margin-bottom:6px}
+.en{font-family:Antonio;text-transform:uppercase}
+.mix span{display:inline-block;padding:2px 6px;border:1px solid #333;margin:0 6px 4px 0;font-size:20px}
+.pan{display:grid;grid-template-columns:120px 1fr;column-gap:8px}
+.side div{background:#9999CC;color:#000;height:40px;margin-bottom:4px;padding:0 8px;text-align:right;line-height:56px;font-size:14px;font-weight:600}
+.side div:nth-child(2){background:#FF9966}.side div:first-child{border-top-left-radius:30px}
+.top{background:#FF9966;height:26px;border-top-right-radius:13px;color:#000;font-size:18px;line-height:26px;padding:0 12px;font-weight:600}
+.row{display:flex;justify-content:space-between;border-bottom:1px solid #222;padding:3px 0;font-size:12px}
+.row b{color:#FFCC99;font-weight:500}
+</style>
+<body>
+<div class="blk">
+<h2>1 · 控件里的效果（简体）· 按钮 14PX，栏标题 14PX</h2>
+<div class="g">
+ <div class="k">英文 ANTONIO</div><div class="en" style="grid-column:span 3">
+  <div class="bar">PRINTER CONTROL • NOZZLE TEMP</div>
+  <span class="pill">HOME</span><span class="pill b">CONTROL</span><span class="pill">SETTINGS</span><span class="pill c2">ABORT</span><span class="pill b">SIMULATION</span></div>
+ <div class="k">A 未来荧黑 窄体</div><div class="gsc" style="grid-column:span 3">
+  <div class="bar">打印机控制 • 喷嘴温度</div>
+  <span class="pill">主页</span><span class="pill b">打印控制</span><span class="pill">设置</span><span class="pill c2">中止</span><span class="pill b">模拟模式</span></div>
+ <div class="k">B 未来荧黑 超窄体</div><div class="psc" style="grid-column:span 3">
+  <div class="bar">打印机控制 • 喷嘴温度</div>
+  <span class="pill">主页</span><span class="pill b">打印控制</span><span class="pill">设置</span><span class="pill c2">中止</span><span class="pill b">模拟模式</span></div>
+ <div class="k">C 滑油字</div><div class="lsc" style="grid-column:span 3">
+  <div class="bar">打印机控制 • 喷嘴温度</div>
+  <span class="pill">主页</span><span class="pill b">打印控制</span><span class="pill">设置</span><span class="pill c2">中止</span><span class="pill b">模拟模式</span></div>
+</div></div>
+
+<div class="blk">
+<h2>2 · 字号对照（简体）</h2>
+<div class="g">
+ <div class="k">字号</div><div class="k">A 窄体 MEDIUM</div><div class="k">B 超窄体 MEDIUM</div><div class="k">C 滑油字</div>
+ <div class="k">9 PX</div><div class="gsc c" style="font-size:9px">喷嘴温度 220° · 热床 60° · 剩余</div><div class="psc c" style="font-size:9px">喷嘴温度 220° · 热床 60° · 剩余</div><div class="lsc c" style="font-size:9px">喷嘴温度 220° · 热床 60° · 剩余</div>
+ <div class="k">11 PX</div><div class="gsc c" style="font-size:11px">状态正常 · 连接中断 · 告警记录</div><div class="psc c" style="font-size:11px">状态正常 · 连接中断 · 告警记录</div><div class="lsc c" style="font-size:11px">状态正常 · 连接中断 · 告警记录</div>
+ <div class="k">13 PX</div><div class="gsc" style="font-size:13px">跳过对象 · 显示对齐 · 编辑耗材</div><div class="psc" style="font-size:13px">跳过对象 · 显示对齐 · 编辑耗材</div><div class="lsc" style="font-size:13px">跳过对象 · 显示对齐 · 编辑耗材</div>
+ <div class="k">15 PX</div><div class="gsc" style="font-size:15px">暂停 · 继续 · 中止</div><div class="psc" style="font-size:15px">暂停 · 继续 · 中止</div><div class="lsc" style="font-size:15px">暂停 · 继续 · 中止</div>
+ <div class="k">22 PX</div><div class="gsc" style="font-size:22px">运动控制</div><div class="psc" style="font-size:22px">运动控制</div><div class="lsc" style="font-size:22px">运动控制</div>
+ <div class="k">28 PX</div><div class="gsc" style="font-size:28px">模拟模式</div><div class="psc" style="font-size:28px">模拟模式</div><div class="lsc" style="font-size:28px">模拟模式</div>
+ <div class="k">正文 11 PX</div><div class="gsc c" style="font-size:11px;line-height:1.35">确定要停止当前打印任务吗？此操作不可撤销。</div><div class="psc c" style="font-size:11px;line-height:1.35">确定要停止当前打印任务吗？此操作不可撤销。</div><div class="lsc c" style="font-size:11px;line-height:1.35">确定要停止当前打印任务吗？此操作不可撤销。</div>
+</div></div>
+
+<div class="blk">
+<h2>3 · 繁体 与 中英混排（20 PX，1:1）</h2>
+<div class="g">
+ <div class="k">字号</div><div class="k">A 窄体 TC</div><div class="k">B 超窄体 TC</div><div class="k">C 滑油字 TC</div>
+ <div class="k">11 PX</div><div class="gtc c" style="font-size:11px">狀態正常 · 連接中斷 · 告警記錄</div><div class="ptc c" style="font-size:11px">狀態正常 · 連接中斷 · 告警記錄</div><div class="ltc c" style="font-size:11px">狀態正常 · 連接中斷 · 告警記錄</div>
+ <div class="k">15 PX</div><div class="gtc" style="font-size:15px">暫停 · 繼續 · 中止</div><div class="ptc" style="font-size:15px">暫停 · 繼續 · 中止</div><div class="ltc" style="font-size:15px">暫停 · 繼續 · 中止</div>
+ <div class="k">28 PX</div><div class="gtc" style="font-size:28px">模擬模式</div><div class="ptc" style="font-size:28px">模擬模式</div><div class="ltc" style="font-size:28px">模擬模式</div>
+ <div class="k">A 混排</div><div class="mix gsc" style="grid-column:span 3"><span>NOZZLE 喷嘴 220°</span><span>AMS 已装料 4 槽</span><span>LAYER 层 42/180</span></div>
+ <div class="k">B 混排</div><div class="mix psc" style="grid-column:span 3"><span>NOZZLE 喷嘴 220°</span><span>AMS 已装料 4 槽</span><span>LAYER 层 42/180</span></div>
+ <div class="k">C 混排</div><div class="mix lsc" style="grid-column:span 3"><span>NOZZLE 喷嘴 220°</span><span>AMS 已装料 4 槽</span><span>LAYER 层 42/180</span></div>
+ <div class="k">C 繁体混排</div><div class="mix ltc" style="grid-column:span 3"><span>NOZZLE 噴嘴 220°</span><span>AMS 已裝料 4 槽</span><span>LAYER 層 42/180</span></div>
+</div></div>
+
+<div class="blk">
+<h2>4 · 搭配示意：标题与按钮用滑油字，数据与说明用未来荧黑窄体</h2>
+<div class="pan">
+ <div class="side lsc"><div>主页</div><div>打印控制</div><div>耗材</div><div>设置</div><div>告警</div></div>
+ <div>
+  <div class="top lsc">喷嘴 • 热床 <span style="float:right" class="en">THERMAL 51</span></div>
+  <div class="gsc" style="margin-top:8px">
+   <div class="row"><span>喷嘴温度</span><b>220° / 220°</b></div>
+   <div class="row"><span>热床温度</span><b>60° / 60°</b></div>
+   <div class="row"><span>部件风扇</span><b>100%</b></div>
+   <div class="row"><span>工具头前方 · 冷却刚挤出的耗材</span><b>开启</b></div>
+   <div class="row"><span>剩余时间</span><b>1:42</b></div>
+  </div>
+  <div class="lsc" style="margin-top:10px"><span class="pill">加热</span><span class="pill b">挤出 10MM</span><span class="pill b">回抽 10MM</span><span class="pill c2">关闭</span></div>
+  <div class="gsc c" style="font-size:11px;margin-top:4px">喷嘴低于 170°，不能挤出</div>
+ </div>
+</div></div>
+</body></html>

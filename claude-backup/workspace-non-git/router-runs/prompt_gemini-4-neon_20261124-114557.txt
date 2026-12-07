@@ -1,0 +1,41 @@
+1. **[Chrome 57 crash]** `views/eng/AlignPanel.vue:80` — `const SECTORS = QUADS.flatMap(...)`
+   - **Why:** `Array.prototype.flatMap` shipped in Chrome 69 (ES2019) and is not polyfilled by TypeScript/esbuild; on Chrome 57 WebView it throws `TypeError: QUADS.flatMap is not a function`, crashing `AlignPanel` on mount.
+   - **Fix:** Replace `flatMap` with a `for` loop or `QUADS.reduce<...[]>((acc, q) => ..., [])`.
+
+2. **[Performance — per-frame Vue reactivity]** `plant3d.ts:62,73-82` (`cam.value = { ... }` in rAF) & `components/LPrinter3D.vue:78` (`const P = computed(...)`)
+   - **Why:** During the 650 ms view tween, `cam.value` mutates a Vue `shallowRef` every rAF frame, triggering reactive recomputation of `P` and `a` and full VDOM re-renders of both `AlignPanel` and `LPrinter3D` (~20 SVG `<path>` elements plus the dial/buttons) on Snapdragon 625. Violates the no-per-frame-Vue-reactivity constraint.
+   - **Fix:** Drive the tween via a plain callback `onFrame(cam)` outside Vue reactivity; bind `<path>` element refs in `LPrinter3D` (and datum refs in `AlignPanel`) and update `d`/coordinates directly via `setAttribute`.
+
+3. **[Visual layout collision]** `views/eng/AlignPanel.vue:39,138,140-141` (`.zc`/`.zb` vs `.homeb`)
+   - **Why:** `.zc` is at `left: 420px; top: 30px`, and the 4th `.zb` button (`i = 3`, `d: 10`) has `top: 20 + 3*38 = 134px` and `height: 34px`, occupying `y = 164..198px`. `.homeb` is at `left: 420px; top: 194px; height: 40px` (`y = 194..234px`), overlapping the bottom 4 px of the `bed_down 10` button across its full 112 px width.
+   - **Fix:** Set `.homeb` to `top: 202px; height: 36px` (stays within `238px` with a 4 px gap), or reduce `.zb` height/step to `32px`/`36px`.
+
+4. **[Runtime/safety bug]** `views/eng/AlignPanel.vue:96` — `const busy = computed(() => [GcodeState.Running, GcodeState.Prepare].includes(device.value?.gcode_state ?? GcodeState.Unknown))`
+   - **Why:** Omits `GcodeState.Pause` (and treats missing/disconnected `device` as not busy). While a print is paused, the part is still on the build plate, so jogging or homing (`G28`) will collide with it despite the safety comment on line 102.
+   - **Fix:** Include `GcodeState.Pause` in the locked states (and disable jog/home when `!device.value`).
+
+5. **[Runtime concurrency bug]** `views/eng/AlignPanel.vue:100-118` (`move` and `home`)
+   - **Why:** No in-flight request lock guards `send()`. Rapid touchscreen taps can dispatch overlapping `G91 G1` moves or race `G1` against `G28`, queuing unintended motion and allowing out-of-order responses to corrupt `toolPos` via `jogEstimate`/`homeEstimate`.
+   - **Fix:** Track a `sending = ref(false)` flag, short-circuit `move`/`home` while true, disable jog/home controls while sending, and clear it in `finally`.
+
+6. **[Chrome 57 syntax compatibility]** `plant3d.ts:61,72` (`{ ...VIEWS[v] }`, `window.matchMedia?.(...)`) & `views/eng/AlignPanel.vue:96,101,112` (`?.`, `??`)
+   - **Why:** Object spread requires Chrome 60+; optional chaining (`?.`) and nullish coalescing (`??`) require Chrome 80+. If Vite's `build.target` is not explicitly pinned to `chrome57` (default is Chrome 87+), Chrome 57 fails to parse the script with a `SyntaxError`.
+   - **Fix:** Ensure bundler target is `chrome57`, or rewrite with `Object.assign` and explicit null checks.
+
+7. **[Performance — wasted per-render work]** `components/LPrinter3D.vue:78-120` (`P`) & `views/eng/AlignPanel.vue:7` (`:tool="{ ... }" :show="{ ... }"`)
+   - **Why:** `P` unconditionally computes `heaterBox`, `heaterCoil`, `auxFan`/`chFan` (18-gon `Array.from` trig loops), `auxSpokes`/`chSpokes`, `partFan` (12-gon), and `left` even when `show.fans`/`show.heater`/`show.walls` are false (as in `AlignPanel`). Inline `:tool` and `:show` object literals also allocate new references on every `AlignPanel` render.
+   - **Fix:** Skip computing disabled sub-geometries in `P` based on `props.show`, and pass memoized objects or primitive props (`toolX`, `toolY`).
+
+8. **[Logic/tween bug]** `plant3d.ts:71-75` — `const t0 = performance.now()` / `const k = reduced ? 1 : Math.min(1, (now - t0) / ms)`
+   - **Why:** In Chromium, the `now` timestamp passed to `rAF` can be slightly earlier than `performance.now()`, yielding `k < 0`. Because `k < 0.5`, `e = 2 * k * k` becomes positive, jerking the camera slightly forward on frame 1 and snapping back on frame 2. Also `ms <= 0` produces `NaN`/`-Infinity` coordinates.
+   - **Fix:** Set `t0 = now` on the first frame (or clamp `Math.max(0, Math.min(1, ...))`) and short-circuit `ms <= 0` to `k = 1`.
+
+9. **[Visual/logic glitch during tween]** `plant3d.ts:67` (`view.value = v`) & `views/eng/AlignPanel.vue:7,10-20`
+   - **Why:** `go()` flips `view.value` immediately before the 650 ms tween begins, so `show.walls` snaps off instantly and the 2D orthographic datum crosshair / Z-dimension bracket renders over the still-rotating 3D wireframe with misaligned coordinates until the tween ends.
+   - **Fix:** Expose a `settledView` (or `tweening` ref) updated when `k === 1` and gate the orthographic datum overlays on it.
+
+10. **[Visual layout grazing]** `views/eng/AlignPanel.vue:12,18` (`<text x="8" y="232">`) & `AlignPanel.vue:62` (`useCamera('iso', 125, 116, 1)`)
+    - **Why:** In `top` (`s=0.54`, `oy=116`) and `front` (`s=0.46`, `oy=116`) views, the wireframe bottom edge projects to `y = 221.0` / `221.3` (`x ∈ [20, 230]`), while the 13 px datum text at baseline `y = 232` has ascenders reaching `y ≈ 221..222`, touching/overlapping the bottom frame edge.
+    - **Fix:** Shift the camera origin up slightly (`oy = 110`) or lower the text baseline to `y = 235` with smaller font size (`12px`).
+
+- **Category 4 (mixed language / i18n bypass):** None — all user-visible words go through `t('x.*')`; remaining literals (`X`, `Y`, `Z`, `MM`, `mm`, `+X`/`−Y`, numbers) are axis/unit symbols and numbers.

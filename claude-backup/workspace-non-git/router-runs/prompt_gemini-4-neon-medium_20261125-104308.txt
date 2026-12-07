@@ -1,0 +1,153 @@
+Ranked by severity (highest first):
+
+---
+
+### 1. [High] Backlight stuck dimmed after page reload (JS/native state desync)
+**File:** `kiosk.ts` (and `MainActivity.java`, `LcarsApp.vue`)  
+**Code:**
+```ts
+const applyBrightness = (dim: boolean) => {
+  const b = bridge()
+  if (!b?.setBrightness || dim === kiosk.dimmed) return
+  kiosk.dimmed = dim
+  try { b.setBrightness(dim ? DIM_LEVEL : -1) } catch { /* bridge gone */ }
+}
+```
+```ts
+export const wake = () => {
+  if (kiosk.dimmed) applyBrightness(false)
+}
+```
+**Why it is wrong:** `MainActivity.setBrightness()` sets `WindowManager.LayoutParams.screenBrightness` on the Android `Window`, which persists across WebView page reloads (`LcarsApp.vue` reloads the page periodically). After reload, `kiosk.dimmed` resets to `false`, so both `wake()` and `applyBrightness(false)` short-circuit without calling `setBrightness(-1)`.  
+**Failure scenario:** The printer is idle overnight, the panel dims to `0.06`, and the periodic reload runs. The user taps the screen, starts a print, an alert fires, or the user disables dimming (`setDimPref(false)`)—the screen stays stuck at 6% brightness until the kiosk goes idle again to dim and re-wake (or indefinitely if `dimPref.on` is turned off).  
+**Minimal fix:** Reset native brightness once in `initKiosk` so the window matches `kiosk.dimmed = false`:
+```ts
+kiosk.canDim = !!bridge()?.setBrightness
+if (kiosk.canDim) {
+  try { bridge()?.setBrightness?.(-1) } catch { /* bridge gone */ }
+}
+```
+
+---
+
+### 2. [High] Uncancelled `mainHandler` callbacks and unguarded `Activity` access after `onDestroy()`
+**File:** `MainActivity.java`  
+**Code:**
+```java
+mainHandler.postDelayed(MainActivity.this::recreate, 1000);
+```
+```java
+@JavascriptInterface
+public void setBrightness(float level) {
+  mainHandler.post(() -> {
+    WindowManager.LayoutParams lp = getWindow().getAttributes();
+    ...
+    getWindow().setAttributes(lp);
+  });
+}
+```
+```java
+@Override
+protected void onDestroy() {
+  stopWebService();
+  if (webView != null) { ... }
+  super.onDestroy();
+}
+```
+**Why it is wrong:** `onDestroy()` never clears pending `mainHandler` runnables, and neither posted runnable checks `isFinishing() || isDestroyed()`.  
+**Failure scenario:** The activity is finished/destroyed within 1 s of a renderer crash (`onRenderProcessGone`), or JS calls `setBrightness()` right as the activity is tearing down. The delayed `recreate()` runs on a destroyed `Activity`, or `setBrightness` mutates a detached `Window`.  
+**Minimal fix:** Cancel callbacks in `onDestroy()` and guard both runnables:
+```java
+// in onDestroy():
+mainHandler.removeCallbacksAndMessages(null);
+
+// in onRenderProcessGone():
+mainHandler.postDelayed(() => {
+  if (!isFinishing() && !isDestroyed()) recreate();
+}, 1000);
+
+// in setBrightness():
+mainHandler.post(() -> {
+  if (isFinishing() || isDestroyed()) return;
+  WindowManager.LayoutParams lp = getWindow().getAttributes();
+  ...
+});
+```
+
+---
+
+### 3. [Medium] `holoTrace` throws `TypeError` every frame if `rows.value` is empty
+**File:** `HomeView.vue`  
+**Code:**
+```ts
+const holoTrace = (now: number) => {
+  const list = rows.value
+  const idx = Math.max(0, Math.min(list.length - 1, Math.floor((1 - formed.value) * list.length)))
+  const [l, r] = list[idx]
+```
+**Why it is wrong:** When `list.length === 0`, `Math.max(0, Math.min(-1, 0))` evaluates to `0`, so `list[0]` is `undefined` and array destructuring throws.  
+**Failure scenario:** A print starts before cutout rows are populated (or cutout extraction yields `[]`). Every animation frame throws `TypeError` and spams `kiosk.errors`.  
+**Minimal fix:**
+```ts
+const list = rows.value
+if (!list.length) return
+```
+
+---
+
+### 4. [Medium] Division by zero in `holoShape` when `cut.value.h === 0`
+**File:** `HomeView.vue`  
+**Code:**
+```ts
+const holoShape = computed(() => ({ rows: rows.value, aspect: (cut.value?.w ?? 76) / (cut.value?.h ?? 86) }))
+```
+**Why it is wrong:** `??` only falls back on `null`/`undefined`, not `0`. A zero height produces `aspect = Infinity` (or `NaN` if `w === 0`), which propagates into `modelDims(holoShape.value)` → `holoBedZ`, `holoTool`, and WebGL vertices.  
+**Failure scenario:** A corrupt or empty thumbnail cutout returns `{ w: 0, h: 0 }` (or `{ w: 76, h: 0 }`); the hologram bed/tool positions become `NaN`/`Infinity`.  
+**Minimal fix:**
+```ts
+const holoShape = computed(() => ({
+  rows: rows.value,
+  aspect: (cut.value?.w || 76) / (cut.value?.h || 86),
+}))
+```
+
+---
+
+### 5. [Medium] `reportFrame` can permanently latch `'low'` tier when `'low'` tier throttles FPS
+**File:** `kiosk.ts`  
+**Code:**
+```ts
+export const reportFrame = (ms: number) => {
+  if (ms > 200) return // a hidden tab or a pause, not a slow frame
+  if (ms > 28) { slowFrames++; fastFrames = 0 } else { fastFrames++; slowFrames = Math.max(0, slowFrames - 1) }
+  if (!slow && slowFrames > 40) { slow = true; slowSince = Date.now(); retier() }
+  // stay low for at least five minutes, so a throttled phone does not flap between tiers
+  else if (slow && fastFrames > 600 && Date.now() - slowSince > 300000) { slow = false; slowFrames = 0; retier() }
+}
+```
+**Why it is wrong:** Per the comments, `'low'` tier intentionally makes 3D views render slower, and renderers report the gap between their animation frames. If `'low'` tier drops render cadence below ~36 fps (`ms > 28`), `fastFrames` is reset to `0` on every frame.  
+**Failure scenario:** Either a brief thermal spike (`kiosk.hot = true`) or a transient stall puts the kiosk in `'low'` tier. While throttled (e.g. 20–30 fps → 33–50 ms), `slow` latches `true` after 40 frames and `fastFrames` never reaches `600`, trapping the kiosk in `'low'` tier permanently until page reload even after the phone cools down.  
+**Minimal fix:** Report unthrottled `rAF` deltas (or render-work duration) rather than throttled intervals—or pass the expected frame budget `budgetMs` to `reportFrame(ms, budgetMs = 28)` and compare `ms > budgetMs`.
+
+---
+
+### 6. [Low] `stage.ts` computes `Infinity`/`NaN` width on transient `0×0` WebView layout
+**File:** `stage.ts`  
+**Code:**
+```ts
+export const stageWidthFor = (vw: number, vh: number) => {
+  const w = Math.min(MAX_W, Math.floor(STAGE_H * vw / vh))
+  return w - BASE_W >= MIN_WING ? w : BASE_W
+}
+...
+  const fit = () => {
+    raf = 0
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+```
+**Why it is wrong:** If `vh === 0` during initial WebView layout or orientation transition, `STAGE_H * vw / vh` is `Infinity` (mounting `LWing` with `scale = 0`) or `NaN`.  
+**Failure scenario:** On activity recreate/resume, a transient `vw > 0, vh === 0` resize fires, transiently mounting/unmounting `LWing` (and its interval/DOM) and setting `stage.scale = 0`.  
+**Minimal fix:** Guard at the top of `fit()`:
+```ts
+if (!vw || !vh) return
+```

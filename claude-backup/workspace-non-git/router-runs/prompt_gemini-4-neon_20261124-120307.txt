@@ -1,0 +1,40 @@
+1. **[Runtime / Safety] `chamber.ts` (`runSchedule`: `if (tm && now >= tm.at)`)** — Persisted timers in `localStorage` have no expiry window. If MQTT disconnects or the console is off past `tm.at`, an hours- or days-old `'start'` timer fires `heat(true)` immediately upon reconnect/reboot (unlike `plan`, which drops slots >10 min late).  
+   **Fix:** Clear without firing when `now - tm.at > 600000` (and drop expired timers on load).
+
+2. **[Runtime] `chamber.ts` (`startChamber`: `const c = mqtt.connect(...)`)** — No `c.on('error', ...)` listener is attached to the MQTT `EventEmitter`. WebSocket/DNS/TLS errors emit `'error'` and throw an uncaught exception.  
+   **Fix:** Add `c.on('error', () => { if (client === c) chamber.link = 'closed' })`.
+
+3. **[Runtime / Logic] `chamber.ts` (`runSchedule`: `if (!client?.connected) return`)** — Scheduled `heat()` and `plan` actions run before `PROWT` status has arrived (or while the device is offline), reading default `auto: true`, `stopped: false`, `stopT: 0`. This skips `setChamberMode(true)`/`setChamberWork(true)` when the thermostat is actually manual/stopped, and evaluates `e.temp > 0` to send `btemp` before `stemp` even when the device's real `startT >= e.temp` (violating `start < stop`).  
+   **Fix:** Gate `runSchedule()` on `chamberLive()` (and update `chamber.startT`/`stopT`/`auto`/`stopped` optimistically if multiple plan rows can fire in one tick).
+
+4. **[Runtime / Logic] `views/HomeView.vue` (`heaterSys`, `chamberValue`)** — Only checks `chamber.hasData`, ignoring `chamber.online`, `chamber.seen` staleness (`chamberLive()`), MQTT `close`, and `Number.isFinite(chamber.temp)`. Once any reading arrives, an offline/disconnected heater keeps showing stale temperature and active `caution`/`nominal` state indefinitely (or `"NaN°"` if `temp` is `NaN`).  
+   **Fix:** Use `chamberLive()` (plus reset `chamber.online = false` on MQTT `close` in `chamber.ts`) and guard `chamber.temp` with `Number.isFinite`.
+
+5. **[Runtime / Logic] `views/eng/ChamberPanel.vue` (`<LSlider :max="80">`, `keySet`, `addPlan`) & `components/LSlider.vue` (`markX`)** — Hard-coded Celsius bounds (`max: 80`, default `45`) break when the thermostat is in Fahrenheit (`ch.unit === 'F'`; 80°F ≈ 27°C). Worse, `LSlider` does not clamp `markX` to `[0, props.w]` and sets `.sl svg { overflow: visible }`, so `target > 80` renders the slider bracket outside the 200px bar over `.sl-v`.  
+   **Fix:** Switch `min`/`max`/default based on `ch.unit === 'F'` (e.g., `max = 176`, default `113`), and clamp `markX` in `LSlider.vue` to `[0, props.w]`.
+
+6. **[Runtime / Logic] `views/eng/ChamberPanel.vue` (`.sl-v` `@click="keySet(row.k)"`)** — Unlike `LSlider` and the action buttons (`:disabled="!live"`), clicking/activating `.sl-v` does not check `live`, allowing the keypad to open and fail with an MQTT error while offline.  
+   **Fix:** Return early in `keySet` when `!live.value` (and visually/ARIA-disable `.sl-v` when `!live`).
+
+7. **[Runtime] `components/LSlider.vue` (`down` / `up` / `cancel`)** — No `window` `blur` listener cleans up an active drag; if focus is lost without `pointerup`/`pointercancel`, `pid` remains `!== -1` and permanently locks out dragging until unmount. Also `up()` still commits if `props.disabled` flipped `true` mid-drag.  
+   **Fix:** Bind `window.addEventListener('blur', cancel)` in `down()` (remove in `detach()`), and check `!props.disabled` in `up()`.
+
+8. **[Runtime] `chamber.ts` (`onMessage`: `chamber.temp = Number(p[3])`, `startT`/`stopT`)** — Doesn't validate array length or `Number.isFinite`. A truncated/malformed `PROWT` packet sets `temp`/`startT`/`stopT` to `NaN`, rendering `"NaN°"` and silently bypassing `(v >= ch.stopT) || (v <= ch.startT)` in `ChamberPanel.vue`.  
+   **Fix:** Reject packets where `p.length < 8` or `!Number.isFinite(Number(p[3]))`, and only update `startT`/`stopT` when finite.
+
+9. **[Layout] `views/HomeView.vue` (`.task` vs `.pct`/`.facts` & `.idle-lights`)** — `.task-state` allows 2 lines (`max-height: 32px`), making `.task` up to `56px` tall (`23 + 1 + 32`), overlapping `.pct` (`top: 40px`) by 16px and `.facts` (`top: 42px`) by 14px. In `.idle` mode, `.task-name` omits `.ell`, so a 2-line title (`64px`) + `.task-state` (`32px`) overlaps `.idle-lights` (`top: 76px`) and `.idle-codes` (`top: 88px`).  
+   **Fix:** Restrict printing `.task-state` to 1 line (`max-height: 16px; white-space: nowrap; text-overflow: ellipsis;`) and add `.ell` to the idle `.task-name`.
+
+10. **[Layout] `views/eng/ChamberPanel.vue` (`.pl-note` in `sub === 'plan'`)** — Inside `.body` (`top: 96px; height: 142px`, ending at the 238px panel edge), `.pl-note` sits at `top: 130px` with `line-height: 13px`, leaving only `12px` (<1 line; a 2-line note overflows 14px below the 238px panel).  
+    **Fix:** Tighten `.plan` rows to `height: 26px` at `i * 29px`, place `.pl-add` at `top: 88px; height: 26px`, and move `.pl-note` to `top: 116px` (giving 26px for 2 lines).
+
+11. **[Layout] `views/HomeView.vue` (`.blk-n`/`.blk-f` vs `.blk-v`)** — Inside `158px`-wide `.blk`, `.blk-n`/`.blk-f` (`left: 10px; max-width: 72px` → x `10..82`) and `.blk-v` (`right: 5px; max-width: 76px` → x `77..153`) overlap by 5px when both are long.  
+    **Fix:** Reduce `max-width` to `66px` on `.blk-n`/`.blk-f` and `72px` on `.blk-v` (leaving a 5px gap).
+
+12. **[Layout] `views/HomeView.vue` (`.diag` vertical overflow)** — `.diag` has `height: 132px; overflow: hidden; padding: 3px 8px`. With `.diag-t` (~20px), 7 `.diag-r` rows (`94.5px`), `.diag-f` (~16px), and 6px padding (~136.5px), `.diag-f` gets clipped at the bottom.  
+    **Fix:** Set `.diag { padding: 2px 8px }`, `.diag-t { line-height: 15px; margin-bottom: 2px }`, `.diag-r { line-height: 13px }`, and `.diag-f { font-size: 11px; line-height: 13px }`.
+
+13. **[Layout] `views/eng/ChamberPanel.vue` (`.tnow` vs `.nm`/`.pill`)** — `.tnow` sets `font-size: 30px; line-height: 24px` directly between `.nm` (`0..16px`) and `.pill` (`top: 42px`), so 30px glyphs overflow the 24px line box into `.nm` and `.pill`.  
+    **Fix:** Change `.tnow` to `font-size: 26px; line-height: 25px` (or shrink `.nm` `line-height: 14px` and keep `.tnow` within `14..40px`).
+
+14. **[i18n / Mixed Language] `views/HomeView.vue` (`remaining`)

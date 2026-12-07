@@ -1,0 +1,131 @@
+### 1. Medium — `frontend/src/lcars/LcarsApp.vue`
+**Code:**
+```ts
+const autoTick = () => {
+  now.value = Date.now()
+  if (document.hidden) return
+  const idle = Date.now() - lastInput
+  // the standby screen: a few minutes untouched, nothing open, no fresh alert
+  if (standby.enabled && !standby.on && idle > STANDBY_AFTER_MS && !booting.value && !freshAlert.value
+    && !ui.keypad.show && !ui.confirm.show && !route.path.startsWith('/setting/device')) {
+    enterStandby()
+  }
+```
+```ts
+  if (!on && was) {
+    jobEndAt = Date.now()
+    exitStandby()
+    wakeScreen()
+    // the job's G-code is held in memory only while it can still be shown
+    dropTimer = window.setTimeout(dropGcode, AFTER_JOB_MS * 3)
+  }
+```
+**Why it is wrong:**  
+When a print finishes, `watch(active)` calls `exitStandby()` and sets `jobEndAt = Date.now()` to leave standby and light the console (`'print'`, brightness `0.5`) for `AFTER_JOB_MS`. However, it does not update `lastInput`, and `autoTick()` does not check the post-job window (unlike `!freshAlert.value`). Because `idle > STANDBY_AFTER_MS` is still true, `autoTick()` immediately re-enters standby.
+
+**Failure scenario:**  
+A print runs untouched for longer than `STANDBY_AFTER_MS` (console is in standby). When the print finishes, `watch(active)` calls `exitStandby()` and `lightPolicy` switches to `'print'` (`0.5`). Within 0–5 seconds, `autoTick()` fires, sees `standby.enabled && !standby.on && idle > STANDBY_AFTER_MS`, and calls `enterStandby()`, immediately covering the UI with the standby screen again and dropping brightness back to `'standby'` (`0.08`).
+
+**Minimal fix:**  
+Guard `enterStandby()` in `autoTick()` against the post-job window:
+```ts
+  const afterJob = jobEndAt > 0 && Date.now() - jobEndAt < AFTER_JOB_MS
+  if (standby.enabled && !standby.on && idle > STANDBY_AFTER_MS && !booting.value && !freshAlert.value && !afterJob
+    && !ui.keypad.show && !ui.confirm.show && !route.path.startsWith('/setting/device')) {
+    enterStandby()
+  }
+```
+
+---
+
+### 2. Medium — `frontend/src/lcars/kiosk.ts`
+**Code:**
+```ts
+let sleeping = false
+export const setLight = (l: Light) => {
+  ...
+  const sleep = l === 'sleep'
+  if (sleep !== sleeping && b?.setSleepAllowed) {
+    sleeping = sleep
+    try { b.setSleepAllowed(sleep) } catch { /* bridge gone */ }
+  }
+}
+```
+```ts
+export const initKiosk = (policy: () => Light) => {
+  light = policy
+  if (inited) return
+  inited = true
+  kiosk.canDim = !!bridge()?.setBrightness
+  kiosk.dimmed = false
+  if (kiosk.canDim) {
+    try { bridge()!.setBrightness!(-1) } catch { /* bridge gone */ }
+  }
+```
+**Why it is wrong:**  
+`setLight()` suppresses `setSleepAllowed()` calls unless `sleep !== sleeping`, and JS initializes `sleeping = false` on page load. `initKiosk()` explicitly resynchronizes brightness (`setBrightness(-1)`) on startup to match initial JS state, but does not call `setSleepAllowed(false)`. If the page reloads while the native Activity has `sleepAllowed = true`, JS and native state remain desynchronized.
+
+**Failure scenario:**  
+The console sits idle overnight with `standby.sleepIdle` enabled (`lightPolicy === 'sleep'`, so `setSleepAllowed(true)` was called). Because Android idle sleep keeps `document.hidden === false`, `LcarsApp.vue`'s 12-hour `window.location.reload()` (or an idle OTA update reload via `initUpdates`) reloads the WebView while `sleepAllowed` is still `true` in Android. After reload, `sleeping` is `false` and `initKiosk()` never calls `setSleepAllowed(false)`. When a user later wakes/uses the console, starts a print, or a red alert triggers, `lightPolicy` transitions only among `'full'`, `'print'`, `'standby'`, and `'ambient'`; `sleep !== sleeping` stays `false`, so `setSleepAllowed(false)` is never called and Android's display timeout keeps turning the screen off during active use, printing, or alerts until the console completes another `'sleep'` → wake cycle.
+
+**Minimal fix:**  
+Reset `setSleepAllowed(false)` alongside `setBrightness(-1)` in `initKiosk()`:
+```ts
+  if (bridge()?.setSleepAllowed) {
+    try { bridge()!.setSleepAllowed!(false) } catch { /* bridge gone */ }
+  }
+```
+
+---
+
+### 3. Medium — `frontend/src/lcars/kiosk.ts`
+**Code:**
+```ts
+let outbox: { at: number, msg: string }[] = []
+let flushTimer = 0
+const flush = () => {
+  flushTimer = 0
+  if (!outbox.length) return
+  const batch = outbox
+  outbox = []
+  const body = JSON.stringify({ build: (window as any).__BUILD_ID__ ?? '', url: location.pathname + location.hash, ua: navigator.userAgent, entries: batch })
+  fetch('/api/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => { /* backend without a log, or offline */ })
+}
+export const logRemote = (msg: string) => {
+  outbox.push({ at: Date.now(), msg: msg.slice(0, 2000) })
+  if (outbox.length > 50) outbox.splice(0, outbox.length - 50)
+  if (!flushTimer) flushTimer = window.setTimeout(flush, 5000)
+}
+```
+**Why it is wrong:**  
+Chromium / Android WebView enforces the Fetch spec's hard 64 KiB (65,536-byte) body limit on `fetch(..., { keepalive: true })`, rejecting larger requests immediately with `TypeError` without sending them. `outbox` buffers up to 50 entries of up to 2,000 characters each (plus JSON escaping of newlines in stack traces and metadata), which can easily exceed 100 KiB. Because `keepalive: true` is set on every flush and `.catch(() => {})` swallows failures, large error batches are silently discarded.
+
+**Failure scenario:**  
+A recurring exception (e.g., in an animation frame or WebSocket handler) with a ~1,500-character stack trace fills `outbox` to 50 entries within 5 seconds (~78 KiB JSON). Every 5-second `flush()` is rejected by WebView's 64 KiB `keepalive` cap and swallowed, so none of the error logs ever reach `/api/log`.
+
+**Minimal fix:**  
+Only use `keepalive: true` on `pagehide`, and trim the `pagehide` batch to fit under 64 KiB:
+```ts
+const flush = (unloading = false) => {
+  if (flushTimer) { window.clearTimeout(flushTimer); flushTimer = 0 }
+  if (!outbox.length) return
+  const batch = outbox
+  outbox = []
+  const encode = () => JSON.stringify({ build: (window as any).__BUILD_ID__ ?? '', url: location.pathname + location.hash, ua: navigator.userAgent, entries: batch })
+  let body = encode()
+  if (unloading) {
+    while (batch.length > 1 && new Blob([body]).size > 60000) {
+      batch.shift()
+      body = encode()
+    }
+  }
+  const keepalive = unloading && new Blob([body]).size <= 60000
+  fetch('/api/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive }).catch(() => { /* backend without a log, or offline */ })
+}
+```
+And pass the flag at both call sites:
+```ts
+if (!flushTimer) flushTimer = window.setTimeout(() => flush(false), 5000)
+...
+window.addEventListener('pagehide', () => flush(true))
+```

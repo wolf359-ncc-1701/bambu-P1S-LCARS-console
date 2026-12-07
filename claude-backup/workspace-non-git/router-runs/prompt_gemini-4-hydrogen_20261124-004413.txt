@@ -1,0 +1,24 @@
+### 1. Last Supported Version & When Support Was Dropped
+* **Last major version:** **119** (Chrome 119 / Android System WebView 119, released late October 2023).
+* **Support dropped:** **Version 120** (released **December 2023**) raised the minimum OS requirement to Android 8.0 Oreo, ending support for Android 7.0 and 7.1 Nougat.
+* *Architecture note:* On Android 7.0–9.0, **Chrome** acts as the WebView provider by default when installed and enabled; standalone **Android System WebView** (`com.google.android.webview`) is used only when Chrome is disabled or absent. Both share the same v119 cutoff.
+
+---
+
+### 2. Can MIUI 8–10 on Android 7 Update WebView?
+**Yes, up to v119 on Global ROMs; generally no (without root) on China ROMs—with some build-level uncertainty.**
+
+* **MIUI Global ROMs (with Google Play):**
+  * **Yes, up to v119.** You can update Chrome (or standalone Android System WebView if Chrome is disabled) via the Play Store or by sideloading an official APK (arm/arm64, up to v119). No official Chromium/WebView updates exist beyond v119 for Android 7.
+* **MIUI China ROMs (without Google Play):**
+  * **Unrooted — usually no (exact behavior varies by ROM build, not verified per build):** On Android 7+, the system only accepts WebView providers whose **package name and signing certificate** are whitelisted in `/system/framework/framework-res.apk` (`res/xml/config_webview_packages.xml`).
+    * MIUI China ROMs ship an AOSP WebView (`com.android.webview`) signed by Xiaomi. You cannot overwrite it with Google's APK (different package name / signature mismatch).
+    * Sideloading Google Chrome or Google WebView APKs (up to v119) will only let the OS use them as the WebView provider (selectable under *Developer options → WebView implementation*) **if** Xiaomi included Google's package names and signing keys in that specific ROM's `config_webview_packages.xml`. In many China ROMs they are omitted or restricted, and MIUI 8–10 are long end-of-life with no further Xiaomi OTA WebView updates. *(Exact `config_webview_packages.xml` entries differ across MIUI 8/9/10 device builds and cannot be confirmed without inspecting your specific `framework-res.apk`.)*
+  * **Rooted:** **Yes, up to v119.** By patching `config_webview_packages.xml` (e.g., via Magisk modules) or installing a custom WebView as a system package, you can run Google WebView or a fork (e.g., Bromite/Mulch)—still capped at **Chromium 119** on Android 7.
+
+---
+
+### Sources
+* **Google Chrome Help / Support:** Announcement *"Sunsetting support for Android Nougat in Chrome 120"* (October 2023) — states Chrome 119 is the last version supporting Android 7.0/7.1 and Chrome 120 requires Android 8.0+.
+* **Chromium Release Schedule:** Stable release dates for Chrome 119 (late Oct 2023) and Chrome 120 (Dec 2023).
+* **AOSP Documentation (*WebView Implementation*):** Documents Android 7.0+ WebView provider whitelisting via `config_webview_packages.xml` and Chrome-as-WebView (Monochrome) behavior.

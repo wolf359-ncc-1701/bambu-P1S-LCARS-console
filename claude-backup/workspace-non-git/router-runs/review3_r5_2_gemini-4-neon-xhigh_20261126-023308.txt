@@ -1,0 +1,61 @@
+### 1. Medium — `frontend/src/main.ts`
+**Code:**
+```ts
+  if (backgroundDisconnectTimer !== undefined) {
+    window.clearTimeout(backgroundDisconnectTimer)
+    backgroundDisconnectTimer = undefined
+  }
+  if (!client.mqttClient?.connected) {
+    console.info('[AppLifecycle] foreground: connect printer')
+    connectCurrentPrinter()
+  }
+```
+**Why it is wrong:** When the app returns to `foreground` before `BACKGROUND_DISCONNECT_DELAY_MS` elapses, `disconnectPrinter()` has not run—`client.mqttClient` is still active and managed by the reconnect timer and `auto` failover state machine. Checking `!client.mqttClient?.connected` instead of `!client.mqttClient` triggers `connectCurrentPrinter()` → `connectPrinter()`, which calls `stopAuto()` and `autoLocal(false)`, wiping last known printer state (`keepState: false`) and resetting an active failover or cloud session.
+
+**Failure scenario:** A device in `auto` mode has failed over to `cloud` while Bambu Studio holds LAN port 8883 (or is 20 s into the 25 s LAN failover wait). Android briefly backgrounds and foregrounds the WebView before `BACKGROUND_DISCONNECT_DELAY_MS` while the MQTT socket is momentarily reconnecting. `!client.mqttClient?.connected` is true, so `connectCurrentPrinter()` abandons `cloud` (or resets the 25 s failover countdown to 0), clears the preserved printer state, and leaves the console offline for another 25 s retrying the blocked LAN.
+
+**Minimal fix:** Only call `connectCurrentPrinter()` when the client was actually disconnected (consistent with `printer.ts`, which treats a truthy `client.mqttClient` as an active session):
+```ts
+  if (!client.mqttClient) {
+    console.info('[AppLifecycle] foreground: connect printer')
+    connectCurrentPrinter()
+  }
+```
+
+---
+
+### 2. Low — `frontend/src/printer.ts`
+**Code:**
+```ts
+const scheduleProbe = () => {
+  if (auto.probeTimer) clearTimeout(auto.probeTimer)
+  auto.probeTimer = setTimeout(async () => {
+    auto.probeTimer = 0
+    const d = auto.device
+    if (!d || auto.on !== 'cloud' || auto.probing) return
+    auto.probing = true
+    const ok = await PrinterClient.probe(localOptions(d)).finally(() => { auto.probing = false })
+    if (auto.device !== d || auto.on !== 'cloud') return
+    if (ok) autoLocal(true)
+    else scheduleProbe()
+  }, PROBE_MS)
+}
+```
+**Why it is wrong:** Two paths exit the timer callback after clearing `auto.probeTimer = 0` without re-arming `scheduleProbe()`, permanently halting periodic LAN probing while stuck on `cloud`:
+1. If `auto.probing` is `true` when the timer fires (the guard's own condition—e.g. a stalled probe from a prior `auto` session is still pending), returning without calling `scheduleProbe()` leaves no probe scheduled once the stale probe finishes and exits on `auto.device !== d`.
+2. `.finally(() => { auto.probing = false })` cleans up on rejection, but without `.catch(...)` a rejected `PrinterClient.probe()` throws out of the `async` timeout callback before `else scheduleProbe()` executes.
+
+**Failure scenario:** While in `auto` mode on `cloud`, either `PrinterClient.probe()` rejects or a slow/hung probe from a previous session is still in flight when the next 3-minute probe timer fires. `auto.probeTimer` remains `0`, so the console never probes LAN again after Bambu Studio releases port 8883 and stays stuck on the cloud broker until manually reconnected.
+
+**Minimal fix:**
+```ts
+    if (!d || auto.on !== 'cloud') return
+    if (auto.probing) {
+      scheduleProbe()
+      return
+    }
+    auto.probing = true
+    const ok = await PrinterClient.probe(localOptions(d))
+      .catch(() => false)
+      .finally(() => { auto.probing = false })
+```

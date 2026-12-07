@@ -1,0 +1,186 @@
+Here is the prioritised V1.2 engineering plan, tailored to your `640–780 × 360` LCARS stage and Android WebView on the LG G7 (~65 mm tall screen, so **`1 stage px ≈ 0.18 mm`** — anything under ~38 stage px is cramped for touch).
+
+---
+
+### A. Merged INTERFACE Panel & OPS Tab Rationalisation
+
+**1. Re-home misplaced items first (makes `414 × 268` fit with zero scrolling)**
+Right now, `57 INTERFACE` and `58 STANDBY` hold software-updater and hardware-diagnostic controls even though dedicated tabs already exist:
+- **Move to `SOFTWARE`**: `build version`, `check app update`, `web build id`, `update source URL + SET`, `native updater status + CHECK` (unify app + web update status into one compact pane).
+- **Move to `DIAGNOSTIC`**: `battery temp`, `error count`, `export device info` (include alignment + viewport DPR in the export).
+- **Camera on/off + snapshot interval (5–60 s)**: move to `52 COMMS` if it governs the global chamber feed; keep in `INTERFACE > STANDBY` only if it exclusively drives the standby screen.
+- **Keep `effects tier`** in `INTERFACE` (it directly gates V1.2 reduced motion).
+
+**2. Rationalise the OPS sub-column (`108 × 268 px`)**
+Simply merging 57 + 58 leaves 7 buttons at `35 px` (~6.3 mm) — barely better than `31 px`. Merge one more pair to get genuinely touchable buttons:
+- **Recommended: 6 tabs × `41 px` tall** (`4 px` gaps → `266 px`; ~7.4 mm, +32% taller):
+  1. `51 VESSEL`
+  2. `52 COMMS` *(+ camera polling if global)*
+  3. `53 CHAMBER`
+  4. `54 PROTOCOLS`
+  5. `55 SYSTEM` *(merges old `54 SOFTWARE` + `55 DIAGNOSTIC` via a 2-segment top strip: `SOFTWARE` | `DIAGNOSTIC`, absorbing all moved updater/telemetry items)*
+  6. `56 INTERFACE` *(merges old `57` + `58`)*
+- **Ergonomic optimum (if low-friction): 5 tabs × `50 px` tall** (`4 px` gaps → `266 px`; ~9.0 mm, matching the 5 main nav buttons) by also combining `51 VESSEL` + `52 COMMS` into `51 LINK` (`VESSEL` | `COMMS`).
+
+**3. Inside `INTERFACE` (`414 × 268 px`): 2-segment top strip, zero scroll**
+Reserve `30 px` top bar (`DISPLAY` | `STANDBY`) + `8 px` gap, leaving `414 × 230 px`:
+- **Sub-tab 1 — `DISPLAY`** (console UX + overlay modes):
+  - Row 1 (`38 px`): `LANGUAGE` segmented pill (`AUTO` / `ZH` / `EN`)
+  - Row 2 (`38 px`): `SOUND` toggle | `EFFECTS` pill (`FULL` / `REDUCED` / `MIN`)
+  - Row 3 (`38 px`): `NIGHT MODE` toggle + `FROM` / `TO` hour buttons (open numeric keypad)
+  - LCARS divider (`10 px`)
+  - Row 4 (`44 px`): **`ALIGNMENT`** launch pill (shows compact summary e.g. `OFF 0,0` / `INSET 12,0,8,0`)
+  - Row 5 (`44 px`): **`SIMULATION`** toggle/launch pill (shows `INACTIVE` / `ACTIVE`)
+  *(Putting both interactive console-level modes here gives operators one obvious place to find them.)*
+- **Sub-tab 2 — `STANDBY`** (power, camera-if-standby, Android kiosk):
+  - Row 1 (`40 px`): `STANDBY SCREEN` toggle | `SLEEP WHEN IDLE` toggle
+  - Row 2 (`44 px`): `CAMERA` toggle + stepped `INTERVAL` bar (`5–60 s`, if kept here)
+  - Divider `ANDROID KIOSK` (`18 px`, rendered only inside Android WebView)
+  - Rows 3–4 (`40 px` each, 2×2 pill grid): `HIDE STATUS BAR`, `LANDSCAPE LOCK`, `KEEP AWAKE`, `IDLE DIM`
+
+---
+
+### B. SIMULATION Mode Architecture
+
+**1. Architecture: Virtual transport behind `PrinterClient` (do NOT swap the Vue store)**
+- Extract a narrow transport interface (`connect`, `disconnect`, `request(cmd, params)`, `onStatus(cb)`) implemented by `MqttTransport` and `SimTransport`.
+- `SimTransport` runs a deterministic `1 Hz` state machine (`IDLE → PREPARE → PRINTING → PAUSE → FINISH/FAIL`) that updates a cloned `device.print` payload, emits `PRINT_PUSH_STATUS`, and **honours real `client.request()` calls** from the UI (temperature targets ramp realistically, pause/resume/cancel/fan/speed/light/AMS tray commands actually work).
+- That exercises the entire UI pipeline (`shallowRef` store, computed `connected`/`condition`/`active`, HMS parser, sound cues, AMS view) identically to a real P1S.
+
+**2. Hard Guarantee: Zero Commands Ever Reach Real Hardware**
+Never rely on scattered `if (!simMode)` checks in views. Enforce isolation at the transport boundary:
+- **Disconnect & unbind** `MqttTransport` when entering sim (clears inbound listeners so live reports cannot overwrite sim state, and closes the socket so zero MQTT packets can leave).
+- Add an explicit transport-level kill switch (`if (this.locked) throw new Error('SIM_LOCK')`) inside every real hardware sender.
+- **Safety gate on entry**: if `real.active` (a real print is currently running), show a blocking LCARS confirm dialog (`REAL PRINT ACTIVE — LIVE MONITORING WILL BE HIDDEN`) before switching.
+- **Never persist `simMode = true`**: cold boot/reload must always reconnect to the real P1S.
+
+**3. Side-Channel Subsystems During Simulation**
+- **Camera**: halt real snapshot/RTSP polling; feed a lightweight local SVG/canvas placeholder (`SIMULATED OPTICS // LAYER 142`) that reflects nozzle/bed state.
+- **FTPS / Library**: bind `SimLibraryTransport` with 3–4 canned `.3mf` entries (thumbnail, filament slots, duration) so starting a job from `LIBRARY` works end-to-end; block uploads/deletes.
+- **G-code (`gcode_line`)**: parse basic M-codes (`M104`/`M140`/`M106`/`M220`/`G28`) inside `SimTransport`; acknowledge others as `ok`.
+- **Chamber heater (`53 CHAMBER`)**: **critical safety** — swap in a `SimHeaterTransport` too; never actuate an external relay/heater during demo.
+- **Protocols / Autopilot (`56`)**: allow UI-visible rules to fire against sim state, but hard-block external actuators/webhooks (smart plugs, push alerts) and log them as `[SIM BLOCKED]`.
+- **Sounds**: keep enabled (obeying the Sound toggle) so alerts/beeps can be demonstrated.
+- **Standby / Telemetry**: suppress auto-standby/idle-sleep timers during sim; route sim HMS/error logs to an ephemeral buffer so real error counts aren't polluted.
+
+**4. Unmistakable Visual Indication & Clean Exit**
+- **Always-visible indicator**: prefix the header condition pill (`SIM // PRINTING`, `SIM // RED ALERT`) in a distinct LCARS accent (e.g., high-contrast hatched/stepped violet or cyan stripe reserved only for sim) and pin a `SIMULATION MODE — PRINTER DISCONNECTED` notice ticker whenever idle.
+- **Exit path**: `EXIT SIM` button on the sim overlay AND toggle in `INTERFACE`. Teardown stops the sim ticker, unbinds `SimTransport`, **immediately clears the store to `CONNECTING`** (never leave fake temps visible for even one frame), rebinds real transports, triggers MQTT reconnect + `pushall`, and re-enables standby timers.
+
+**5. Demo Events to Offer on the Overlay**
+Keep to 1-tap triggers grouped tightly:
+- **Job**: `START JOB`, `SPEED 1×/10×/60×` (or `+20% LAYER` jump), `PAUSE/RESUME`, `FINISH`, `FAIL`
+- **AMS / Filament**: `AMS SWAP` (cycles active tray through retract → purge → load), `RUNOUT` (pauses + raises runout HMS)
+- **Faults / Conditions**: `HMS WARN` (yellow alert), `RED ALERT` (critical fault + klaxon), `TEMP SPIKE` (hotend/chamber excursion), `LINK DROP` (toggles offline/reconnect state), `CLEAR FAULTS`
+*(Regular controls — fan, temp setpoints, lighting, cancel — are demoed by tapping the real console UI underneath.)*
+
+**6. Overlay Layout & Non-Blocking Behaviour (`640–780 × 360`)**
+- Full-stage wrapper uses `pointer-events: none`; only the panel/pill uses `pointer-events: auto` so every uncovered control remains tappable.
+- **Two states**:
+  - **Collapsed**: slim floating LCARS pill (`~96 × 28 px`, shows `SIM ▸` + quick `EXIT`) docked bottom-right (on the LG G7's `780 px` wide stage it sits cleanly over the right wing without covering the core `640 px` console). Add a 1-tap corner-cycle button (`CORNER`) to hop between bottom-right / top-right / bottom-left if it ever covers a needed button.
+  - **Expanded**: compact deck (`~280 × 210 px`), flat `rgba(12, 16, 26, 0.86)` with a crisp `2 px` LCARS frame (**no `backdrop-filter: blur()`** — hurts WebView FPS and breaks LCARS). Include an `AUTO-HIDE` toggle (default ON: collapses to pill right after firing an event so you immediately see the full screen react).
+- **Z-index**: above main shell/pages, **below** numeric keypad, confirm modals, and ALIGNMENT mode.
+
+---
+
+### C. ALIGNMENT Mode
+
+**1. Data Model & Units (real physical pixels)**
+- Explicitly use **physical display pixels** (`1 physical px = 1 / window.devicePixelRatio` CSS px; on LG G7 at `dpr ≈ 3.5–4`, default `10 physical px ≈ 0.45 mm` — ideal for lining up a 3D-printed bezel).
+- Persist with a screen fingerprint so a DPI/device change never applies stale numbers:
+  ```ts
+  interface DisplayAlignment {
+    insets: { top: number; right: number; bottom: number; left: number } // >= 0, physical px
+    offset: { x: number; y: number } // signed physical px
+    screen: { w: number; h: number; dpr: number } // validity fingerprint
+  }
+  ```
+
+**2. Combining with `stage.ts` Scale-to-Fit & Anti-Burn-In Drift**
+- Convert stored physical px to CSS px (`v / dpr`) inside `stage.ts`:
+  ```ts
+  const effW = winW - (insets.left + insets.right) / dpr
+  const effH = winH - (insets.top + insets.bottom) / dpr
+  const stageW = clamp(Math.floor(360 * effW / effH), 640, 780)
+  const scale = Math.min(effW / stageW, effH / 360)
+  const tx = insets.left / dpr + (effW - stageW * scale) / 2 + offset.x / dpr + driftX
+  const ty = insets.top / dpr + (effH - 360 * scale) / 2 + offset.y / dpr + driftY
+  ```
+- **Bonus on LG G7**: insetting left/right first trims the `780 → 640` wing width *without shrinking font size*, then scales proportionally once `stageW` hits `640`.
+- **Burn-in drift interaction**: force `driftX = driftY = 0` while ALIGNMENT mode is open so the boundary doesn't jump during calibration. In normal mode, either accept ±1–2 px drift around the aligned edge or reserve `2 CSS px` inside `effW/effH` so drift never slides content back behind the bezel.
+
+**3. Boundary, Edge Selection & Centre XY Cross (Touch Ergonomics)**
+- **Entry**: jump to `HOME`, mount the Alignment layer.
+- **Boundary**: render a `4–5 stage px` bright high-contrast border (`#FFFFFF` / `#FFCC00`, `box-sizing: border-box` so its outer pixels are the exact outer pixels of the stage) directly on the **stage perimeter**, with live edge readouts (`T:0 B:0 L:20 R:0`).
+- **Touch targets**: a `4 px` border cannot be tapped on a phone (and risks Android's edge-back swipe). Place an invisible **`40 stage px` wide interior hit-strip** along each of the 4 edges, PLUS mirror `T / B / L / R / ALL` selector pills inside the centre HUD (essential if an overhanging physical bezel physically blocks a screen edge!).
+- **Selection & Cross behaviour**:
+  - **No edge selected (`ALL`)**: all 4 arrows (`▲ ▼ ◄ ►`) active; moves whole UI (`offset.x/y ± step`).
+  - **Edge selected**: highlight that edge bright cyan, dim the other 3, **disable the perpendicular axis** on the cross (e.g., `LEFT`/`RIGHT` disables `▲ ▼`), and map arrows to **visual movement of that edge** (intuitive, no sign confusion):
+    - `LEFT` selected: `►` increases `insets.left`, `◄` decreases it (clamped `≥ 0`).
+    - `RIGHT` selected: `◄` increases `insets.right`, `►` decreases it.
+    - `TOP` selected: `▼` increases `insets.top`, `▲` decreases it.
+    - `BOTTOM` selected: `▲` increases `insets.bottom`, `▼` decreases it.
+  - Tap the selected edge again (or centre `ALL` button) to return to whole-UI pan.
+  - Support **press-and-hold stepped repeat** (`400 ms` delay, then every `120 ms`).
+
+**4. Global Step Control (Slider + Number Input)**
+- Default `10` (real px), range `1–50 px`.
+- **Number input**: do **not** use `<input type="number">` (Android's soft keyboard covers half the 360 px screen). Make the `STEP: 10 PX` value a button that opens your **existing LCARS numeric keypad** (with quick presets `1 / 5 / 10 / 25 / 50`).
+- **Slider**: flat stepped LCARS bar (`32 px` tall touch area, `touch-action: none`) synced two-way with the numeric value.
+
+**5. Limits, Anti-Brick Safety & Exit**
+- **Keep controls un-brickable**: render the **XY cross, step controls, RESET, CANCEL, SAVE** in a `position: fixed` viewport-centered overlay that does **NOT** shrink or pan off-screen with the stage! Only the thick bright boundary transforms with the stage.
+- **Hard clamps**: `effW ≥ 0.5 × winW`, `effH ≥ 0.5 × winH`, `scale ≥ 0.35`, and clamp `offset` so at least `75%` of the stage stays inside the physical viewport.
+- **Draft + Confirm + Emergency Reset**:
+  - Edit a `draft` copy live; `RESET` zeroes draft immediately; `CANCEL` discards and returns to `OPERATIONS > INTERFACE`.
+  - On `SAVE`: if insets/offset changed significantly (e.g., `> 40 px`), show a **10-second `KEEP ALIGNMENT?` modal** that auto-reverts if unanswered (in case a bezel makes `KEEP` unreachable).
+  - **Emergency escape hatch**: a global **5-second 2-finger long-press** anywhere (outside alignment mode) resets alignment to `0` with a toast.
+
+---
+
+### D. Motion Coherence (Strict Stepped LCARS Grammar)
+
+Replace ad-hoc animations with 4 shared primitives (all `steps(1, end)`, **zero** ease/fade):
+
+**1. Universal Tactile Press Flash (fixes "dead" buttons & keypad)**
+- Android WebView delays CSS `:active` (~100 ms) while checking for scroll/gestures, so quick taps never paint.
+- Bind `@pointerdown` via a shared `v-lcars-hit` directive / `LBtn` handler to alternate between two identical keyframe classes (`.hit-a` / `.hit-b` — restarts cleanly on rapid taps with **zero forced reflow**):
+  - `0%` (`0 ms`): entire pill background swaps to high-contrast LCARS active flash (e.g. `#FFFFFF` or bright `#FFE6A0` + dark text) — not just label opacity!
+  - `60%` (`72 ms`): steps to secondary highlight tint
+  - `100%` (`120 ms`): snaps back to rest color.
+- Holding the flash for `120 ms` guarantees visibility even on a `40 ms` tap.
+
+**2. Hierarchy-Scaled Tab Strobe**
+- **Main nav tabs (keep)**: 4× strobe over `280 ms` (`70 ms/step`).
+- **OPS sub-buttons & pane segmented tabs**: 3× strobe over `180 ms` (`60 ms/step`) — unmistakable family match, snappier for settings browsing.
+
+**3. Unified Staggered Entrance (OPS Panes & Overlays)**
+- **OPS panes & sub-tab panes**: reuse `stg sx/sy` (re-keyed on tab swap) with compressed delays **`.04 / .10 / .16 / .22 / .28 s`** (total `< 320 ms` — avoids the 1.76 s main-page lag when flipping settings).
+- **Modal overlays (Keypad, Confirm, Sim Deck, Alignment HUD)**: `160 ms` stepped boot-in — scrim snaps solid at `0 ms`, header/elbow at `0 ms`, value/body at `40 ms`, key rows staggered at `70 / 100 / 130 ms`, footer `CANCEL/SET` at `160 ms`. Exit: `60 ms` button flash, then instant unmount.
+
+**4. Keypad Feedback & Audio**
+- **Zero-latency entry**: on non-scrollable overlays (numeric keypad, alignment cross), set `touch-action: none` and fire digit entry + `.hit-a`/`.hit-b` flash on **`pointerdown`** (not `click`) for crisp hardware-console responsiveness.
+- **Value readout echo**: every keypress flashes the big value box (`90 ms`, 1-step bright border/caret blink). On out-of-range input or invalid `SET`, flash the readout red/amber 2× (`160 ms`) instead of silently ignoring it.
+- **Web Audio synth**: pre-allocate a single `AudioContext` (resumed on first `pointerdown`) playing `35–45 ms` tone pips — mid pitch for digits/buttons, double-step up-chirp for `SET`/`CONFIRM`, low flat buzz for `CANCEL`/reject. Never instantiate `new Audio()` per tap (causes WebView audio stutter).
+
+**5. Android WebView Pitfalls to Guard Against**
+- **Scroll cancellation**: on scrollable lists, keep visual flash on `pointerdown` (clear class on `pointercancel`) and keep the actual action on `click` so dragging never misfires buttons.
+- **Double feedback**: strip the old `:active` color rule and old `click` label-flicker from `LBtn` once `pointerdown` flash is wired; use Pointer Events exclusively (never mix `touchstart` + `mousedown`).
+- **Global WebView CSS hygiene**: set `-webkit-tap-highlight-color: transparent`, `user-select: none`, `overscroll-behavior: none`, and `touch-action: manipulation` globally to remove native blue tap boxes and 300 ms delays.
+- **Reduced motion / `effectsTier`**: map `REDUCED`/`MIN` (and `prefers-reduced-motion: reduce`) to disable staggers and tab strobes (`0 ms`), **but always keep the `120 ms` press flash and keypad readout echo** — press confirmation is usability, not decoration.
+- **LG G7 GPU perf**: animate only `opacity`, `transform`, and flat `background-color`/`color`; never `box-shadow`, `backdrop-filter`, or layout properties, and avoid sprinkling `will-change` across dozens of buttons.
+
+---
+
+### E. High-Value Extras & Key Risks for V1.2
+
+**Worth adding in V1.2**
+- **Test-pattern toggle inside ALIGNMENT**: defaults to `HOME` as requested, plus a 1-tap `HOME / GRID` button that swaps to a high-contrast corner/border crosshair card to spot dark-corner bezel clipping.
+- **Stage telemetry chip in ALIGNMENT HUD**: show live `742×360 @ 1.94× (DPR 3.5)` so the user immediately sees when horizontal insetting stops shrinking the wing column (`780 → 640`) and begins scaling down.
+- **Shared `LModal` & `LTabStrip` wrappers**: codifying the stepped boot-in, tab strobe, and `pointerdown` flash in two tiny Vue wrappers keeps future screens coherent automatically.
+
+**Top Risks & Mitigations**
+1. **Hardware command leakage during Simulation (highest severity)** → Mitigate with socket-level MQTT disconnect, mocked chamber-heater/FTPS/camera transports, transport-level `SIM_LOCK` assertions, and a unit test verifying zero calls to real transports across all sim events.
+2. **Enclosure-induced UI lockout via bad Alignment** → Mitigate with viewport-fixed alignment controls, 50% minimum safe bounds, 10 s auto-revert confirm, DPR/resolution fingerprinting, and a 5 s 2-finger emergency reset.
+3. **Wing reflow jump during horizontal Alignment (`780 → 640`)** → Keep `stageW` clamping continuous per pixel (not a sudden breakpoint jump) so the HOME layout narrows smoothly as you inset left/right.
+4. **Silent WebView audio / touch lag** → Unlock `AudioContext` on the very first `pointerdown` anywhere in the shell, and test rapid 5-digit keypad entry on the physical LG G7 early (desktop Chrome never reproduces WebView `:active` or audio latency accurately).

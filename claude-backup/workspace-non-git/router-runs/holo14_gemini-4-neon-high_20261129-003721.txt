@@ -1,0 +1,253 @@
+# Technical-Art Direction: LCARS P1S Hologram v2
+
+**Target:** LG G7 (Snapdragon 845 / Adreno 630, Android 10 WebView, WebGL1 `GL_LINES`, additive blend).  
+**Geometry budget:** 8k–35k line segments per scene (hard ceiling 40k).  
+**Core aesthetic rule:** *Blueprint density, not mesh spaghetti.* A wireframe reads as a precision LCARS engineering hologram when silhouette contours are sparse and bright (`T_STRUCT = 1.0`), functional sub-assemblies sit at mid-weight (`T_DETAIL = 0.55`), and internal structure, hatching, threads, and dimensioning stay whisper-thin (`T_HAIR = 0.22`, plus a new `T_MICRO = 0.12` for zoom-only detail). Never fill flat faces with uniform grids; put density where curvature, heat, or motion lives.
+
+---
+
+## A. Per-Model Upgrades & P1S Hardware Accuracy
+
+### 1. Thermal Page — Hotend & Extruder Stack (`thermal.ts`) — *Priority 1*
+The current model depicts a generic E3D-V6 (hex wrench nozzle, chunky block, round cartridge heater, rear NEMA-17). The real Bambu Lab P1S uses a **monolithic integrated hotend** and a **planetary dual-gear extruder**—fixing this is the single highest-impact upgrade.
+
+*Target budget: ~10k–14k segments (with LOD details).*
+
+1. **Integrated Nozzle & Melt Zone** *(replace hex + V6 block)*
+   - **Real P1S part:** Swaged single-piece assembly; compact rectangular melt block transitioning directly into a slender tapered brass/hardened-steel nozzle cone with small wrench flats (no wide hex nut).
+   - **Line craft:** 24-segment concentric rings at shoulder, throat, and 0.4 mm orifice; 8 longitudinal meridians (`T_DETAIL`) + crisp chamfered melt block (`T_STRUCT`). Add a **vertical half-section cutaway** on the front-right quadrant (`T_HAIR` 45° hatch + internal 1.75 mm → 0.4 mm melt channel profile) that fades in when zoomed >1.8×.
+2. **Flat Ceramic Heater Wafer, Thermistor & Spring Clip** *(replace round cartridge)*
+   - **Real P1S part:** Thin rectangular ceramic heater (~15 × 8 × 1.5 mm) pressed flat against one vertical face of the melt block, paired with a capsule thermistor in an adjacent bore, both retained by a wrap-around stainless spring U-clip.
+   - **Line craft:** Draw the ceramic wafer as a dedicated group (`heater`) with a fine serpentine resistance trace (`T_STRUCT`, heat-coloured) and twin braided leads routed upward to a 2-pin JST-style plug silhouette (`[Verify]` exact P1S TH-board connector pitch/pinout; P1S uses discrete 2-pin heater, 2-pin thermistor, and 4-pin fan plugs on the front TH board).
+3. **Silicone Sock** *(new group: `sock`, slightly offset in explode)*
+   - **Real P1S part:** Snug moulded rectangular boot with rounded bottom corners and a circular nozzle cutout.
+   - **Line craft:** Filleted wireframe shell (`T_DETAIL`, muted cyan/grey, low alpha ~0.45) so the ceramic heater glows *through* it in additive space.
+4. **Bimetallic Heat Break & Stacked Heatsink**
+   - **Real P1S part:** Thin smooth titanium/stainless neck leading into a tall, narrow finned aluminium heatsink (~12–13 thin rectangular fins with vertical mounting ears and two M3 socket-head cap screws at top, plus a side cable channel).
+   - **Line craft:** 12 filleted fin plates alternating `T_DETAIL` / `T_HAIR` with top/bottom endplates at `T_STRUCT`; two hex-socket cap screws with fine helical thread lines.
+5. **2510 Hotend Cooling Fan** *(new group: `heFan` + `heSpokes`)*
+   - **Real P1S part:** 25 × 25 × 10 mm axial fan clipped directly onto the heatsink face with a slim plastic shroud.
+   - **Line craft:** Chamfered housing + 4 corner bosses + spinning 7-blade swept impeller (spins whenever `nozzle > 50 °C`).
+6. **P1S Dual-Gear Extruder & Filament Cutter** *(major overhaul of `ext`)*
+   - **Real P1S part:** Compact split housing containing the iconic **large front spur gear** (driven by a small **off-axis round NEMA-14 pancake stepper** at the rear-side, not a centered rear cylinder), hardened dual filament-drive gears, spring-loaded tensioner arm, top PTFE pneumatic coupler + Hall filament sensor, and a **left-side pivoted filament cutter lever** with blade slot.
+   - **Line craft:** Replace simple circles/spokes with real involute-style gear tooth profiles (`gearProfile()`), show the eccentric tension coil spring (`helix()`), draw the cutter lever sticking left with a subtle shear-plane tick mark, and show the round pancake motor off-axis with radial cooling slots.
+7. **Toolhead Cover & Bifurcated Part-Cooling Duct** *(new faint ghost group: `shroud`, toggled/dimmed in explode)*
+   - **Real P1S part:** Magnetic front cover housing a 5015 radial blower feeding twin crescent air ducts flanking left & right of the nozzle.
+   - **Line craft:** `T_HAIR` ghost outline of the twin ducts + subtle dashed airflow arcs converging under the nozzle tip.
+8. **Engineering Callouts & Datum Lines** *(new group: `datum`, `T_HAIR`)*
+   - Vertical centerline axis (`z` datum) with faint tick marks every 10 mm, explode-alignment drop-lines connecting screw holes between heatsink and extruder, and a subtle circular thermal-field reticle around the melt block.
+
+### 2. Thermal Page — Heatbed Assembly (`thermal.ts`) — *Priority 1*
+Currently a single chamfered rectangle with 9 zigzag lines. Upgrade to a **layered exploded sandwich** below the hotend.
+
+*Target budget: ~5k–7k segments.*
+
+1. **Textured PEI Spring-Steel Build Plate** *(top layer, `pei`)*
+   - **Real P1S part:** 256 × 256 mm flexible plate with a **front center pull-tab**, **rear twin alignment notches**, and the **rear-center nozzle-wipe / probing tab** (raised/marked zone).
+   - **Line craft:** Perimeter outline (`T_STRUCT`), inner printable-area border (`T_DETAIL`), micro-corner tick marks, fine 32 mm grid (`T_HAIR`), and a small hatched rectangle marking the rear wipe strip.
+2. **Magnetic Sheet + Cast Aluminium Bed Plate** *(middle layer, `bed`)*
+   - **Real P1S part:** Bonded magnetic sheet over a ~3–4 mm aluminium plate with 3 spring-loaded tramming bolts/knobs (front-left, front-right, rear-center) and rear cable strain-relief bracket.
+   - **Line craft:** Filleted plate edges (`T_STRUCT`), corner countersunk screw circles, three **helical leveling springs + knurled adjustment knobs** underneath (`T_DETAIL`).
+3. **AC Etched-Foil Heater Pad & Thermistor** *(bottom layer, `trace`)*
+   - **Real P1S part:** Dual-loop / dense serpentine AC mains heater trace covering the underside with central NTC thermistor + thermal fuse (`[Verify]` exact Bambu P1S trace routing—symmetric multi-pass serpentine with cutout clearance around the 3 mounting posts reads authentically).
+   - **Line craft:** Double-rail trace (parallel inner/outer contour lines so the trace reads as a ribbon rather than a thin wire), central thermistor capsule + twin lead-out bus bars running to a braided mains cable exit at the rear-center.
+4. **Bed Sub-Frame Carrier** *(new group: `carrier`, `T_HAIR`)*
+   - Lightweight Y/T-shaped stamped truss connecting the 3 tramming mounts to the 3 lead-screw brass nut flanges (2 front, 1 rear-center).
+
+### 3. Whole-Printer Model (`printer.ts`) — *Priority 2*
+Fix key **P1S mechanical inaccuracies** present in the current file, then add structural depth.
+
+*Target budget: ~18k–24k segments.*
+
+1. **Correct Z-Axis Layout (Critical Fix)**
+   - **Current error:** `printer.ts` puts 2 screws at the back (`y = 340`), 1 at the front (`y = 30`), and 3 separate Z motors.
+   - **Real P1S:** **2 lead screws at front-left & front-right**, **1 lead screw at rear-center**, each paired with a smooth vertical linear guide rod; all three are driven by a **single Z stepper motor + closed-loop GT2 timing belt + tensioner** under the bottom chassis.
+   - **Line craft:** Helical lead-screw threads (`T_HAIR`), flanged brass nuts on the bed carrier (`T_DETAIL`), and the triangular closed-loop belt + 3 toothed pulleys visible inside the lower bay (`T_DETAIL`).
+2. **Correct Enclosure, Screen, Chute & Fans**
+   - **LCD Screen:** Real P1S has a compact monochrome LCD + 4-way D-pad on the **top-front-left bezel above the door** (keep the bottom-chin outline only if representing the mounted LG G7 kiosk phone—if so, give it a distinct `kiosk` group!).
+   - **Aux Part-Cooling Fan:** Real P1S uses a **wide rectangular tangential blower duct** mounted along the **left interior wall** blowing horizontally across the build plate (not a round 144 mm axial PC fan). Draw the sloped rectangular intake shroud, internal squirrel-cage drum (spinning), and horizontal louver slot.
+   - **Purge ("Poop") Chute & Chamber Exhaust:** Real P1S puts the purge chute + pivoting nozzle-wiper arm at the **rear-left** (currently drawn rear-right), with the **chamber regulator fan + rectangular activated-carbon filter box** also on the rear-left backplate (`[Verify]` exact vertical offset between chute and exhaust filter box on P1S back wall).
+   - **Glass Door & Top Lid:** Add magnetic catch strips, recessed top-frame lip, rubber feet with vibration-damper ribs, and vertical extruded corner posts (`T_STRUCT`) with subtle diagonal interior bracing.
+3. **CoreXY Gantry & Drag Chain**
+   - **Real P1S:** Stacked **twin carbon-fiber X-axis rods** (vertical pair, not horizontal pair as in current `xRail`), steel Y-axis linear rods with bearing blocks, two rear NEMA-17 CoreXY motors with dual-level pulleys, stacked upper/lower belt runs, and the **articulated black cable drag chain** curving from the rear-right corner to the toolhead (plus PTFE bowden arch).
+   - **Line craft:** Represent the cable chain as 14–18 tiny linked U-frames along a quadratic Bézier curve (`T_HAIR`); even static/approximate bending when the head moves looks extraordinarily technical.
+4. **Upgraded Toolhead & Bed**
+   - Scale down the upgraded P1S toolhead silhouette (angled magnetic front cover, side vents, left filament-cutter lever, rear drag-chain mount) and add the rear nozzle-wiper tab + 3-point bed truss.
+5. **Orbit Rings (Base)**
+   - Keep clean; add degree tick graduations (`0° / 90° / 180° / 270°` notch clusters) and micro-chamfered telemetry brackets so it stays crisp when zoomed.
+
+### 4. AMS Unit (`ams.ts`) — *Priority 3*
+Fix the **backwards feeder layout** and enrich the internal mechanics.
+
+*Target budget: ~12k–16k segments.*
+
+1. **Move First-Stage Feeders to the FRONT (Critical Fix)**
+   - **Current error:** Feeders are placed at `y1 - 64` (rear).
+   - **Real AMS:** The 4 **first-stage feeders** sit at the **front** (`y0`) of each bay—each with a funnel-top release button, miniature drive-gear block, and a vertical translucent LED status bar. Filament feeds *down and underneath* the tray via 4 curved PTFE tubes into the **rear 4-to-1 internal filament hub + assist motor**.
+2. **Clamshell Lid, Latches & Desiccant Bays**
+   - **Real AMS:** Tapered translucent smoked clamshell lid with ribbed top stiffening contours, **two front locking latches**, rear hinge knuckles, perimeter seal groove, and **two rectangular perforated desiccant trays** recessed in the front floor between bays 1–2 and 3–4.
+3. **Active & Passive Spool Rollers + Bambu Spool Detail**
+   - Add front driven rubber roller + rear bearing idler roller under each spool (rotate the active slot's front roller!).
+   - Detail the spools with radial slot cutouts (Bambu reusable spool pattern), center RFID coil ring (`T_HAIR`), and helical filament-winding lines across the spool face (proportional to `remain`).
+4. **Rear Hub, Bus Ports & Dryer (AMS 2 Pro / AMS HT)**
+   - Rear PTFE outlet fitting + dual 6-pin Bambu Bus sockets + rear mounting ribs.
+   - For dryer units (`[Verify]` exact internal duct layout of AMS 2 Pro): dual PTC finned heater banks, radial circulation fan, and two small motorized vent damper louvers on the rear bulkhead.
+
+### 5. FDM Close-Up (`fdm.ts`) — *Priority 4*
+Turn the schematic stick-nozzle + flat tracks into a **micro-scale engineering cutaway**.
+
+*Target budget: ~10k–14k segments.*
+
+1. **True P1S Nozzle Tip + Cutaway Sock & Twin Cooling Ducts**
+   - Replace the hex/V6 head with the slim tapered P1S nozzle tip emerging from a translucent wireframe silicone sock, flanked by the **two opposing crescent part-cooling duct mouths** with faint animated/dashed airflow streamlines (`T_HAIR`) aimed just behind the nozzle.
+2. **Volumetric 3D Extruded Beads**
+   - Upgrade each bead from 3 flat lines to a **5-line capsule** (crown, two upper shoulders at ±45°, two base flanks) plus **transverse cross-section ribs** every ~6 mm along the path (`T_HAIR`), immediately reading as rounded squished polymer tubes.
+   - Add a **second alternating infill pattern** (odd layers 45°, even layers 135°, or a curved gyroid wave) so stacked layers visibly cross-hatch.
+3. **Molten Meniscus & Cooling Tail**
+   - Model the die-swell / meniscus directly under the orifice as an 8-rib flaring bell connecting the 0.4 mm nozzle tip to the 0.45 mm bead crown.
+   - Use the existing vertex reveal-order coordinate to glow the freshly laid ~15 mm behind the nozzle hot orange-amber, cooling to filament colour (see Section D).
+4. **Micro-Metrology Datum**
+   - Replace the bare grid with a textured-PEI-style datum plane + a tiny side-mounted **layer-height callout bracket** (`0.20 mm` tick ladder along the stack edge) that stays crisp under pinch-zoom.
+
+---
+
+## B. `MeshBuilder` Helpers to Add (`mesh.ts`)
+
+Keep every helper pure, zero-allocation where practical, and chainable (`return this`). Avoid smooth-surface bloat by defaulting to lean segment counts (12–24) and exposing explicit `tier` splits between caps and meridians.
+
+```ts
+// 1. Cylinder / frustum: top & bottom rings at current tier, n meridians at meridianTier
+cylinder(
+  c0: V3, c1: V3, r0: number, r1 = r0,
+  segs = 16, meridians = 4, meridianTier = T_HAIR
+): this
+
+// 2. Filleted / chamfered box (extruded chamferRect with corner verticals)
+filletBox(
+  origin: V3, u: V3, v: V3, w: V3,
+  sizeU: number, sizeV: number, sizeW: number,
+  chamfer: number, edgeTier = T_DETAIL
+): this
+
+// 3. Extruded 2D profile along an axis (great for heatsink fins, ducts, latches)
+extrude(
+  pts2d: [number, number][], origin: V3, u: V3, v: V3, depthVec: V3,
+  close = true, capTier = T_STRUCT, sideTier = T_DETAIL, stride = 1
+): this
+
+// 4. Helix along an axis (lead-screw threads, extruder/bed springs, filament coils)
+helix(
+  c0: V3, axis: V3, r: number, length: number,
+  turns: number, segsPerTurn = 12
+): this
+
+// 5. Spur/helical gear wheel (tooth-tip + root profile, optional hub & bore)
+gear(
+  c: V3, u: V3, v: V3,
+  pitchR: number, teeth: number, thickness: number,
+  boreR = 0, faceTier = T_STRUCT, flankTier = T_HAIR
+): this
+
+// 6. Torus / partial elbow (PTFE bends, cable chains, duct elbows, grommets)
+torusArc(
+  c: V3, u: V3, v: V3,
+  majorR: number, minorR: number,
+  a0: number, a1: number,
+  majorSegs = 14, minorSegs = 8, ringsEvery = 3
+): this
+
+// 7. Swept polyline tube (PTFE tubes & cables along smooth Bézier/Catmull-Rom paths)
+tube(
+  path: V3[], r: number, sides = 6,
+  ringsEvery = 4, orderFromPath = false
+): this
+
+// 8. Curved fan impeller blades (true pitch-twisted blades, not flat spokes)
+fanBlades(
+  c: V3, u: V3, v: V3, axis: V3,
+  rHub: number, rTip: number, blades: number,
+  sweepRad = 0.45, pitchDepth = 4
+): this
+
+// 9. Bounded 45° hatch fill (section cutaways, wipe zones, desiccant grilles)
+hatchRect(
+  origin: V3, u: V3, v: V3,
+  w: number, h: number, spacing: number, angleRad = Math.PI / 4
+): this
+
+// 10. LCARS engineering dimension / tick ruler (datum lines & callouts)
+datumTick(
+  a: V3, b: V3, tickDir: V3,
+  tickLen: number, step: number, majorEvery = 5
+): this
+```
+
+Also add a constant `export const T_MICRO = 0.12` and a tiny vector basis helper `orthoBasis(axis: V3): [V3, V3]` so callers never manually compute perpendicular planes for cylinders/helices.
+
+---
+
+## C. Touch Interaction Design (6.1" Landscape LCARS Console)
+
+Create a single shared composable: **`useHoloTouch(el, opts)`** returning reactive/mutable camera deltas (`dYaw, dPitch, zoom, panX, panY, interacting, reset()`) plus a `kick()` hook into `useHolo` so the rAF loop wakes immediately on touch and sleeps once inertia settles.
+
+### Gesture Grammar
+| Gesture | Action | Rules & Bounds |
+|---|---|---|
+| **1-finger drag** | Orbit (rotate) | **Yaw:** unbounded (`±∞`, wraps smoothly). **Pitch:** clamped to `[-10°, +78°]` (or `[-35°, +75°]` on Thermal/FDM so users can inspect *under* the nozzle/heatbed). Sensitivity: `~0.008 rad / stage-px` (scaled slightly down at high zoom so micro-orbiting feels precise). |
+| **2-finger pinch** | Zoom about pinch centroid | `zoom ∈ [0.75, 4.5]`. Apply exact orthographic pivot math so the wireframe feature under the fingers never drifts: `ox = cx - (cx - ox) * (sNew / sOld)` and same for `oy`. |
+| **2-finger drag** | Pan | Applied simultaneously with pinch via centroid delta `(Δcx, Δcy)`. Clamp `(panX, panY)` to a soft box proportional to `(zoom - 1) * stageRadius` so the user can never lose the model off-screen (especially important at `zoom ≈ 1`, where pan should stay tight). |
+| **Double-tap** | Toggle inspect / reset | If `zoom > 1.35` or displaced from default pose → smooth ease-out reset (`380 ms`). If at default pose → smooth zoom to `2.2×` centered on the tapped point (instant "inspect here" without pinching!). |
+
+### Inertia & Auto-Return
+- **Inertia:** Track exponential moving average of angular velocity over the last 40 ms of pointer moves. On release, decay with `v *= Math.exp(-dt / 140)` (stops below `0.0002 rad/ms`, allowing `useHolo` to return to idle sleep).
+- **Auto-return:** Configurable per page. On monitoring screens (Dashboard / Standby), smoothly spring back to the default pose after **12 s** of touch inactivity (`0.6 s` cubic ease-out). On engineering inspection tabs (Thermal, AMS, FDM), either disable auto-return or extend to **45 s**—nothing frustrates an operator more than the nozzle snapping away mid-diagnosis.
+
+### Coexisting with Dense LCARS Controls & Page Swipes
+1. **Pointer-event layering (critical):** Do **not** put `touch-action: none` on the whole page. Keep the hologram container behind interactive LCARS controls (`pointer-events: auto` on the holo canvas; `pointer-events: auto` on buttons/cards above it; `pointer-events: none` on non-interactive layout wrappers and SVG leader overlays). Taps on LCARS buttons hit the button directly and never reach the canvas.
+2. **Deadzone & tap pass-through:** Use Pointer Events (`pointerdown/move/up/cancel`, `setPointerCapture` *only* after movement exceeds a **6 px** drag slop or a second finger lands). This prevents accidental micro-drags when tapping near a button edge.
+3. **Page-swipe conflict resolution:** If the console uses horizontal edge-swipes for tab switching, reserve the outer **24 px** screen edges (or require an explicit tab bar tap) and call `e.stopPropagation()` on the hologram container once capture starts so WebView overscroll/swipe handlers never hijack a horizontal orbit. Set `touch-action: none` *only* on the `.holo-stage` canvas element.
+
+### Leader Lines & Data Cards During Drag / Zoom
+Keep leaders **live during 1-finger orbit** (they already re-project cleanly via `after: placeLeaders` and look magical tracking the 3D anchor). Handle edge cases cleanly:
+- **While zooming >1.35× or panning:** Fade leader paths & dots to `opacity: 0` over `150 ms` (keep the docked LCARS control rows in place—only hide the connecting leader wires so they don't crisscross the zoomed-in detail).
+- **When zoomed back near `1.0×` (or on reset):** Fade leaders back in smoothly.
+- **Anchor off-screen / behind:** If a projected anchor leaves the canvas bounds by >12 px, fade that specific leader out instead of drawing a wild diagonal across the screen.
+
+### LCARS Zoom / Pose Indicator
+Place a compact, non-intrusive LCARS pill in a free corner of the hologram stage (only visible when `zoom !== 1` or pose is off-default):
+- **`MAG 2.4×`** (tabular numerals, amber `--y4` when magnified, cyan `--c4` when rotated at `1.0×`) + a single **`RST`** tap button (32 × 28 px hit target with 44 px padded touch area) that triggers the same animated reset as double-tap.
+
+---
+
+## D. Rendering Upgrades for High-Density Detail & Zoom
+
+### What Breaks in `gl.ts` When You Add 4× Lines & 4× Zoom
+1. **Additive Overdraw Blowout (Biggest visual hazard):** With `gl.blendFunc(gl.ONE, gl.ONE)` and 30k–40k segments, zooming *out* (or viewing dense fins/threads at `1.0×`) stacks dozens of lines per pixel, clamping RGB to `(1, 1, 1)` pure white and erasing all LCARS colour coding.
+   - **Fix:** Pass a zoom-aware density multiplier into `uAlpha` (or a new `uDensity` uniform), AND gate high-density sub-groups by zoom (LOD).
+2. **Hardcoded Fog Span (`uFog`):** `depth = Y * cp - r.z * sp` stays in world mm, which is good, *except* when a user zooms 4× onto a part offset from `uCtr` (e.g., the rear poop chute or the bottom bed trace): that part may sit near the back of the fog range and look permanently dim at `mix(0.22, 1.0, fog)`.
+   - **Fix:** Widen `fog` gently as zoom increases (`span * (1 + (zoom - 1) * 0.45)`) and lift the far-fog floor slightly when zoomed in (`mix(uFogMin, 1.0, fog)` where `uFogMin` goes from `0.22` at `1×` to `0.42` at `3×`).
+3. **Scan Band Width at High Zoom:** `scan.width = (z1 - z0) / 46` is in world mm; at `4×` zoom it becomes a blindingly wide bright bar across the screen.
+   - **Fix:** Scale `scan.width /= Math.max(1, zoom)` and dim `scan.strength` during active user interaction (`interacting ? 0 : strength`).
+4. **Heavy-Pass Nudge (`uNudge`):** Currently shifts by `(px, -py)` in clip space (1 device pixel), which is zoom-invariant—good! However, on LG G7 at lower `FX_SCALE` tiers (`dpr <= 1.2`), the heavy pass disappears entirely, collapsing visual hierarchy.
+   - **Fix:** Lower the threshold to `dpr >= 1.0` and reduce the nudge alpha at `dpr === 1` to `0.38` so `T_STRUCT` groups always stay bolder than detail groups.
+5. **Clip-Space Precision / Vertex Overflow:** Orthographic projection has no near-plane `w ≤ 0` division issues—great! Lines extending off-screen clip cleanly in WebGL1. Just ensure `gl.lineWidth(1)` is never raised (already respected).
+
+### High-Impact Shader & Engine Tweaks (~15 lines of GLSL total)
+1. **Zoom-Gated LOD Groups (Zero shader cost):**
+   Add optional `lod?: [number, number]` (`[fadeStartZoom, fullZoom]`) to `GroupStyle`. Compute `alpha *= smoothstep(lod[0], lod[1], zoom)` in JS and **skip the `gl.drawArrays` call completely** when `alpha <= 0.01`. Put threads, section hatches, ceramic trace fine loops, cable-chain links, and micro-datums into LOD groups (`lod: [1.3, 2.0]`). At `1.0×` the silhouette stays razor-clean and fast; pinch-zoom in and internal engineering detail materializes organically!
+2. **Tier Attenuation by Zoom:**
+   In `VS`, add one `uniform vec2 uZoomTier;` (`[detailMul, hairMul]`): scale `T_HAIR` down to `0.15` when zoomed out (`zoom < 1.2`) and boost to `0.38` when zoomed in (`zoom > 2.0`). This prevents distant hairlines from fogging the silhouette while making close-ups crisp.
+3. **Molten Cooling-Trail Mode (for `fdm.ts`):**
+   We already pass `uReveal` and `aMeta.x` (path fraction)! Adding a third mode flag (e.g. `uLayer.y > 1.5`) lets the vertex shader compute `vHot = exp(-max(0.0, uReveal - aMeta.x) * 18.0) * step(aMeta.x, uReveal)`—instantly rendering a glowing orange molten bead that cools into the filament colour behind the moving nozzle with zero extra draw calls or buffer updates.
+4. **Structured Reveal Choreography:**
+   Order spans cleanly: `0.00–0.25` primary structural chassis → `0.25–0.55` mechanical drives/rails/bed → `0.55–0.80` thermal/active elements → `0.80–1.00` orbit rings & datum ticks. On zoomed LOD groups, give them a fast local reveal (`0.85–1.0`) so they never delay the main build-up.
+
+---
+
+## E. Top 5 Risks & Mistakes to Avoid
+
+1. **Whiteout from Additive Overdraw:** Throwing 35k lines into `gl.ONE, gl.ONE` blending without LOD gating and hair-tier dimming will turn dense parts (heatsink fins, wound spools, infill stacks) into blown-out white blobs that destroy the LCARS cyan/amber colour language. Test every scene at `1.0×` on the actual LG G7 OLED panel first.
+2. **Drawing Generic 3D-Printer Tropes Instead of Real P1S Parts:** Keeping the E3D-V6 hex nozzle, round cartridge heater, rear AMS feeders, or inverted 2-rear/1-front lead screws will immediately break credibility with any P1S owner. Verify the few flagged internal details against P1S teardown photos before finalizing coordinates.
+3. **Broken Touch Ergonomics Over LCARS Buttons:** Calling `preventDefault()` or `setPointerCapture()` immediately on `pointerdown` (before the 6 px slop threshold) will swallow clicks on nearby controls, while failing to isolate `touch-action: none` to the canvas will fight Android WebView scroll/back-swipe gestures.
+4. **Stale Leader Anchors & Frame-Budget Spikes:** Calling `mesh.build()` during interaction or re-uploading buffers on every frame will cause Adreno 630 micro-stutters and GC pauses. Keep `build()` strictly static per `meshKey`, drive all motion/explode/LOD/cooling via uniforms, and remember to pause `useHolo`'s rAF loop once touch inertia decays to zero.
+5. **Forgetting WebGL Context Churn & Thermal Throttling:** Moving from ~3k to ~30k segments multiplies vertex-shader work 10× (still well within Snapdragon 845's capability, *provided* we don't draw hidden LOD groups and don't crank `FX_SCALE` to native 1440p + heavy double-pass on every group). Restrict `heavy: true` strictly to primary silhouette groups (`≤ 20%` of total vertices) so the phone stays cool at `tier = 'high'`.

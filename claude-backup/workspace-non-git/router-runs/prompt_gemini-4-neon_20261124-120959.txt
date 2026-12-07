@@ -1,0 +1,50 @@
+1. **[Runtime] `chamber.ts` `startChamber()` (`c.on(...)`, L118–132)** — `mqtt.connect()` registers `connect`/`close`/`message` listeners but no `'error'` listener; `mqtt.js` extends `EventEmitter`, so any network/TLS/protocol error throws an uncaught exception. Also `c.on('message', onMessage)` lacks the `if (client !== c) return` guard used on `connect`/`close`, allowing late packets from a closing client (e.g. switching `sim` ↔ `cloud` with the same MAC) to overwrite state.
+   - **Fix:** Add `c.on('error', () => { if (client === c) chamber.link = 'closed' })` and guard `onMessage` with `if (client !== c) return` (binding `c` in the closure).
+
+2. **[Runtime] `chamber.ts` `runSchedule()` (L163–195)** — Checks only `if (!client?.connected) return` (broker connection, not thermostat state/liveness):
+   - Before the first `PROWT` packet arrives, `chamber.stopped` defaults to `false` and `chamber.auto` to `true`, so `heat(true)` sends **no command** while clearing the timer, and schedule entries skip `setChamberMode(true)`/`setChamberWork(true)`.
+   - While the thermostat is offline (`chamber.online === false`), timers and schedules still publish into the void, delete the timer, mark `e.last`, and disable one-shot plans.
+   - Unlike `plan` (10-minute window), `chamber.timer` has no expiry limit: a stale `'start'` timer persisted in `localStorage` from hours/days ago immediately turns the heater ON upon reconnect.
+   - **Fix:** Guard `runSchedule` with `if (!chamberLive()) return`; clear `chamber.timer` without calling `heat()` if `now - tm.at > 600000`.
+
+3. **[Runtime] `views/HomeView.vue` `heaterSys` & `chamberValue` (L225–234)** — Checks `chamber.hasData` instead of `chamberLive()` and doesn't validate `Number.isFinite(chamber.temp)`. Because `hasData` is never cleared on disconnect or silence (`seen >= 30s`), Home displays stale temperatures and `nominal`/`caution` indefinitely after the heater goes offline (or renders `NaN°` if `p[3]` is non-numeric).
+   - **Fix:** Import `chamberLive` from `../chamber`, pair it with a low-frequency reactive clock `ref(Date.now())` (cleared in `onBeforeUnmount`), and check `chamberLive()` in both computeds.
+
+4. **[Runtime / Layout] `views/eng/ChamberPanel.vue` (L38, L152, L178) & `components/LSlider.vue` (`markX`, L65)** — `chamber.ts` supports `ch.unit === 'F'`, but `ChamberPanel.vue` hard-codes Celsius bounds (`:max="80"`, `min: 0, max: 80`, `min: 5, max: 80`). In Fahrenheit (e.g. `110°F`), inputs cap at `80°F` (~27°C) and `LSlider`'s unclamped `markX = (shown - min) / span * w` draws the bracket past the 200px SVG (`overflow: visible`) into neighboring controls.
+   - **Fix:** Clamp `markX` in `LSlider.vue` to `[0, props.w]` (guarding `Number.isFinite(shown.value)` and `span.value > 0`), and switch slider/keypad bounds in `ChamberPanel.vue` when `ch.unit === 'F'` (e.g. `32..176`).
+
+5. **[Runtime / Perf leak] `components/LSlider.vue` (`down`/`up`/`cancel`, L88–113)** — If `props.disabled` becomes `true` mid-drag (e.g. heater goes offline), releasing still emits `commit`. If the window/WebView loses focus (`blur`, e.g. Android notification shade) without firing `pointercancel`, `window` listeners stay attached and `pid !== -1` permanently locks out future drags until remount.
+   - **Fix:** Register `window.addEventListener('blur', cancel)` in `down()` (remove in `detach()`), and `watch(() => props.disabled, d => { if (d) cancel() })`.
+
+6. **[Runtime] `views/eng/ChamberPanel.vue` `.sl-v` (L37, L151)** — Clicking or pressing Enter on `.sl-v` calls `keySet(row.k)` without checking `live.value`, bypassing the `:disabled="!live"` protection on `<LSlider>` and `<LBtn>` and failing on MQTT publish when offline.
+   - **Fix:** Add `if (!live.value) return` at the top of `keySet` (and bind `:tabindex="live ? 0 : -1"`).
+
+7. **[Runtime] `chamber.ts` `onMessage()` (L94–103)** — Assigns `Number(p[3])`, `Number(p[6])`, `Number(p[7])` without checking `Number.isFinite`. A truncated or malformed `PROWT` payload sets `startT`/`stopT` to `NaN`, rendering `NaN°` in `ChamberPanel.vue` and silently bypassing hysteresis checks (`v >= NaN` evaluates `false`).
+   - **Fix:** Validate `p.length >= 8` and `Number.isFinite` on `temp`/`startT`/`stopT` before updating state and setting `hasData = true`.
+
+8. **[Runtime] `views/HomeView.vue` `park()` watcher (L284–292)** — `watch(formedTop, () => { if (!raf) park() })` omits `printing`. If a paused print (`running === false`) at layer 0 (`formed === 0`, `formedTop === BED_Y`) is aborted (`printing` becomes `false`), neither `running` nor `formedTop` changes, leaving the nozzle head and gantry parked down on the bed (`dy = 92`) in idle mode instead of `dy = 0`.
+   - **Fix:** Change to `watch([formedTop, printing], () => { if (!raf) park() }, { flush: 'post' })`.
+
+9. **[Runtime] `views/HomeView.vue` `eta` (L209–212)** — Uses non-reactive `Date.now()` inside `computed()`. While paused (or between `mc_remaining_time` updates), `eta` freezes and becomes stale.
+   - **Fix:** Read the same periodic reactive clock ref (from item #3, e.g. 15s interval) inside `eta` (and `hint`, L247).
+
+10. **[i18n] `views/HomeView.vue` `remaining` (L206–208)** — Hard-codes uppercase English letters `H` and `M` (`${h}H${m}M` / `${m}M`) regardless of locale, mixing English letters into Chinese mode (`H`/`M` are not SI unit symbols). (`stageCode`, L204, also hard-codes `'STG '` instead of an `x.` key, though suppressed for `zh`.)
+    - **Fix:** Format via `x.` i18n keys (e.g. plain literal Chinese `x小时x分` / `x分`, English `xHxxM` / `xM`).
+
+11. **[Layout] `views/HomeView.vue` `.task` vs `.pct`/`.facts` and `.idle-lights`/`.idle-codes` (L358–369, L386–387)** —
+    - Printing: `.task` (`top: 0`) holds `.task-name` (`23px`) + `.task-state` (`margin-top: 1px; max-height: 32px`) = up to `56px`, colliding with `.pct` (`top: 40px`) and `.facts` (`top: 42px`) by `14–16px` whenever `.task-state` wraps to 2 lines.
+    - Idle: `.idle .task-name` (`line-height: 32px`) lacks `.ell`, so a 2-line title (`64px`) + `.task-state` (`33px`) overlaps `.idle-lights` (`top: 76px`) and `.idle-codes` (`top: 88px`).
+    - **Fix:** Restrict printing `.task-state` to 1 line (`max-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis`) and add `.ell` to idle `.task-name`.
+
+12. **[Layout] `views/HomeView.vue` `.blk-n`/`.blk-f` vs `.blk-v` (L372–379)** — Inside `.blk` (`width: 158px`), `.blk-n`/`.blk-f` span `x = 10..82px` (`left: 10px; max-width: 72px`) while `.blk-v` spans `x = 77..153px` (`right: 5px; max-width: 76px`), overlapping by up to `5px` when both label and value are long (e.g. `A1 PETG-CF`, `220/220°`).
+    - **Fix:** Reduce `.blk-n`/`.blk-f` `max-width` to `66px` (or `.blk-v` `max-width` to `70px`).
+
+13. **[Layout] `views/eng/ChamberPanel.vue` `.pl-note` (L234, L250–258)** — `.body` is `top: 96px; height: 142px` (bottom `238px`, panel edge), and `.pl-note` sits at `top: 130px` inside `.body` (`y = 226px`), leaving only `12px` for `line-height: 13px` text — overflowing even on 1 line, and overflowing `14px` past the `238px` panel if `x.ch_local_note` wraps to 2 lines.
+    - **Fix:** Tighten `.plan` row pitch to `30px` (`height: 26px`), move `.pl-add` to `top: 90px; height: 24px`, and `.pl-note` to `top: 116px` (`26px` clearance).
+
+14. **[Layout] `views/HomeView.vue` `.diag` (L389–392)** — `.diag` is `height: 132px; overflow: hidden; padding: 3px 8px` (`126px` inner height under `border-box`), whereas `.diag-t` (~20px) + 7 × `.diag-r` (`94.5px`) + `.diag-f` (~16px) ≈ `130.5px`, clipping `.diag-f` (`x.diag_done`).
+    - **Fix:** Lower `.diag-r` `line-height` to `12.5px` and `.diag-t` `margin-bottom` to `1px` (or increase `.diag` height to `136px`).
+
+**Category notes:**
+- **(2) Performance:** Aside from the `LSlider` `window` listener leak on missing `pointercancel` (#5), no per-frame Vue re-renders, uncancelled rAFs, or uncleared timers were found (`HomeView` and `LFdm` mutate SVG attributes directly at ~30 fps and clean up rAF/timers on unmount).
+- **(3) Chrome 57 incompatibilities:** None found in the reviewed files (no banned CSS features, `<image>` provides `:xlink:href` fallback, and Pointer Events / `TextDecoder` / CSS `var()` / unprefixed flexbox are supported in Chrome 57).

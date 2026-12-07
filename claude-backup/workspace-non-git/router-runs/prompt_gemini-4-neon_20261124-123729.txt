@@ -1,0 +1,145 @@
+### 1. Diagnosis: Why It Feels "Ordinary" Right Now
+
+*   **Modern web-app entry motion breaks the illusion instantly.** A 0.42s fade + 6px upward rise (`.stg`) is Material Design, not Starfleet. LCARS consoles never float softly into place—they rasterize, snap, and lock in discrete steps like an optical computer drawing vector planes. Repeating the exact same reveal across all 5 tabs makes it feel like a themed SPA rather than dedicated shipboard subsystems.
+*   **Dead peripheral chrome.** Your motion budget is concentrated in hero widgets (toolhead, 3D wireframes, progress bar), while the elbowed frames, cut bars, and empty pockets sit inert. Real Okudagrams and Titan.DS feel alive because peripheral micro-telemetry ticks continuously on unrelated, non-syncing rhythms.
+*   **Uniform, mushy feedback.** A 0.4s opacity flicker on button press feels hesitant, and a 0.7s title glitch reads as "cyberpunk broken monitor" rather than crisp 24th-century UI. LCARS feedback is instantaneous, binary-crisp, and rhythmic.
+*   **Static data mutations.** When a layer increments, a target temp is reached, or a fan speed commits, values swap silently in place. Without brief visual ticks or flanking highlights, telemetry feels like a dashboard readout instead of a live tactical display.
+*   **Color semantics are muddied.** Putting a blinking red frame on the active AMS silo while it is *nominally feeding* breaks core LCARS grammar—red is strictly reserved for Red Alert and hardware faults. It creates low-grade visual anxiety and cheapens actual alerts.
+*   **Passive idle state.** "STANDING BY" with static filler codes and a few blinking dots reads as an empty placeholder screen rather than a computer actively monitoring a dormant fabricator.
+*   **Abrupt alert transitions & total silence.** Jumping straight into a red-alert overlay or recoloring a frame in one tick lacks theatrical weight. Combined with zero audio, tapping the glass feels flat and disconnected from the physical machine sitting right next to it.
+
+---
+
+### 2. Prioritized Motion & Aesthetic Upgrades
+
+#### 1. "Cut, Restyle, Stagger" Tab Switching + Incoming Tab Strobe
+*   **What it looks like:** Frame 0: old content container hides instantly (0ms cut), frame SVG fills snap to the new section palette, and the incoming nav button begins strobing (full bright ↔ 40% opacity every 140ms). At 60ms: header title clears and snaps in via a 2-step flash (180ms total, not 700ms). Content arrives on your uneven chain—60ms (outer structural bars/dividers) → 360ms (primary schematic/wireframe) → 660ms (real data values) → 860ms (action controls) → 1160ms (micro-telemetry/labels)—at which point the incoming nav button locks solid active.
+*   **Why it’s LCARS-authentic:** Directly replicates TNG/VOY optical computer rerouting (seen extensively in Titan.DS), making every tab feel like loading a distinct shipboard module.
+*   **Implementation:** Toggle a single stage class on the shell root via an uneven `setTimeout` chain (clearing timers on rapid re-tap). Nav strobe runs off the existing 100ms ambient clock (toggling a single opacity attribute). Zero Vue re-renders mid-sequence.
+
+#### 2. Per-Page Intro Choreography (Replace `.stg` Everywhere)
+*   **What it looks like:** Kill the 6px fade-up globally. Give each screen a signature 3–4 step snap-in:
+    *   *Home:* MSD hull outline flashes at 0.3 → 1.0 opacity (2 steps, 120ms); interior layers (bed, gantry, model ghost) stamp in bottom-to-top every 90ms; right-side 40-cell progress bar does a fast 180ms sweep-fill to current progress; 5 system blocks snap on top-to-bottom (60ms apart).
+    *   *Engineering:* Exploded toolhead/3D wireframe snaps in first; SVG leader lines expand along their axis in 3 discrete steps (`scaleX`/`scaleY` via `steps(3, end)`, 150ms); control rows lock in right-to-left.
+    *   *AMS:* 4 silos stamp in left-to-right (70ms apart), fill levels jump in 3 steps from 0 to actual remaining %, then manifold conduit lights up.
+    *   *Files/Settings/Log:* Header bar snaps → alternating list rows stamp in pairs (50ms intervals, capped at 6 visible rows so it finishes in <350ms).
+*   **Why it’s LCARS-authentic:** Okudagrams draw *schematics before controls, structure before numbers*, matching the physical geometry of the subsystem.
+*   **Implementation:** CSS `keyframes` using `steps(3, end)` on `opacity` and `transform: scaleX()`/`scaleY()` (with fixed `transform-origin`). No `translateY` float, no smooth easing.
+
+#### 3. Coprime Micro-Texture & "Instrument Noise" Layer
+*   **What it looks like:** Populate dead zones in the top header bar, elbow bends, and footer margins with 25–40 tiny decorative elements: 2 columns of 4-digit Okuda block codes (strictly muted at 0.25–0.42 opacity, small monospace/condensed, never wearing units like `°C` or `%`), plus 8–12 micro-pips (3×8px rects). Group them across unrelated periods (4.7s, 13s, 29s, 47s) with staggered initial offsets. Every tick, 1–2 rows jump to a bright accent (0.85 opacity) for 300ms or swap a 4-digit string, then drop back.
+*   **Why it’s LCARS-authentic:** Creates the signature "living ship" texture seen on every bridge console—nothing is frozen, nothing blinks in lockstep, and real telemetry remains effortlessly dominant by size and contrast.
+*   **Implementation:** Store raw DOM/SVG refs to ~35 nodes on mount. Drive them from your single 100ms ambient clock using prime-modulus tick counters (`tick % 47`, `tick % 131`, etc.) writing directly to `.style.opacity` and `.textContent`. Negligible CPU cost on Snapdragon 625.
+
+#### 4. Instant-Lock Tactile Press & Detent Feedback
+*   **What it looks like:** Replace the 0.4s opacity flicker. On `pointerdown`, the button snaps *immediately* (0ms) to high-contrast white/pale-cyan fill with dark text (classic LCARS invert). On release, it steps back through bright-accent (60ms) → normal active (60ms)—total 120ms, 2 crisp steps. For segmented drag sliders (temp/fan) and the 4-detent speed dial, crossing each notch briefly flashes the adjacent label/tick white for 80ms.
+*   **Why it’s LCARS-authentic:** TNG touch panels look like solid glass backlit by instant optical relays—feedback is razor-sharp, never sluggish.
+*   **Implementation:** Instant class toggle on `pointerdown`/`pointerup` + a 2-step CSS keyframe on release. Zero shadows/filters.
+
+#### 5. Data-Change Feedback (Value Ticks & Threshold Locks)
+*   **What it looks like:** Whenever a real metric changes meaningfully (layer +1, print % +1, nozzle hits target temp within ±1°C, AMS switches slot), trigger a 240ms 3-step highlight on that specific block: bright accent background flash (80ms) → flanking micro-bracket flash (80ms) → return to nominal (80ms). On layer change, also ripple a single bright cell across the 40-cell progress bar's active tip. When heating crosses target temp, flash the 18-cell vertical "warp core" solid bright for 150ms then settle into its steady-state hum.
+*   **Why it’s LCARS-authentic:** Tells the operator across the room that a state transition occurred without needing to squint at digits.
+*   **Implementation:** Watch discrete integer changes (never raw floats) and trigger a one-shot CSS class with `animationend` cleanup, or a 3-tick countdown flag inside the 100ms ambient clock.
+
+#### 6. Home Screen: Living Fabrication Loop (While Printing)
+*   **What it looks like:** Tie the MSD together so it feels like one connected machine:
+    *   Slowly step a 1px highlight pulse down the active AMS roof pod → toolhead conduit every 3.2s.
+    *   Replace any smooth CSS `scale()` on the 14s "fused deposition" inset with a 3-step optical-magnifier unfold: a targeting reticle snaps onto the nozzle tip (120ms) → leader lines snap to inset corners (120ms) → inset frame unfolds in 3 discrete scale steps (180ms), holds 6s, then collapses in reverse.
+    *   Give the hull scanline a 2.4s top-to-bottom stepped descent (12 discrete rows, 200ms per step) followed by a 5s pause—much more optical-scanner than continuous elevator.
+    *   Keep the progress bar's leading active cell pulsing between 0.55 and 1.0 opacity on a 700ms stepped cadence.
+*   **Why it’s LCARS-authentic:** Connects the schematic to physical reality and turns the deposition inset into a genuine LCARS sensor-magnification callout.
+*   **Implementation:** Stepped scanline & conduit pulse via direct SVG `y`/`opacity` attribute writes on the 100ms clock; inset unfold via CSS `steps(3, end)` on `transform`.
+
+#### 7. Home Screen: Active "Shipboard Readiness" Idle Mode
+*   **What it looks like:** Instead of a static "STANDING BY" slab, cycle a quiet background status loop inside the right-hand lower block every 11s: `SYSTEMS NOMINAL // THERMAL ENVELOPE COLD` → `MATTER STORES STANDBY // 4 CHANNELS INDEXED` → `REPLICATION PAD CALIBRATED // AWAITING DIRECTIVE`. On the left MSD, slowly sweep a low-opacity (0.22) diagnostic crosshair across the empty bed/gantry every 19s, briefly lighting up 1 of the 5 system blocks in a subtle "ping" (0.45 → 0.85 → 0.45 over 400ms) as if polling sensors.
+*   **Why it’s LCARS-authentic:** Starfleet consoles never "sleep"—when idle, they visibly run passive readiness diagnostics.
+*   **Implementation:** Entirely driven by the 100ms ambient clock swapping pre-defined strings and stepping SVG `transform` attributes.
+
+#### 8. Alert as a Choreographed Layout State (Yellow & Red)
+*   **What it looks like:**
+    *   *Condition Yellow (filament warning, high humidity, paused/waiting):* Don't just snap the frame amber. Run a 3-step horizontal sweep across the header cut bars (left-to-right, 70ms per bar), lock the condition pill with a 3-flash strobe, and pulse a single amber border segment on the offending subsystem block every 2.2s.
+    *   *Red Alert (print failure, thermal runaway, HMS error):* Frame snaps red (0ms) → 36 pillars ignite in 4 concentric waves from center outward (60ms per wave, 240ms total) → canonical ALERT emblem stamps on at 300ms with a 2-step scale lock → pillars then pulse on a 1.1s 4-step sawtooth synced to the klaxon beat, never a smooth sine fade.
+*   **Why it’s LCARS-authentic:** On TNG/VOY, Red Alert physically takes over the console geometry in rhythmic pulses synced to the audio beat.
+*   **Implementation:** Group the 36 pillars into 4 SVG `<g>` wave groups (only 4 animated nodes instead of 36!) driven by CSS `steps(4, end)` opacity animations or the 100ms clock.
+
+#### 9. Autopilot Event 1: "Subroutine Diagnostic Popup" (Unfolds Bars-Then-Spine)
+*   **What it looks like:** After 120s idle (printing or standby), dim the content stage to 0.30 opacity (1 step). A non-interactive LCARS callout unfolds in classic Titan.DS fashion: top/bottom horizontal bars snap wide (150ms, 3 steps) → left vertical spine drops down (150ms, 3 steps) → interior data snaps in at 350ms. *Printer-specific payloads:*
+    *   While printing: **"EXTRUSION TELEMETRY MATRIX"** showing live nozzle/bed delta graphs (simple 12-bar stepped SVG histogram), volumetric flow estimate, and remaining filament weight vs. AMS spool estimate.
+    *   While idle: **"PRE-FLIGHT INTEGRITY CHECK"** stepping through 4 rows (`HOTEND THERMISTOR`, `XY BELT TENSION`, `AMS HUMIDITY`, `CHAMBER SEAL`) lighting each `OK` badge 450ms apart.
+    *   Holds 9s, then folds up in reverse (spine → bars → stage restores to 1.0). Any touch cancels immediately in 1 frame.
+*   **Why it’s LCARS-authentic:** Pure Okudagram showmanship—makes the console look like an autonomous computer performing background analysis when nobody is watching.
+*   **Implementation:** One reusable overlay container with CSS `steps(3, end)` `scaleX`/`scaleY` animations and raw DOM data population.
+
+#### 10. Autopilot Event 2: "Subsystem Spotlight & Camera Sweep"
+*   **What it looks like:** Alternate with Event 1 during long prints/idle. Dim all UI except one hero panel (stays 1.0 opacity while surroundings drop to 0.22 opacity in 2 steps):
+    *   *Variant A (Home):* Spotlights the MSD cutaway, scales it up 1.12x in 3 steps, runs a 2-pass thermal/layer diagnostic reticle sweep across the printed fraction, flashes layer/ETA telemetry in a clean bottom strip, then restores after 10s.
+    *   *Variant B (Auto-routed Engineering view):* Temporarily switches to the Fans or Chamber 3D wireframe (with the full Cut-Restyle-Stagger!), triggers a single 650ms rAF camera orbit to an inspection angle, holds 8s showing live airflow/thermal callouts, then returns to Home.
+*   **Why it’s LCARS-authentic:** Replicates background bridge monitors cycling tactical views autonomously on *Voyager* and *Enterprise-E*.
+*   **Implementation:** Uses your existing 3D rAF camera tween and a single dimming opacity toggle on sibling wrappers.
+
+#### 11. Engineering "Optical Lock" on Sub-Tabs & Jogging
+*   **What it looks like:** On the Fans/Chamber/Motion 3D wireframe screens, when the 650ms camera tween completes (e.g., snapping to XY top datum or Z front view), flash a thin 4-corner SVG target bracket around the wireframe for 2 steps (160ms) to confirm geometric lock. On the Hotend page, step the dashed "power conduit" from warp core to bed *only* while bed or nozzle is actively drawing heat (3 discrete dash-offset states on the 100ms clock); freeze it at 0.30 opacity when at steady idle.
+*   **Why it’s LCARS-authentic:** Gives 3D wireframes a crisp "sensor lock" punctuation and turns decorative conduits into genuine functional indicators.
+*   **Implementation:** Direct `stroke-dashoffset` writes on 1 SVG path every 200ms; 1 SVG `<g>` opacity flip at the end of the rAF camera tween.
+
+#### 12. Segmented Frame "Heartbeat"
+*   **What it looks like:** Break the straight run of your two elbowed SVG frames into 3–4 discrete visual blocks separated by 3px black cuts (keep the elbows solid). Assign 2 small cap blocks to a slow, subtle 29s/43s opacity-or-tint shift (e.g., primary slate/cyan shifting one shade lighter for 1.2s), and use one top-bar block as a subtle "MQTT/printer heartbeat" pip that blinks cleanly for 100ms whenever a real telemetry packet arrives (throttled to max once every 2s).
+*   **Why it’s LCARS-authentic:** Makes the signature LCARS frame itself an active telemetry instrument rather than static wallpaper.
+*   **Implementation:** Static pre-cut SVG `<path>`/`<rect>` nodes; 2–3 direct attribute writes per cycle.
+
+---
+
+### 3. Sound Map
+
+**Global Rules (Critical for a room-side printer console):**
+*   **Default state:** **OFF** on boot/install. Provide a crisp 1-tap `AUDIO` toggle in the header or Settings (and remember Chrome 57 WebView requires the first user tap to unlock `AudioContext`—pre-decode small buffers once on unlock).
+*   **Master ceiling:** Keep the entire app quiet (master gain `0.35`, with individual gains below relative to that). It should sound like refined bridge-console background chirps, never a loud arcade cabinet.
+*   **Throttling & Polyphony:** Max 2 simultaneous SFX (1 UI + 1 ambient/alert). Hard 65ms cooldown on repeated button/scroll chirps. Voice lines never overlap and have a 15-minute global cooldown (except `unabletocomply` on explicit denied user actions, 4s cooldown). Disable English voice lines automatically when UI is in Chinese mode.
+
+| UI / Printer Event | Audio File(s) | Vol | Pitch / Behavior |
+| :--- | :--- | :--- | :--- |
+| **Nav tab switch** | `event/scrshow` | 0.45 | `1.0` (clean sweep into new module) |
+| **Block button press** | `event/keyok1`–`keyok4` | 0.40 | Rotate/random pick across 1–4, ±3% pitch so taps never sound robotic |
+| **Toggle ON / OFF** | ON: `response/computerbeep_20`<br>OFF: `response/computerbeep_21` | 0.35 | Slight downward pitch (`0.94`) on OFF for clear binary feel |
+| **Slider commit** | `response/computerbeep_42` | 0.35 | Scale pitch `0.90`→`1.12` subtly with normalized slider value |
+| **Keypad digits (0–9)** | `response/computerbeep_1` (or cycle `42`/`43`/`44`) | 0.35 | Subtle musical pitch step by digit (`0.92` to `1.10`), 65ms throttle |
+| **Keypad SET / CANCEL** | SET: `event/input_ok_3_clean`<br>CANCEL: `response/computerbeep_54` | 0.45 / 0.35 | Distinct confirm chord vs. low dismiss chirp |
+| **Confirm dialog open** | `response/consolewarning` | 0.40 | `1.0` (draws attention before Abort/Unload) |
+| **Deny / disabled press** | `response/denybeep1` (alt `denybeep3`) | 0.45 | `1.0`; optional rare `voice/unabletocomply` (vol 0.50) if tapped twice rapidly |
+| **Command sent OK** | `response/input_ok_1_clean` | 0.45 | Plays on printer MQTT ACK, not tap—proves printer heard it |
+| **Command failed** | `response/denybeep3` | 0.55 | Followed by `event/critical` only on hardware reject |
+| **Print started** | `response/computer_activate` + `voice/commandcodesverified_ep` (optional) | 0.50 | Voice only if user manually started from screen |
+| **Print finished** | `event/communications_end_transmission` | 0.55 | Clean, pleasant room chime; optional `voice/diagnosticcomplete_ep`? No—keep finish chime pure and unmistakable |
+| **Print paused** | `response/computerbeep_73` | 0.45 | `0.95` (firm two-tone hold) |
+| **Layer change** | **NONE** | — | **Never sound on layer changes** (will drive anyone in the room insane) |
+| **AMS load/unload start** | `event/processing2` | 0.35 | Single play on motor engage (do not loop) |
+| **AMS load/unload finish** | `event/input_ok_4` | 0.40 | Plays once filament locks/retracts |
+| **Drying start / stop** | Start: `response/computer_work_beep`<br>Stop: `event/communications_end_transmission` | 0.40 | Quiet confirmation only |
+| **Condition Yellow** | `alert/alert24` | 0.45 | Single sting on transition into yellow; never loops |
+| **Red Alert start / loop / end** | Start: `event/critical`<br>Loop: `redalert/tng_red_alert2` (or `voy_redalert`)<br>End: `alert/alarm03` | 0.55 / 0.35 / 0.40 | **Hard cap loop to 3 cycles (~4s) then auto-mute audio** while keeping visuals red—never let a klaxon wail endlessly at 3 AM |
+| **Autopilot engage / hand-back** | Engage: `event/processing4`<br>Hand-back: `response/computerbeep_4` | 0.20 / 0.30 | Barely audible whisper on engage so it doesn't startle |
+| **Idle / background blips** | `response/computerbeep_34`, `46`, `50`, `51` | 0.12 | **OFF by default** (separate "Bridge Ambience" toggle). Max 1 tiny blip every 25–55s, silenced completely when room is idle >30m |
+| **Boot ready** | `response/computer_activate` | 0.45 | Plays once after initial WebSocket/MQTT sync (if audio enabled) |
+| **Library open (Files)** | `event/scrscroll1` | 0.35 | Optional rare `voice/accessinglibrarycomputerdata_clean` (vol 0.45, max once per hour) |
+| **Calibration / diagnostic complete** | `event/input_ok_4` + `voice/diagnosticcomplete_ep` | 0.45 | Best possible use of a voice line—rare and deeply satisfying |
+
+**What Must NEVER Have Sound:**
+*   Per-second telemetry updates, temperature ticks, fan RPM changes, or progress % ticks.
+*   Layer changes or toolhead sweep reversals.
+*   Scrolling/dragging mid-gesture (only commit, or ultra-quiet `event/scrscroll1` throttled to 180ms max).
+*   Ambient clock light flips or autopilot popup fold/unfold steps.
+
+**Tasteful Voice Line Rules:**
+Only 3–4 lines truly belong on a 3D printer: `diagnosticcomplete_ep` (bed leveling/vibration calibration finish), `unabletocomply` (denied dangerous action like cold extrusion or jogging while printing), `affirmative1_ep` or `commandcodesverified_ep` (confirming a print start/abort), and `accessinglibrarycomputerdata_clean` (rare, opening Files). Keep `warningprimaryshieldsfailing_ep` and `warningstructuralintegrity_ep` strictly for genuine thermal runaway / fatal HMS errors—and never repeat them.
+
+---
+
+### 4. What to Cut (Things That Cheapen the Look)
+
+*   **Cut the blinking red frame on the active AMS feeding silo.** In LCARS, blinking red = catastrophe. Replace it with a solid bright accent frame (cyan/amber matching your active console palette) and let the stepped conduit flow dash carry the motion. Save red strictly for tangles, jams, or runout.
+*   **Cut the 0.42s fade + 6px rise (`.stg`).** This single CSS rule is doing the most damage to your Starfleet credibility. Replace it completely with crisp stepped reveals.
+*   **Cut the 0.7s title glitch flicker.** Seven hundred milliseconds of glitching looks like a broken CRT in a horror game, not a 24th-century Federation computer. Replace with a 150–180ms 2-step blank-flash-snap.
+*   **Cut smooth CSS scaling on the 14s deposition inset.** A smoothly zooming box looks like a PowerPoint callout. Convert it to a crisp 3-step optical-reticle unfold (or trigger it cleanly on a 25–30s cadence / autopilot spotlight so it doesn't feel restless every 14s).
+*   **Cut the 0.4s soft opacity button flicker.** Replace with instant invert-lock (0ms down, 120ms 2-step settle).
+*   **Cut `intruder_alert` and `voybluealert` from the printer logic.** Intruder alerts make no semantic sense on a desktop fabricator and break immersion; stick to `tng_red_alert2` or `voy_redalert` for Red Alert and `alert24` for Condition Yellow.
+*   **Cut any filler codes that sit beside real numbers or use units/decimals.** Filler telemetry must live exclusively in dedicated, low-contrast (≤0.40 opacity) peripheral columns so your eye never mistakes decoration for a nozzle temperature or layer count.

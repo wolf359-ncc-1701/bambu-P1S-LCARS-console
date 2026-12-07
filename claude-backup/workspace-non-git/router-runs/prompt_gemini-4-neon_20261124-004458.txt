@@ -1,0 +1,49 @@
+*Note on sources/uncertainty: I cannot browse live forums/issue trackers here, so only canonical documentation/repository URLs are listed below; specific community-reported symptoms and fixes without a directly verifiable thread URL are marked `[community-reported / exact thread unverified]`.*
+
+---
+
+### 1. KlipperScreen via XServer XSDL
+* **Reported problems:**
+  * **UI lag, stutter, and disconnects** when running X11 over Wi-Fi TCP.
+  * **Sluggish redraws & touch/scaling issues** when running XServer XSDL at native 1080p on older phones (e.g., Snapdragon 625 on Redmi Note 4X) `[community-reported]`.
+  * **Random app kills / black screens after sleep** caused by Android/MIUI battery optimization terminating XServer XSDL or dropping the X11 session.
+  * **Startup hangs or extra overhead** from XServer XSDL’s built-in PulseAudio/sound server `[uncertain if still triggered on all Android versions]`.
+* **Fixes:**
+  * **Use USB + ADB port forwarding** (`adb reverse tcp:6000 tcp:6000` or `adb forward`) instead of Wi-Fi to cut latency and dropouts.
+  * **Lower virtual resolution** in XServer XSDL config (e.g., `800x480` or `1280x720` with adjusted DPI) to reduce X11 bandwidth and rendering load.
+  * **Disable battery optimization** for XServer XSDL, lock it in recents, and use keep-screen-on/ADB wake scripts.
+  * **Disable audio** in XServer XSDL startup settings `[community-reported]`.
+* **Source:** https://klipperscreen.readthedocs.io/en/latest/Android/
+
+---
+
+### 2. Mainsail / Fluidd in Mobile Browser (Chrome, WebView, Fully Kiosk)
+* **Reported problems:**
+  * **Blank white screens / JS crashes** on older Android versions (stock Redmi Note 4X ships with Android 6/7) due to outdated **Android System WebView** lacking modern JS/CSS features.
+  * **High RAM usage, tab reloads, and OOM crashes** on 2–3 GB RAM phones, especially with long uptime `[community-reported]`.
+  * **Severe lag, memory leaks, and overheating** triggered by live **MJPEG webcam streams** and continuous redraws from **temperature graphs** or the **G-code viewer**.
+  * **Stale UI / reconnect delays** when the browser suspends WebSockets on screen-off.
+* **Fixes:**
+  * **Hide/disable webcams** on the phone’s UI layout (or drop FPS/resolution; snapshot mode uses far less memory than MJPEG).
+  * **Disable the G-code viewer** and turn off animations / shorten temperature chart history in Mainsail/Fluidd settings.
+  * **Update Android System WebView** (or use a standalone browser with its own engine like Firefox); if the OS is too old for modern WebView updates, **flash a newer custom ROM** (e.g., LineageOS) `[community-reported]`.
+  * Switch to **KlipperScreen over ADB** if browser RAM overhead remains unstable.
+* **Sources:** https://docs.mainsail.xyz/ | https://docs.fluidd.xyz/
+
+---
+
+### 3. OctoPrint Touch UIs (TouchUI, OctoDash)
+* **TouchUI (browser plugin):**
+  * **Problems:** Heavy initial load and sluggish navigation on old mobile browsers/WebViews; memory crashes when paired with OctoPrint’s webcam stream and multiple plugins; rendering breakages over time because the plugin is **unmaintained/deprecated** for newer OctoPrint releases.
+  * **Fixes:** Disable unnecessary OctoPrint plugins and the webcam feed on the touch client, or replace TouchUI with a **native Android client** (e.g., OctoApp) which avoids browser/WebView overhead `[community-reported]`.
+  * **Source:** https://github.com/BillyBlaze/OctoPrint-TouchUI
+* **OctoDash:**
+  * **Problems:** OctoDash is an **Electron/Chromium app** designed for the Raspberry Pi/Linux host, not native Android. Using it on an old phone requires remote streaming (VNC/X11), which adds network/encode lag on top of Electron’s RAM footprint on the host `[uncertain how widely XSDL vs. VNC is used specifically for OctoDash]`.
+  * **Fixes:** Run a **native Android app** (e.g., OctoApp) directly on the phone instead of streaming Electron/OctoDash, or use OctoDash only on a Pi-attached DSI/HDMI screen.
+  * **Source:** https://github.com/UnchartedBull/OctoDash
+
+---
+
+### 4. Old-Phone / Redmi Note 4X–Specific Issues
+* **MIUI aggressive process killing:** Kills XServer XSDL and kiosk browsers in the background. **Fix:** Disable MIUI battery saver/restrictions or flash a lightweight custom ROM (e.g., LineageOS) `[community-reported]`.
+* **Battery swelling & thermal throttling (24/7 plugged in):** Continuous charging + screen-on heat slows the SoC and ruins old Li-ion cells. **Fix:** Root + charge-limiting tool (cap at ~50–60%), lower brightness/use dark themes, or remove the battery and power via a buck converter/BMS mod `[community-reported; exact hardware mod safety varies]`.

@@ -1,0 +1,200 @@
+### 1. [Medium] `frontend/src/lcars/demo.ts` — Queued `report()` timers fire on a closed link after `stopDemo()`
+
+**Code (lines 48–52, 405–411):**
+```ts
+const report = (payload: unknown) => {
+  const l = link
+  // answers arrive a moment later, as over a network
+  window.setTimeout(() => l?.onReport?.(JSON.stringify(payload)), 40)
+}
+```
+```ts
+  link = {
+    send: handle,
+    close: () => {
+      window.clearInterval(tickTimer)
+      tickTimer = 0
+      link = null
+    },
+  }
+```
+
+**Why it is wrong:** `report()` captures `link` into local `l` before scheduling the 40 ms timeout, and `link.close()` neither cancels pending report timeouts nor checks whether `l` is still active. Setting `link = null` in `close()` therefore does not stop already-queued timeouts from invoking `l.onReport(...)` after demo mode ends.
+
+**Failure scenario:** `tick()` (or a command/demo button) calls `report()`, queuing a 40 ms timer holding `l`. Within those 40 ms, the user exits demo mode (`stopDemo()`), which calls `disconnectPrinter()` (invoking `link.close()`) and `connectPrinter(d)` to reconnect the real printer. When the timeout expires, `l.onReport(...)` still runs on the closed link, pushing a stale demo `push_status`/reply after teardown (or into a newly restarted demo session).
+
+**Minimal fix:** Only deliver if `l` is still the active `link`:
+```ts
+const report = (payload: unknown) => {
+  const l = link
+  window.setTimeout(() => {
+    if (l && l === link) l.onReport?.(JSON.stringify(payload))
+  }, 40)
+}
+```
+
+---
+
+### 2. [Medium] `frontend/src/lcars/demo.ts` — `tickJob()` permanently stalls a demo print if the user lowers nozzle or bed target temperature
+
+**Code (lines 206–207):**
+```ts
+  // warm-up: bed, then nozzle, then homing, levelling, nozzle clean, printing
+  if (state.bed_temper < job.bedTarget - 2) { state.stg_cur = 2; return }
+  if (state.nozzle_temper < job.nozzleTarget - 2) { state.stg_cur = 7; return }
+```
+
+**Why it is wrong:** `tickJob()` compares current temperatures against the fixed `job.bedTarget` (55) and `job.nozzleTarget` (220) instead of the live targets `state.bed_target_temper` and `state.nozzle_target_temper` (which `runGcode()` updates via `M104`/`M109`/`M140`/`M190`).
+
+**Failure scenario:** Start a demo job (`start`), then use the console's temperature controls to lower the nozzle target to 200 °C (`M104 S200`) or bed target to 45 °C (`M140 S45`), or turn a heater off (`S0`). Once `tick()` cools the heater below 218 °C / 53 °C, `tickJob()` sets `stg_cur` back to `7` (heating hotend) or `2` (preheating bed) and returns early on every tick. The job stays permanently stuck in `RUNNING` and never progresses or finishes even though the heater is at the requested target.
+
+**Minimal fix:** Compare against the active target temperatures when non-zero:
+```ts
+  if (state.bed_target_temper > 0 && state.bed_temper < state.bed_target_temper - 2) { state.stg_cur = 2; return }
+  if (state.nozzle_target_temper > 0 && state.nozzle_temper < state.nozzle_target_temper - 2) { state.stg_cur = 7; return }
+```
+
+---
+
+### 3. [Medium] `frontend/src/lcars/demo.ts` — `changeFilament()` leaves an uncancelled 5 s timer across overlapping swaps and demo restarts
+
+**Code (lines 107–115, 352–360):**
+```ts
+const changeFilament = (target: number) => {
+  state.ams.tray_tar = String(target)
+  window.setTimeout(() => {
+    if (!demo.on) return
+    state.ams.tray_pre = state.ams.tray_now
+    state.ams.tray_now = String(target)
+    push()
+  }, 5000)
+}
+```
+```ts
+    case 'swap': {
+      // the next loaded AMS tray after the one in use
+      const trays = loadedTrays()
+      if (!trays.length) break
+      const now = Number(state.ams.tray_now)
+      const i = trays.indexOf(now)
+      changeFilament(trays[(i + 1) % trays.length])
+      break
+    }
+```
+
+**Why it is wrong:** Each call creates an untracked 5 s `setTimeout` that is never cleared by a newer `changeFilament()` call or by `link.close()`. Checking `if (!demo.on) return` cannot distinguish a restarted demo session from the original one, nor a superseded swap from the latest one.
+
+**Failure scenario:**
+1. Trigger a swap to tray 2, exit demo (`stopDemo()`), and re-enter demo (`startDemo()`) within 5 s. When the old timeout fires, `demo.on` is `true` again, so it overwrites the fresh session's `state.ams.tray_now` with `'2'` while `tray_tar` remains at its initial value.
+2. Send `ams_change_filament` for tray 1, then 1 s later for tray 2: the first timer still fires at 5 s and flips `tray_now` to `'1'` while `tray_tar` is `'2'`. Similarly, double-tapping `swap` on the demo deck reads the unchanged `tray_now` twice, scheduling two timers for the same tray so the second clobbers `tray_pre` to equal `tray_now`.
+
+**Minimal fix:** Track a single `swapTimer`, cancel it on re-invocation and in `link.close()`, and advance `swap` from `tray_tar` while a swap is pending:
+```ts
+let swapTimer = 0
+const changeFilament = (target: number) => {
+  window.clearTimeout(swapTimer)
+  state.ams.tray_tar = String(target)
+  swapTimer = window.setTimeout(() => {
+    swapTimer = 0
+    if (!demo.on) return
+    state.ams.tray_pre = state.ams.tray_now
+    state.ams.tray_now = String(target)
+    push()
+  }, 5000)
+}
+```
+In `link.close()`:
+```ts
+  window.clearTimeout(swapTimer)
+  swapTimer = 0
+```
+In `demoEvent('swap')`:
+```ts
+  const now = Number(swapTimer ? state.ams.tray_tar : state.ams.tray_now)
+```
+
+---
+
+### 4. [Medium] `frontend/src/lcars/demo.ts` — `startDemo()` async re-entrancy race across dynamic `import()`
+
+**Code (lines 384–417):**
+```ts
+export const startDemo = async () => {
+  if (demo.on) return
+  const fx = (await import('./demoFixture.json')).default as { print: State, module: State[] }
+  ...
+  disconnectPrinter()
+  link = { ... }
+  demo.on = true
+  setDemoPlate(PLATE)
+  client.connectDemo(DEMO_SERIAL, link)
+  tickTimer = window.setInterval(tick, 1000)
+}
+```
+
+**Why it is wrong:** `demo.on` is only checked before `await import('./demoFixture.json')` and is not set (or re-checked) until after the `await` resolves. Concurrent calls both pass the guard.
+
+**Failure scenario:** On first entry (when `demoFixture.json` is fetched asynchronously), a double-tap invokes `startDemo()` twice before the chunk resolves. Both continuations run back-to-back: the first sets up `link`, calls `client.connectDemo()`, and starts `tickTimer`; the second immediately resets `state`, tears down the first stand-in, calls `client.connectDemo()` a second time, and overwrites `tickTimer` (also leaking the first interval if `disconnectPrinter()` does not synchronously invoke `link.close()`).
+
+**Minimal fix:** Add an in-flight guard:
+```ts
+let starting = false
+export const startDemo = async () => {
+  if (demo.on || starting) return
+  starting = true
+  try {
+    const fx = (await import('./demoFixture.json')).default as { print: State, module: State[] }
+    ...
+  } finally {
+    starting = false
+  }
+}
+```
+
+---
+
+### 5. [Low] `frontend/src/lcars/demo.ts` — `tickDrying()` never lowers `ams.humidity_raw` due to `Math.round(n - 0.5) === n`
+
+**Code (lines 118–134):**
+```ts
+const tickDrying = () => {
+  for (const ams of state.ams?.ams ?? []) {
+    const dry = dryJobs.get(ams.id)
+    let temp = Number(ams.temp)
+    let hum = Number(ams.humidity_raw)
+    if (dry) {
+      dry.remaining = Math.max(0, dry.remaining - 60)
+      temp = Math.min(dry.target, temp + 1.5)
+      if (temp >= 45) hum = Math.max(8, hum - .5)
+      ams.dry_time = Math.ceil(dry.remaining / 60)
+      if (!dry.remaining) dryJobs.delete(ams.id)
+    } else {
+      temp = Math.max(30, temp - .5)
+    }
+    ams.temp = temp.toFixed(1)
+    ams.humidity_raw = String(Math.round(hum))
+  }
+}
+```
+
+**Why it is wrong:** `ams.humidity_raw` is written back as a rounded integer string each tick and re-read on the next tick. Because JS `Math.round` rounds `.5` halves toward `+Infinity`, for any integer `n > 8`, `Math.round(n - 0.5) === n`, completely undoing the `-0.5` decrement on every tick.
+
+**Failure scenario:** Start AMS drying at >= 45 °C with `ams.humidity_raw` at e.g. `"35"`. Every tick computes `35 - 0.5 = 34.5` and rounds it back to `"35"`, so simulated humidity remains frozen for the entire drying cycle instead of dropping toward `8`.
+
+**Minimal fix:** Track fractional `hum` inside `dryJobs` (initialized to `Number(ams.humidity_raw)` in `ams_filament_drying`) and update `ams.humidity_raw` from it:
+```ts
+const dryJobs = new Map<string, { target: number, remaining: number, hum: number }>()
+```
+```ts
+    if (dry) {
+      dry.remaining = Math.max(0, dry.remaining - 60)
+      temp = Math.min(dry.target, temp + 1.5)
+      if (temp >= 45) dry.hum = Math.max(8, dry.hum - .5)
+      ams.humidity_raw = String(Math.round(dry.hum))
+      ams.dry_time = Math.ceil(dry.remaining / 60)
+      if (!dry.remaining) dryJobs.delete(ams.id)
+    } else {
+      temp = Math.max(30, temp - .5)
+    }
+    ams.temp = temp.toFixed(1)
+```

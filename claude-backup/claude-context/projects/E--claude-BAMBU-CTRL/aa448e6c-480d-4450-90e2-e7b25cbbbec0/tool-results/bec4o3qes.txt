@@ -1,0 +1,264 @@
+=== prompt_gemini-4-hydrogen-high_20261126-233744.txt
+First, two quick realities of Chinese typography that shape this search:
+
+1. **The open-licence bottleneck:** Unlike Latin (where OFL condensed grotesques are plentiful), almost all Chinese display fonts from studios and tech companies use custom "free for commercial use" (免费商用) EULAs rather than OFL/Apache. Those EULAs often leave **binary modification (subsetting)** or **in-app bundling** ambiguous or restricted.
+2. **The oblique trap:** Most modern Chinese "sci-fi/street" display fonts—including **Smiley Sans (得意黑)**, **Youshe BiaotiHei (优设标题黑)**, **Tencent Sans (腾讯体)**, **Douyu ZhuiGuangTi (斗鱼追光体)**, and **PangMenZhengDao ZhenShuaiTi (庞门正道真帅体)**—are slanted (6°–8° oblique) and are excluded here. Pixel fonts (**Cubic 11**, **Fusion Pixel**, **DotGothic16**) are also excluded because they read as retro games rather than smooth 1990s LCARS vector signage.
+
+Note also on your hardware: on an LG G7 (3120×1440 panel) scaled to a `780×360` CSS stage, **1 CSS px ≈ 4 physical device pixels**. Even `11 CSS px` renders at ~44 physical pixels—so crispness/aliasing is not the bottleneck; **stroke thickness and inner counter openness** at small physical size are.
+
+---
+
+### Candidate Evaluation (6 Upright Display/Character Fonts)
+
+#### 1. WD-XL滑油字 / WD-XL Lubrifont (`SC` / `TC` / `JP N`)
+* **Maker:** NightFurySL2001 (GitHub), derived from ZCOOL QingKe HuangYou (by 郑庆科 / Zheng Qingke).
+* **Official Source:** GitHub (`github.com/NightFurySL2001/WD-XL-Lubrifont`) and Google Fonts (`WD-XL Lubrifont SC`, `WD-XL Lubrifont TC`, `WD-XL Lubrifont JP N`).
+* **Licence:** **SIL Open Font License 1.1 (OFL-1.1)**. Bundling inside an app and subsetting/modification are explicitly permitted under OFL-1.1 (keeping the OFL copyright/licence notice).
+* **Weights:** 1 weight (`Regular 400`, visually medium-semibold).
+* **Width:** Slightly condensed / narrow box (taller-than-wide inner structure and tighter horizontal advance than standard square Hei, though not as narrow as Antonio).
+* **Match to Antonio:**
+  * *Curves & terminals:* Straight vertical/horizontal stems with flat outer sides and tight rounded-rectangle ("squircle/pill") corners; terminals are softly rounded. While Antonio has sharper squared-oval curves, Lubrifont's rounded-rectangle geometry echoes LCARS pill bars and elbows directly.
+  * *Contrast & rhythm:* Monolinear (near-zero contrast) with a compact, modular grid rhythm.
+* **SC / TC Coverage:** Separate **SC** and **TC** builds. Extends QingKe HuangYou's GB2312 base (~6,763 chars) to cover China's *General Standard Chinese Characters* (GF 3001) in SC and common Traditional Chinese (Taiwan/HK Big5 usage) in TC. *(Exact total glyph count varies by release tag; thousands beyond GB2312).*
+* **Legibility at 11–14 CSS px:** Clean and legible at **13–14 CSS px** (especially at ~4× DPR). At **11–12 CSS px**, short 2–6 character labels remain readable, though dense characters (e.g., Traditional forms or `温度/挤出`) feel slightly tight because strokes are medium-thick and counters are compact.
+* **Known problems:** Single weight only (do not let CSS synthesize `bold`, which muddies counters); a few extended/less-common glyphs have slightly looser spacing consistency than commercial foundry fonts; rounded terminals can look slightly "soft/rubbery" if you wanted razor-sharp chamfered edges.
+
+---
+
+#### 2. 抖音美好体 / Douyin Sans
+* **Maker:** ByteDance / Douyin Design (字节跳动 / 抖音).
+* **Official Source:** Douyin Design / ByteDance official release page.
+* **Licence:** ByteDance custom **free-commercial license** (not OFL/Apache). Free for commercial display/UI use, **but** I cannot confirm from memory whether the bundled EULA explicitly permits **binary font subsetting (modification)** or standalone asset bundling inside third-party APKs—you must check the EULA PDF inside the official archive before subsetting. *(Tip: unsubsetted WOFF2 for a single GB2312 weight is typically only ~2–4 MB, which may make subsetting unnecessary in a local APK if bundling-as-is is permitted.)*
+* **Weights:** 1 weight (medium-bold display weight).
+* **Width:** **Noticeably condensed / tall** upright frame (rarer among Chinese Hei fonts; noticeably narrower than standard square Hei).
+* **Match to Antonio:**
+  * *Curves & terminals:* Straight vertical sides with crisp geometric bends and subtle angled/chamfered stroke cuts on terminals—giving a sharp, modern sci-fi/UI precision closer in edge sharpness to Antonio than Lubrifont.
+  * *Contrast & rhythm:* Very low contrast; tall vertical rhythm pairs closely with Antonio's condensed cadence.
+* **SC / TC Coverage:** Primarily **Simplified Chinese** (GB2312 ~6,763 chars plus common modern UI/media characters). **No dedicated TC build**—many Traditional characters will fall back to your secondary font.
+* **Legibility at 11–14 CSS px:** Designed for mobile UI/overlays, so inner counters are relatively open. Good down to **13–14 CSS px**; slightly heavy at 11–12 CSS px.
+* **Known problems:** Single weight; no TC build; non-OFL custom EULA requires verification for app bundling/subsetting.
+
+---
+
+#### 3. 站酷庆科黄油体 / ZCOOL QingKe HuangYou
+* **Maker:** 郑庆科 (Zheng Qingke), released via ZCOOL (站酷).
+* **Official Source:** Google Fonts (`ZCOOL QingKe HuangYou`) and ZCOOL.
+* **Licence:** **SIL Open Font License 1.1 (OFL-1.1)** (via Google Fonts). Bundling and subsetting are explicitly permitted.
+* **Weights & Width:** 1 weight (`Regular 400`), slightly condensed/narrow proportions.
+* **Match to Antonio:** Same core design language as WD-XL Lubrifont (it is Lubrifont's upstream parent).
+* **SC / TC Coverage:** **SC only** (GB2312 ~6,763 chars); lacks Traditional Chinese and various extended/technical characters.
+* **Legibility at 11–14 CSS px:** Same as WD-XL Lubrifont (best at ≥13–14 CSS px).
+* **Known problems:** Strictly superseded by **WD-XL Lubrifont** for your project because QingKe HuangYou lacks TC coverage and expanded glyph fixes.
+
+---
+
+#### 4. 阿里妈妈数黑体 / Alimama ShuHeiTi
+* **Maker:** Alimama Design / Alibaba Group (阿里妈妈智造字).
+* **Official Source:** Alimama Design / Alibaba official font platform (`iconfont.cn` / Alimama Fonts).
+* **Licence:** Alimama **Free Commercial Font License** ("永久免费商用"), not OFL/Apache. App/UI display is widely used commercially without fees, **but** explicit permission to modify/subset the font binary is not guaranteed—verify the EULA text before running `pyftsubset`.
+* **Weights:** 1 weight (`Bold`).
+* **Width:** **Square to slightly wide** (not condensed).
+* **Match to Antonio:**
+  * *Curves & terminals:* Very flat outer sides with tight squared-round outer corners and crisp blocky terminals.
+  * *Contrast & rhythm:* Monolinear heavy weight. Matches Antonio's squared-curve geometric discipline, **but** its wide horizontal footprint contrasts awkwardly with Antonio's tight vertical compression unless set at larger, isolated header sizes.
+* **SC / TC Coverage:** **SC only** (GB2312 ~6,763 hanzi + Latin/symbols). No TC build.
+* **Legibility at 11–14 CSS px:** Strong at 16–28 CSS px; too heavy/thick at 11–13 CSS px, where dense strokes congest.
+* **Known problems:** Bold-only; wide rather than condensed; no TC; non-OFL EULA.
+
+---
+
+#### 5. 站酷高端黑 / ZCOOL GaoDuanHei
+* **Maker:** 胡晓波 (Hu Xiaobo) & ZCOOL (站酷).
+* **Official Source:** ZCOOL (站酷) official font release page.
+* **Licence:** ZCOOL "free for commercial use" (免费商用), **not OFL/Apache**. Lacks formal open-source terms clearly authorizing binary subsetting/modification or embedded software redistribution; treat as legally risky for commercial app bundling without checking/clearing terms.
+* **Weights:** 1 weight (`Heavy/Bold`).
+* **Width:** **Tall and condensed**—one of the narrowest upright Chinese grotesques available.
+* **Match to Antonio:**
+  * *Curves & terminals:* Flat vertical flanks, tight squared corners, high center of gravity, and stark geometric terminals. Proportionally and stylistically the closest pure-silhouette match to Antonio's 1990s signage attitude.
+  * *Contrast & rhythm:* Very low contrast, much heavier stroke weight than Antonio 500–600.
+* **SC / TC Coverage:** **SC only** (GB2312 ~6,763 chars; known to miss some punctuation/symbols and lacks TC).
+* **Legibility at 11–14 CSS px:** **Poor below 15 CSS px.** Ultra-thick strokes leave tiny inner gaps that clog small labels.
+* **Known problems:** Unusable for 11–14 CSS px UI labels; SC-only; missing symbols; unclear/non-OFL app-bundling licence.
+
+---
+
+#### 6. 庞门正道标题体 / PangMenZhengDao Title
+* **Maker:** 庞门正道 (Pangmen Design).
+* **Official Source:** Pangmen Design official release channels.
+* **Licence:** "Free for commercial use" (免费商用), **not OFL/Apache**. No formal open-source licence permitting modification/subsetting or clear software-bundling rights.
+* **Weights:** 1 weight (`Bold`).
+* **Width:** Square/chunky (not condensed).
+* **Match to Antonio:**
+  * *Curves & terminals:* Rigid straight verticals/horizontals with 45° chamfered corners and mechanical cuts—very strong sci-fi/mecha attitude, though bulky and wide rather than sleek/condensed like Antonio.
+* **SC / TC Coverage:** **SC only** (GB2312 ~6,763 chars); no TC.
+* **Legibility at 11–14 CSS px:** **Poor at 11–14 CSS px.** Heavy display weight and angled cuts hurt small-size legibility.
+* **Known problems:** Strictly a large-headline font (22–28+ px); SC-only; non-OFL licence.
+
+---
+
+### Ranking for This Exact Use Case
+
+1. **WD-XL Lubrifont (滑油字)** — **Best overall & only clean pass.** Meets every hard constraint: unambiguous OFL-1.1 (bundling + subsetting), matching **SC and TC** builds, upright, slightly condensed flat-sided pill/squircle geometry that natively harmonizes with LCARS + Antonio, and usable down to 13–14 CSS px (acceptable at 11–12 CSS px for short labels).
+2. **Douyin Sans (抖音美好体)** — **Best visual runner-up (if SC-only & EULA check are acceptable).** Its tall upright proportions and crisp chamfered terminals sit beside Antonio better than any wide display font, and its UI legibility is solid. Drops to #2 due to missing TC and a custom ByteDance EULA rather than OFL.
+3. **ZCOOL QingKe HuangYou (站酷庆科黄油体)** — OFL-1.1 safe, but superseded by WD-XL Lubrifont (SC-only, smaller charset).
+4. **Alimama ShuHeiTi (阿里妈妈数黑体)** — Good geometric character for 16–28px buttons, held back by wide proportions, heavy small-size rendering, SC-only coverage, and non-OFL EULA.
+5. **ZCOOL GaoDuanHei (站酷高端黑)** — Great tall condensed silhouette for big headers, disqualified for 11–14px labels, TC, and clear open licensing.
+6. **PangMenZhengDao Title (庞门正道标题体)** — Too heavy/wide for 11–14px UI controls, SC-only, non-OFL.
+
+---
+
+### Recommended Pairing & Styling Plan
+
+* **Labels, Buttons, Section Headers, Status Badges (13–28 CSS px, 2–8 chars):** **WD-XL Lubrifont** (`WD-XL Lubrifont SC` / `WD-XL Lubrifont TC` matched to active locale), paired with **Antonio (500/600, uppercase)**.
+* **Small UI Text, Telemetry Lists, File Names, G-code/Error Logs (9–13 CSS px):** **Glow Sans Condensed (未来荧黑 窄体)** (or `Glow Sans` Normal/Book at `9–10 CSS px` if Condensed feels cramped in multi-line paragraphs).
+
+#### Does combining Lubrifont + Glow Sans look coherent?
+**Yes—it is actually authentic to LCARS design.** Classic LCARS uses a high-character condensed display face inside rounded bars, elbows, and header pills, contrasted against a clean, neutral sans for dense telemetry and lists. Mixing Lubrifont (labels) with Glow Sans Condensed (body) works smoothly because:
+1. Both are **upright, monolinear, flat-sided, and narrower than standard square CJK**, so page rhythm stays unified rather than switching between two unrelated widths.
+2. Lubrifont supplies the mechanical/pill-shaped personality that Glow Sans lacked, while Glow Sans preserves effortless legibility at `9–12 CSS px` where Lubrifont's thicker strokes would crowd.
+
+#### Practical WebView / CSS Tuning Notes
+* **Optical size balance:** All-caps Antonio is taller per `CSS px` than CJK glyphs, while Lubrifont has thicker strokes than Antonio `500`. When setting them side-by-side on the same button/header, pair **Antonio `600`** with **Lubrifont at ~88–92% of Antonio's `font-size`** (e.g., `16px` Antonio + `14px`–`15px` Lubrifont) and align on `align-items: baseline` or optical center.
+* **Prevent faux-bold:** Declare `font-weight: 400` in Lubrifont's `@font-face` and never apply `font-weight: 600/700` to it—Android WebView will synthesize muddy faux-bold strokes.
+* **Airy signage spacing:** Give Lubrifont `letter-spacing: 0.04em` at `12–15 CSS px` so short labels (`热床温度`, `暂停打印`, `帰零/歸零`) match the spaced-out instrumentation feel of LCARS rather than bunching up.
+* **Subsetting (OFL-safe):** Since both **Antonio** and **WD-XL Lubrifont** are OFL-1.1, you can safely subset them with `fonttools` (`pyftsubset`) to your UI/printer vocabulary + common GB2312/Big5 set (or ship the full WOFF2 if APK size permits) and keep the `OFL.txt` notice in your app's licence screen/assets.=== prompt_gemini-4-neon-high_20261126-233951.txt
+### Key Market Reality Up Front
+
+Two constraints in your brief narrow the real-world Chinese font pool sharply:
+
+1. **Upright only**: Nearly the entire recent wave of free-commercial Chinese "tech/display" fonts is oblique (6°–8° slant)—including Smiley Sans 得意黑, Pangmen Zhengdao Biaotiti 庞门正道标题体, YouShe BiaoTiHei 优设标题黑, Tencent Sans 腾讯体, DingTalk JinBuTi 钉钉进步体, and Kingsoft Cloud Font 金山云技术体. All are excluded here.
+2. **OFL/subsetting + TC**: In open-licensed Chinese typography, **WD-XL Lubrifont** is virtually unique in combining upright condensed character, SC+TC builds, and OFL-1.1. The other strong upright candidates below come from Chinese platform **free-commercial licences** (not OFL/Apache) and are **Simplified Chinese (GB2312) only**.
+
+*Hardware note*: On an LG G7 (3120×1440) with a 780×360 CSS stage, your ratio is an exact **4.0 physical px per CSS px** (11–14 CSS px = 44–56 physical pixels tall). Pixelation and hinting blur will not be your bottleneck—**counter openness** (whether heavy strokes clog at ~2–2.5 mm physical height) will be.
+
+*Pixel/segment fonts*: Retro CJK bitmap fonts (e.g., Fusion Pixel, Cubic 11) read as 8-bit/arcade rather than smooth TNG Okudagram signage, so none are included.
+
+---
+
+### 6 Upright Candidates with Character
+
+#### 1. WD-XL 滑油字 (*WD-XL Lubrifont* — SC / TC / JP N)
+* **Maker**: Extended and maintained by `NightFurySL2001` and contributors, derived from *ZCOOL QingKe HuangYou* (站酷庆科黄油体, originally by Zheng Qingke 郑庆科).
+* **Official source**: `https://github.com/NightFurySL2001/WD-XL-font` (also hosted on Google Fonts as `WDXL Lubrifont SC`, `WDXL Lubrifont TC`, `WDXL Lubrifont JP N`).
+* **Licence & subsetting**: **SIL Open Font License 1.1 (OFL-1.1)**. Explicitly permits app bundling, commercial use, modification, and subsetting. *(Standard OFL caveat: check `OFL.txt` for any Reserved Font Name; if one is declared, rename the subsetted file/internal name when subsetting.)*
+* **Weights**: 1 weight (`Regular` / 400 in metadata, visually ~500 medium-bold).
+* **Width**: Strongly condensed (~75–85% width-to-height ratio).
+* **Match to Antonio**:
+  * *Silhouette & rhythm*: Closest overall open-source match to Antonio's tall, narrow, tightly packed signage cadence.
+  * *Curves & contrast*: Monolinear low-contrast strokes with flat vertical sides turning into tight stadium/superellipse curves—this echoes LCARS's signature pill/elbow frames well.
+  * *Divergence*: Stroke terminals are **rounded** rather than Antonio's flat razor cuts, giving a slightly softer feel up close (less noticeable at 12–18 CSS px than at poster scale).
+* **SC/TC coverage**: Separate regional builds (`SC`, `TC`, `JP N`) with locale-correct glyph shapes. Covers GB2312 (SC) and Big5/standard TC plus extensive additions (over 10,000+ CJK glyphs across its expanded set; exact count varies by release tag on GitHub). Major upgrade over original QingKe HuangYou (which was SC-only GB2312).
+* **Legibility at 11–14 CSS px**: Good for short 2–8 character labels at 12–14 CSS px on 560 ppi; its ~500 visual weight avoids clogging simple/medium characters (温度, 热床, 暂停, 挤出). At 11 CSS px, dense characters (e.g. 攝, 驟, 鬱) become tight horizontally.
+* **Known problems**: Single weight only; rounded terminals feel slightly warmer than hard-edged grotesques; occasional minor balance differences between original QingKe HuangYou glyphs and newer community-drawn TC/extended glyphs.
+
+---
+
+#### 2. 抖音美好体 (*Douyin Sans*)
+* **Maker**: Douyin / ByteDance (字节跳动) in collaboration with FounderType (方正字库).
+* **Official source**: Officially released via Douyin's brand/creator font distribution channels (obtain directly from Douyin's official release page rather than third-party mirrors to keep the official licence PDF).
+* **Licence & subsetting**: **Proprietary Free Commercial Licence** (全社会永久免费商用). Permits free commercial use and app/UI bundling. **Not OFL**: prohibits modifying, renaming, or redistributing the font software—so **subsetting is legally a grey area**. *(Practical note: for a local Android WebView APK, bundling the unmodified WOFF2 is ~1–2 MB and avoids subsetting altogether.)*
+* **Weights**: 1 weight (Bold / Semibold, visually ~600–650).
+* **Width**: Moderately condensed / tall (~85–90% proportion; noticeably slimmer than standard square Hei, engineered for mobile UI and captions).
+* **Match to Antonio**:
+  * *Curves & terminals*: Flat vertical sides, geometric squared-off outer contours, and **crisp flat terminals** with subtle sharp cuts at select junctions—closer to Antonio's sharp-edged industrial finish than Lubrifont's rounded ends.
+  * *Contrast & rhythm*: Monolinear, high centre of gravity, optical weight matches Antonio 600 well. Slightly wider horizontal rhythm than Antonio, though still visibly vertical.
+* **SC/TC coverage**: Simplified Chinese GB2312 (6,763 Chinese characters + Latin/digits/punctuation, ~7,000+ glyphs total). **No full TC build** (missing TC glyphs will fall back).
+* **Legibility at 11–14 CSS px**: **Best in this list.** Designed by FounderType specifically for phone screens: open counters, crisp spacing, completely readable down to 11–12 CSS px at DPR 4.
+* **Known problems**: No full TC support; single weight; non-OFL licence makes subsetting inadvisable; less dramatically condensed than Antonio.
+
+---
+
+#### 3. 站酷高端黑 (*ZCOOL GaoDuanHei*)
+* **Maker**: Initiated by Hu Xiaobo (胡晓波) and Liu Bingke (刘兵克) with 79 volunteer designers; published by ZCOOL (站酷).
+* **Official source**: `https://www.zcool.com.cn/special/zcoolfonts/`
+* **Licence & subsetting**: **ZCOOL Free Commercial Licence** (永久免费商用). Allows free commercial use and embedding in apps/products; prohibits reselling the font itself. **Not OFL** (unlike QingKe HuangYou, this font was never re-licensed under OFL on Google Fonts); modification/subsetting is not explicitly granted—bundle unmodified.
+* **Weights**: 1 weight (Bold / Heavy, ~700).
+* **Width**: Strongly condensed / tall (~75–80% proportion).
+* **Match to Antonio**:
+  * *Curves & terminals*: Arguably the **purest 1990s sci-fi console match** to Antonio in raw shape. Tall, narrow, flat-sided, sharply squared turns, flat/clean mechanical terminals, zero playfulness.
+  * *Contrast & rhythm*: Heavy monolinear strokes; matches Antonio 600–700 tightly in horizontal cadence.
+* **SC/TC coverage**: Simplified Chinese GB2312 (6,763 Chinese chars + symbols/Latin, ~7,000+ glyphs). **SC only**—no TC build.
+* **Legibility at 11–14 CSS px**: Weak below 14–15 CSS px. The combination of heavy ~700 weight and narrow width compresses interior counters tightly; complex characters feel cramped at 11–13 CSS px. Works best at **16–28 CSS px**.
+* **Known problems**: Crowd-sourced across 79 designers, so stroke weight, optical balance, and spacing are visibly uneven from character to character compared to studio fonts. SC only; non-OFL.
+
+---
+
+#### 4. 阿里妈妈数黑体 (*Alimama ShuHeiTi*)
+* **Maker**: Alimama Design / Alibaba (阿里妈妈智造字库).
+* **Official source**: `https://www.iconfont.cn/fonts/index`
+* **Licence & subsetting**: **Alimama Free Commercial Licence** (永久免费商用). Permits free commercial use including apps/UI. **Not OFL**: prohibits reselling and unauthorized modification of the font software, so subsetting is not explicitly cleared—verify the current iconfont.cn licence text or bundle unmodified.
+* **Weights**: 1 weight (Bold / Heavy, ~750).
+* **Width**: Full square / boxy (not condensed; fills its em-square assertively).
+* **Match to Antonio**:
+  * *Curves & terminals*: Ultra-flat sides, tight squared superellipse turns, razor-flat horizontal/vertical terminals, zero humanist warmth. Strong sci-fi industrial character—closer to *Eurostile/Microgramma* (the other classic Star Trek signage genre) than to Antonio's tall compressed grotesque.
+  * *Contrast & rhythm*: Low contrast, very punchy. Noticeably wider and heavier than Antonio 500–600, so it reads as a deliberate contrast pairing (narrow Latin vs. blocky CJK) rather than a seamless width match.
+* **SC/TC coverage**: Simplified Chinese GB2312 (6,767 Chinese chars + Latin/punctuation/symbols, ~7,500+ glyphs total). **No full TC build.**
+* **Legibility at 11–14 CSS px**: Studio-grade drawing keeps simple labels crisp at 13–14 CSS px, though heavy strokes make dense characters look choked at 11–12 CSS px. Best at **15–28 CSS px**.
+* **Known problems**: Square width eats horizontal space on tight LCARS buttons (especially 6–8 character labels); heavy weight can overpower Antonio 500; SC only; non-OFL.
+
+---
+
+#### 5. 阿里妈妈方圆体 (*Alimama FangYuanTi*)
+* **Maker**: Alimama Design / Alibaba (阿里妈妈智造字库).
+* **Official source**: `https://www.iconfont.cn/fonts/index`
+* **Licence & subsetting**: **Alimama Free Commercial Licence** (same terms and non-OFL subsetting caveat as ShuHeiTi above).
+* **Weights**: **Dual-axis variable font** (continuous weight axis from thin to heavy + continuous corner axis interpolating between crisp squared and rounded corners; static weights also exist in some distributions—check the official package). Android System WebView on LG G7 supports CSS variable fonts.
+* **Width**: Full square (not condensed).
+* **Match to Antonio**:
+  * *Curves & terminals*: More geometric, flat-sided, and architectural than Glow Sans (which inherits Source Han's humanist skeleton). You can tune weight to match Antonio 500–600 precisely and dial the corner axis slightly squared/rounded to echo LCARS frames.
+  * *Contrast & rhythm*: Monolinear, very clean, but less overtly "display/sci-fi" than Lubrifont, ShuHeiTi, or GaoDuanHei, and lacks Antonio's tall narrow proportion.
+* **SC/TC coverage**: Simplified Chinese GB2312 (~6,763 SC chars + symbols/Latin). **No full TC build.**
+* **Legibility at 11–14 CSS px**: Very strong—because you can drop weight to ~400–500 for 11–14 CSS px labels and bump to 600–700 for 20–28 CSS px headers.
+* **Known problems**: Not condensed; subtler character (may still feel closer to a polished geometric UI sans than dramatic Okudagram signage); variable font file size is larger if bundled unmodified; SC only; non-OFL.
+
+---
+
+#### 6. 站酷酷黑 (*ZCOOL KuHei*)
+* **Maker**: Hu Xiaobo (胡晓波) and Liu Bingke (刘兵克) studio; published by ZCOOL (站酷).
+* **Official source**: `https://www.zcool.com.cn/special/zcoolfonts/`
+* **Licence & subsetting**: **ZCOOL Free Commercial Licence** (same non-OFL terms as GaoDuanHei—bundle unmodified).
+* **Weights**: 1 weight (Heavy / Black, ~800).
+* **Width**: Slightly tall / mildly condensed (~85–90% proportion).
+* **Match to Antonio**:
+  * *Curves & terminals*: Much cleaner and more uniform than GaoDuanHei. Flat sides, sharp squared structure, crisp flat/angled stroke cuts, unmistakable mechanical poster energy.
+  * *Contrast & rhythm*: Monolinear, ultra-dense. Visually much heavier than Antonio 500–600 (you would need Antonio 600–700 to keep balance).
+* **SC/TC coverage**: Simplified Chinese GB2312 (6,763 Chinese chars + symbols/Latin). **SC only**—no TC build.
+* **Legibility at 11–14 CSS px**: Poor at 11–13 CSS px; ultra-thick strokes clog complex characters quickly. Usable only for **18–28 CSS px** major headers or large pill buttons.
+* **Known problems**: Far too heavy for small UI labels; SC only; non-OFL.
+
+*(Brief note on two others you may hear mentioned: **Pangmen Zhengdao Xixian 庞门正道细线体** is upright, tall, and sci-fi, but ultra-thin ~200 weight—it clashes with Antonio 500–600 and gets fragile at 11–14 CSS px. **Bilibili** and **iQIYI** do not publish clearly licensed public free-commercial upright condensed CJK display fonts.)*
+
+---
+
+### Ranking for Your Exact LCARS Console
+
+1. **WD-XL Lubrifont (WD-XL 滑油字)** — **Clear #1.** The *only* candidate that satisfies every requirement at once: OFL-1.1 (unambiguous bundling + subsetting), matching SC and TC builds, genuinely tall/condensed width like Antonio, matching ~500 weight, upright, and stadium-curve geometry that harmonizes with LCARS pills.
+2. **Douyin Sans (抖音美好体)** — **#2 (best sharp-cut alternative if SC-only + unmodified bundling is acceptable).** Crisp flat terminals match Antonio's cut edges better than Lubrifont, studio-grade consistency, and top legibility at 11–14 CSS px. Ranked below Lubrifont because it lacks TC, is non-OFL, and is less condensed.
+3. **ZCOOL GaoDuanHei (站酷高端黑)** — **#3 (strongest pure 90s sci-fi silhouette, headers only).** Visually dead-on next to Antonio at 16–28 CSS px, but uneven glyph drawing, poor sub-14px legibility, SC-only, and non-OFL hold it back.
+4. **Alimama ShuHeiTi (阿里妈妈数黑体)** — **#4.** Gorgeous industrial/sci-fi quality, but wide/square and heavy—breaks LCARS's narrow horizontal economy on multi-character buttons.
+5. **Alimama FangYuanTi (阿里妈妈方圆体)** — **#5.** Best technical flexibility (variable weight + corner roundness), but square width and milder personality may still feel too close to a standard UI sans for your owner.
+6. **ZCOOL KuHei (站酷酷黑)** — **#6.** Clean and bold, but too heavy (~800) for an 11–28 CSS px console alongside Antonio 500–600.
+
+---
+
+### Recommended Pairing Plan
+
+#### Plan A — Recommended (Clean OFL + Full SC & TC Parity)
+* **Buttons, nav tabs, elbow headers, status badges (13–28 CSS px, 2–8 chars)**: **Antonio (500–600)** + **WD-XL Lubrifont SC / TC**.
+* **Small labels (11–12 CSS px), dense telemetry, file lists, alerts, body text (9–12 CSS px)**: **Wêlai Glow Sans Condensed** — or test **Wêlai Glow Sans Compressed (未来荧黑 超窄体)**, which is an even narrower width included in the official `welai/glow-sans` OFL releases! Using *Compressed* (Regular/Medium) for 11–13 px UI micro-labels keeps the tall, narrow LCARS cadence much better than *Condensed*, while keeping *Condensed* for multi-line body text.
+
+#### Plan B — If SC-Only Is Acceptable and the Owner Dislikes Rounded Terminals
+* **All UI labels & headers (12–28 CSS px)**: **Antonio (600)** + **Douyin Sans** (bundled unmodified in the APK—do not subset).
+* *(Optional high-impact variant)*: Use **ZCOOL GaoDuanHei** strictly for **18–28 CSS px** major section headers/banners, and **Douyin Sans** or **Glow Sans Compressed/Condensed** for **11–16 CSS px** controls.
+* **Body / logs (9–12 CSS px)**: **Glow Sans Condensed**.
+* *Warning for TC*: Do **not** use Plan B if Traditional Chinese is an active UI language—missing TC glyphs falling back mid-label from Douyin/ZCOOL into Glow Sans will look visibly broken.
+
+#### Does Combining a Character Font (Labels) + Glow Sans (Body) Look Coherent?
+Yes—**provided the split maps cleanly to hierarchy** rather than mixing inside the same component:
+* Real TNG-era Okudagrams already paired tall condensed display lettering (headers/buttons) with plainer grotesques for dense data readouts.
+* **Plan A coherence**: Lubrifont has rounded terminals while Glow Sans has flat terminals. Keep Lubrifont on LCARS pills/headers (13–28 px, where the rounded terminals echo the rounded LCARS elbows) and Glow Sans strictly on unframed data/body/micro-text (9–12 px). Because their stroke weights (~500 vs Medium/Regular) and narrow proportions (especially with Glow Sans *Compressed*) align well, the contrast reads as intentional display-vs-data hierarchy.
+* **Plan B coherence**: Douyin Sans + Glow Sans Condensed share flat terminals and clean geometry, so transitions between labels and body are nearly seamless in SC.
+
+#### Two Small CSS Details That Make Antonio + Chinese Click Visually
+1. **Optical size matching (`size-adjust` in `@font-face`)**: Antonio has very tall caps with minimal vertical padding, whereas CJK glyphs fill nearly the entire em-box. Setting CJK around `size-adjust: 88%–92%` relative to Antonio prevents Chinese labels from looking oversized on mixed `PLA 温度` or `Z 归零` buttons.
+2. **Micro-tracking on condensed CJK**: At 12–14 CSS px, adding `letter-spacing: 0.03em` to Lubrifont (or GaoDuanHei) prevents adjacent narrow characters from visually fusing while keeping the tight LCARS silhouette intact.

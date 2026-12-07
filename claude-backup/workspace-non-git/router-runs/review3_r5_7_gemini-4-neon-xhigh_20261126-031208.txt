@@ -1,0 +1,164 @@
+### 1. [High] `frontend/src/lcars/gcode.ts` — Multi-plate `.gcode.3mf` loads plate 1’s objects instead of the active plate
+
+**Code** (`ensureGcode`):
+```ts
+let plate = '1'
+const meta = unzipSync(zip, { filter: f => f.name === 'Metadata/slice_info.config' })['Metadata/slice_info.config']
+if (meta) {
+  const m = /<metadata key="index" value="(\d+)"/.exec(new TextDecoder().decode(meta))
+  if (m) plate = m[1]
+}
+const pj = unzipSync(zip, { filter: f => f.name === `Metadata/plate_${plate}.json` })[`Metadata/plate_${plate}.json`]
+if (pj) gcode.objects = parsePlateObjects(new TextDecoder().decode(pj))
+```
+
+**Why it is wrong**:
+In a multi-plate `.gcode.3mf` (as printed from the library/SD card), `Metadata/slice_info.config` contains a `<plate>` block with `<metadata key="index" value="N"/>` for every plate in order. `.exec()` always matches the first plate (`"1"`), ignoring `gcodeFile` (which identifies the active plate, e.g. `/data/Metadata/plate_2.gcode`).
+
+**Failure scenario**:
+User prints plate 2 of a 2-plate `.gcode.3mf` from the library. Plate 1 has 3 objects (or 1 object); plate 2 has 4 objects. `ensureGcode` loads `Metadata/plate_1.json`, so `LSkip` either stays disabled (`< 2` objects on plate 1) or displays plate 1’s layout/names and sends plate 1’s object IDs in `print.skip_objects` instead of plate 2’s.
+
+**Minimal fix**:
+```ts
+const fromFile = gcodeFile ? /(?:^|\/)plate_(\d+)\.gcode$/i.exec(gcodeFile)?.[1] : undefined
+let plate = fromFile ?? '1'
+if (!fromFile) {
+  const meta = unzipSync(zip, { filter: f => f.name === 'Metadata/slice_info.config' })['Metadata/slice_info.config']
+  if (meta) {
+    const m = /<metadata key="index" value="(\d+)"/.exec(new TextDecoder().decode(meta))
+    if (m) plate = m[1]
+  }
+}
+```
+
+---
+
+### 2. [High] `frontend/src/lcars/components/LSkip.vue` — `picked` is never pruned when `s_obj` updates, and `left` double-counts overlaps
+
+**Code**:
+```ts
+const objects = computed(() => gcode.objects)
+const skipped = computed(() => new Set(device.value?.s_obj ?? []))
+const picked = ref(new Set<number>())
+const busy = ref(false)
+// at least one object has to stay on the plate
+const left = computed(() => objects.value.length - skipped.value.size - picked.value.size)
+```
+```ts
+const toggle = (id: number) => {
+  if (skipped.value.has(id) || busy.value) return
+```
+
+**Why it is wrong**:
+1. When `device.value.s_obj` updates while `LSkip` is open, IDs that move into `skipped` remain in `picked`. Because `toggle()` ignores skipped IDs and the row button is `:disabled="skipped.has(o.id)"`, the user cannot deselect them.
+2. `left` subtracts `skipped.value.size` and `picked.value.size` independently, double-counting any ID in both sets and undercounting if `s_obj` ever contains an ID not in `objects` (disagreeing with `HomeView.vue`’s `canSkip`, which filters `gcode.objects`; `sk_count` has the same mismatch).
+
+**Failure scenario**:
+On a 3-object plate `{1, 2, 3}`, the user skips object `1` (the 8 s timeout closes `LSkip` before `s_obj` updates on a slow/non-acking link) and reopens `LSkip` to pick `{1, 2}` — or Bambu Studio skips `1` while `{1, 2}` are picked. When `s_obj: [1]` arrives, object `1` becomes disabled and stuck in `picked`, `left` becomes `3 - 1 - 2 = 0`, disabling the Skip button even though object `3` would remain. Unpicking `2` leaves `picked = {1}`, keeping Skip enabled as "Skip 1" for an already-skipped object.
+
+**Minimal fix**:
+```ts
+const skippedCount = computed(() => objects.value.filter(o => skipped.value.has(o.id)).length)
+const left = computed(() => objects.value.filter(o => !skipped.value.has(o.id) && !picked.value.has(o.id)).length)
+
+watch(skipped, (s) => {
+  if ([...picked.value].some(id => s.has(id))) {
+    picked.value = new Set([...picked.value].filter(id => !s.has(id)))
+  }
+})
+```
+And pass `s: skippedCount` to `t('x.sk_count', ...)`.
+
+---
+
+### 3. [High] `frontend/src/lcars/components/LSkip.vue` — `commit()` does not re-check state or mount status after `await confirmPanel(...)`
+
+**Code**:
+```ts
+const commit = async () => {
+  if (!picked.value.size || left.value < 1) return
+  const names = objects.value.filter(o => picked.value.has(o.id)).map(o => o.name).join('、')
+  const ok = await confirmPanel({ title: t('x.sk_title'), body: t('x.sk_body', { names }), ok: t('x.sk_go', { n: picked.value.size }), cancel: t('x.cancel'), tone: 'o' })
+  if (!ok) return
+  busy.value = true
+  const ids = [...new Set([...skipped.value, ...picked.value])]
+```
+
+**Why it is wrong**:
+`confirmPanel()` suspends `commit()` for an arbitrary user delay, during which `device.value.s_obj` or job state can change and `LSkip` can even be unmounted (`v-if="skipOpen && canSkip"`). After `await confirmPanel(...)`, `commit()` neither checks whether the component is still mounted nor re-validates `picked.value.size` and `left.value >= 1`. `busy.value` is also not checked at entry.
+
+**Failure scenario**:
+1. On a 3-object plate `{1, 2, 3}`, the user picks `{1, 2}` and opens the confirmation panel. While it is open, object `3` is skipped from Bambu Studio (`canSkip` remains `true` because 2 objects are still unskipped). The user taps Confirm, and `commit()` sends `client.skipObjects([3, 1, 2])` — skipping every object on the plate.
+2. While the confirmation panel is open, the print ends/aborts (or drops to 1 remaining object), so `LSkip` unmounts; tapping Confirm still sends `client.skipObjects(ids)` against an idle printer or a newly started job.
+
+**Minimal fix**:
+```ts
+let alive = true
+onUnmounted(() => { alive = false })
+
+const commit = async () => {
+  if (busy.value || !picked.value.size || left.value < 1) return
+  const names = objects.value.filter(o => picked.value.has(o.id)).map(o => o.name).join('、')
+  const ok = await confirmPanel({ title: t('x.sk_title'), body: t('x.sk_body', { names }), ok: t('x.sk_go', { n: picked.value.size }), cancel: t('x.cancel'), tone: 'o' })
+  if (!ok || !alive || busy.value || !picked.value.size || left.value < 1) return
+```
+
+---
+
+### 4. [Medium] `frontend/src/lcars/gcode.ts` — `gcode.key` latched while `!lanTarget()`, blocking reload when LAN becomes available mid-job
+
+**Code** (`ensureGcode`):
+```ts
+export const ensureGcode = async (key: string, subtask?: string, gcodeFile?: string) => {
+  if (!key || key === gcode.key) return
+  gcode.key = key
+  index = null
+  gcode.lines = 0
+  gcode.layers = 0
+  gcode.progress = 0
+  gcode.objects = []
+  // a new key always supersedes a load still running
+  const mine = ++loadSeq
+  if (!lanTarget()) {
+    gcode.status = 'cloud'
+    return
+  }
+```
+
+**Why it is wrong**:
+`gcode.key` is set before checking `if (!lanTarget())`. When `lanTarget()` later becomes non-null for the same job, subsequent calls to `ensureGcode(key, ...)` return immediately on `key === gcode.key`, leaving `gcode.status` permanently stuck at `'cloud'` and `gcode.objects` empty.
+
+**Failure scenario**:
+In `auto` mode (with LAN media off), Bambu Studio holds port 8883 at print start, so after 25 s the kiosk fails over to cloud and `ensureGcode` latches `gcode.key = key` with `gcode.status = 'cloud'`. Three minutes later the LAN probe succeeds and switches back to LAN (or in cloud mode the user turns on "LAN media"), so `lanTarget()` is now available — yet G-code preview and Skip Objects remain permanently unavailable for the rest of the print.
+
+**Minimal fix**:
+```ts
+export const ensureGcode = async (key: string, subtask?: string, gcodeFile?: string) => {
+  if (!key || (key === gcode.key && !(gcode.status === 'cloud' && lanTarget()))) return
+```
+
+---
+
+### 5. [Low] `frontend/src/lcars/gcode.ts` — Missing `loadSeq` guard after `await import('fflate')`
+
+**Code** (`ensureGcode`):
+```ts
+    if (mine !== loadSeq) return
+    const { unzipSync } = await import('fflate')
+    let plate = '1'
+    ...
+    const pj = unzipSync(zip, { filter: f => f.name === `Metadata/plate_${plate}.json` })[`Metadata/plate_${plate}.json`]
+    if (pj) gcode.objects = parsePlateObjects(new TextDecoder().decode(pj))
+```
+
+**Why it is wrong**:
+`mine !== loadSeq` is checked before `await import('fflate')`, not after it. If the job is dropped (`dropGcode()`) or superseded by a new `ensureGcode()` while the dynamic chunk loads, the stale call resumes and overwrites `gcode.objects` (and inflates the old `.3mf` on the main thread).
+
+**Failure scenario**:
+On the first job after a reload over a slow relayed link (200–700 ms), `download3mf` finishes and `import('fflate')` starts fetching the chunk. The print aborts (`dropGcode()` clears `gcode.objects`) or a new job begins before the chunk arrives. When `import('fflate')` resolves, the stale load writes the previous job’s objects into `gcode.objects`, making `LSkip` offer the previous job’s plate on the new job.
+
+**Minimal fix**:
+```ts
+    const { unzipSync } = await import('fflate')
+    if (mine !== loadSeq) return
+```

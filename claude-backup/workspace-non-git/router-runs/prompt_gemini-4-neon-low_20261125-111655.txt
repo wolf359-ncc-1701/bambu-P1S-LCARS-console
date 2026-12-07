@@ -1,0 +1,46 @@
+Two real bugs found:
+
+### 1. Medium — `views/eng/SpeedPanel.vue`: Idle throttle buttons block preview/feedback while leaving the active rung clickable
+**Exact code:**
+```html
+<!-- SpeedPanel.vue -->
+<LBtn
+  ...
+  :active="w.level === sel"
+  :disabled="!active && w.level !== sel"
+  ...
+  @press="pick(w.level)"
+/>
+```
+```ts
+const pick = async (lv: PrintSpeedLevel) => {
+  sel.value = lv
+  if (!active.value) {
+    notice(t('x.speed_idle'), 'o')
+    return
+  }
+```
+**Why wrong:** When `!active` (printer idle), `:disabled="!active && w.level !== sel"` disables all *other* rungs, making `pick()` unreachable for any speed change. Only the already-selected rung remains enabled.
+**Concrete failure:** When idle, the user cannot tap another warp level to preview the simulation or see the `x.speed_idle` notice; tapping the already-selected level is the only button that fires `pick()` and shows the idle notice.
+**Minimal fix:** Either remove `:disabled` so idle taps preview the speed and show `x.speed_idle`, or disable all rungs (`:disabled="!active"`) if idle preview is not intended:
+```html
+<!-- to allow idle preview + notice -->
+:disabled="false"
+```
+(or remove the `:disabled` binding altogether).
+
+---
+
+### 2. Low — `components/LHoloFdm.vue`: Bead renders ahead of the nozzle
+**Exact code:**
+```ts
+// LHoloFdm.vue
+// the layer being laid shows only the bead behind the nozzle
+reveal: age === 0 ? k + 1 / 30 : 1.05,
+```
+**Why wrong:** In `holo/fdm.ts`, each segment's reveal order is `ord = LENS[i] / PATH_LEN`, and `gl.ts` shows a vertex when `(reveal - order) * 30 > 0`, i.e., `order < reveal`. Setting `reveal = k + 1 / 30` makes segments with `order` up to `k + 0.0333` visible.
+**Concrete failure:** ~3.3% of the entire layer's toolpath (including at `k = 0`) is already drawn *in front of* the nozzle tip instead of behind it.
+**Minimal fix:**
+```ts
+reveal: age === 0 ? k : 1.05,
+```

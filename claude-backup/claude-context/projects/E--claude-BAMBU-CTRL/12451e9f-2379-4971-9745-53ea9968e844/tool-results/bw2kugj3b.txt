@@ -1,0 +1,574 @@
+=================== s1
+### 1. Medium — `backend/src/index.ts`: Camera upstream connect / TLS handshake has no timeout
+
+**Code:**
+```ts
+const openGroup = (key: string, host: string, port: number, auth: Buffer): CamGroup => {
+  const up = tls.connect({ host, port, rejectUnauthorized: false })
+  const g: CamGroup = { key, up, subs: new Set(), last: null }
+  camGroups.set(key, g)
+  const armStall = () => {
+    clearTimeout(g.stall)
+    g.stall = setTimeout(() => dropGroup(g, 'no frames'), 20000)
+  }
+  let buf: Buffer = Buffer.alloc(0)
+  up.on('secureConnect', () => {
+    console.info(`[camera] upstream ${host}:${port} connected`)
+    up.write(auth)
+    armStall()
+  })
+```
+
+**Why it is wrong:**
+`g` is inserted into `camGroups` immediately, but `armStall()` is only called inside `secureConnect`, and no socket/connect timeout is configured on `up`. If TCP connect or the TLS handshake stalls, `g.stall` is never armed.
+
+**Failure scenario:**
+The P1S port 6000 service accepts TCP and hangs during the TLS handshake (common when port 6000 is saturated/wedged), or the printer is offline with dropped SYN packets. Viewer 1 creates `g` in `camGroups`, `secureConnect` never fires, and `dropGroup` never runs from the 20 s watchdog. Every subsequent viewer—or a viewer reconnecting faster than the 5 s `idle` timer—joins the same wedged `g` via `camGroups.get(key)` and hangs indefinitely with no frames and no upstream retry.
+
+**Minimal fix:**
+Call `armStall()` immediately after defining it in `openGroup` so the 20 s watchdog also covers TCP connect and the TLS handshake:
+```ts
+  const armStall = () => {
+    clearTimeout(g.stall)
+    g.stall = setTimeout(() => dropGroup(g, 'no frames'), 20000)
+  }
+  armStall()
+```
+
+---
+
+### 2. Medium — `backend/src/index.ts`: Missing WebSocket `'error'` listener before first valid login message in `joinCamera`
+
+**Code:**
+```ts
+const joinCamera = (socket: WsClient, host: string, port: number, remote: string) => {
+  // the first message is the 80-byte login; viewers with the same login share a stream
+  socket.once('message', (raw: Buffer) => {
+    const auth = Buffer.from(raw)
+    if (auth.length !== 80) {
+      socket.close()
+      return
+    }
+    ...
+    socket.on('close', leave)
+    socket.on('error', leave)
+  })
+}
+```
+
+**Why it is wrong:**
+`joinCamera` only attaches `socket.on('error', ...)` inside `socket.once('message', ...)` and only after `auth.length === 80`. Unless an `'error'` listener was already attached in the omitted lines of `tlsProxy.on('connection')`, `ws` emits an unhandled `'error'` event on `socket` whenever a protocol error occurs prior to a valid 80-byte login (or while closing after an invalid-length message), which throws an uncaught exception and terminates the Node process.
+
+**Failure scenario:**
+A client connects to `/tls?host=<ip>&port=6000` and sends a malformed WebSocket frame (e.g., invalid opcode, non-zero RSV bits, invalid UTF-8, or oversized payload) before completing the 80-byte login—or sends a non-80-byte message followed by a malformed frame during the close handshake. `ws` emits `'error'` on `socket`, crashing the entire backend process and disconnecting all kiosk services.
+
+**Minimal fix:**
+Attach an `'error'` listener at the start of `joinCamera`:
+```ts
+const joinCamera = (socket: WsClient, host: string, port: number, remote: string) => {
+  socket.on('error', () => socket.terminate())
+  socket.once('message', (raw: Buffer) => {
+    ...
+```
+(Since `ws` always emits `'close'` after `'error'`/`terminate()`, `socket.on('close', leave)` will still clean up `g.subs`.)
+
+---
+
+### 3. Low — `backend/src/index.ts`: `POST /api/log` throws unhandled `TypeError`/`RangeError` on invalid entry fields
+
+**Code:**
+```ts
+  const lines = entries.map(e => JSON.stringify({
+    at: new Date(Number(e.at) || Date.now()).toISOString(),
+    from,
+    build: String(body.build ?? '').slice(0, 64),
+    url: String(body.url ?? '').slice(0, 200),
+    msg: String(e.msg ?? '').slice(0, 2000),
+  })).map(l => `${l}${EOL}`).join('')
+```
+
+**Why it is wrong:**
+1. Elements of `entries` are not checked to be non-null objects, so a `null` entry throws `TypeError` on `e.at`.
+2. `Number(e.at) || Date.now()` lets through any truthy number outside JS `Date`'s valid range (`|t| > 8.64e15`, such as `Infinity` or a microsecond/nanosecond timestamp), yielding `Invalid Date` whose `.toISOString()` throws `RangeError: Invalid time value`.
+3. Because this runs outside the `try/catch`, the exception aborts the request with HTTP 500 and drops every other valid entry in the batch.
+
+**Failure scenario:**
+A client posts a batch containing one `null` entry or one entry with an out-of-range timestamp (e.g., `at: 1700000000000000000`) alongside real error entries. `.toISOString()` throws `RangeError`, Express responds with 500, and none of the valid entries in the batch are persisted to `frontend.log`.
+
+**Minimal fix:**
+Filter non-object entries and fall back to `Date.now()` when `Date` is invalid:
+```ts
+  const lines = entries
+    .filter((e): e is { at?: unknown, msg?: unknown } => e !== null && typeof e === 'object')
+    .map(e => {
+      const d = new Date(Number(e.at) || Date.now())
+      return JSON.stringify({
+        at: Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString(),
+        from,
+        build: String(body.build ?? '').slice(0, 64),
+        url: String(body.url ?? '').slice(0, 200),
+        msg: String(e.msg ?? '').slice(0, 2000),
+      })
+    }).map(l => `${l}${EOL}`).join('')
+  if (!lines) {
+    res.status(204).end()
+    return
+  }
+```=================== s2
+### 1. [Medium] `restartCamera()` connects and streams even when camera is disabled or page is hidden
+- **File:** `frontend/src/lcars/camera.ts`
+- **Code:**
+  ```ts
+  export const restartCamera = () => {
+    attempt = 0
+    if (users) open()
+  }
+  ```
+- **Why it is wrong:** `restartCamera()` calls `open()` whenever `users > 0`, bypassing the `cam.enabled` and `!document.hidden` checks in `sync()`, and `open()` does not check them either. It also fails to clear a pending `graceTimer` or close a lingering grace-period socket when `users === 0`.
+- **Concrete failure scenario:** `LViewscreen` is mounted (`users === 1`) and the user disables the camera (`cam.enabled = false`), or the page is backgrounded/asleep (`document.hidden = true`). A device switch or access-code change invokes `restartCamera()`, which opens a WebSocket to port 6000, authenticates, and streams JPEG frames indefinitely (allocating Blob URLs and consuming bandwidth/camera slot) while the camera is supposed to be off or hidden.
+- **Minimal fix:**
+  ```ts
+  export const restartCamera = () => {
+    attempt = 0
+    window.clearTimeout(graceTimer)
+    window.clearTimeout(retryTimer)
+    close()
+    if (users > 0 && cam.enabled && !document.hidden) open()
+    else {
+      cam.status = 'off'
+      cam.fps = 0
+    }
+  }
+  ```
+
+---
+
+### 2. [Medium] `sync()` teardown races with `retryTimer`, misapplies `GRACE_MS`, and defers hidden-page close via `setTimeout`
+- **File:** `frontend/src/lcars/camera.ts`
+- **Code:**
+  ```ts
+  const sync = () => {
+    window.clearTimeout(graceTimer)
+    const want = users > 0 && cam.enabled && !document.hidden
+    if (want) {
+      const dev = getCurrentDevice()
+      const key = dev ? `${dev.ip}|${dev.code}` : ''
+      if (!ws && cam.status !== 'retry') open()
+      else if (ws && key !== target) open()
+      return
+    }
+    // a short grace, so switching between two views does not reconnect
+    graceTimer = window.setTimeout(() => {
+      window.clearTimeout(retryTimer)
+      close()
+      cam.status = 'off'
+      cam.fps = 0
+    }, users > 0 ? 0 : GRACE_MS)
+  }
+  ```
+- **Why it is wrong:**
+  1. When `!want` with `users === 0`, `retryTimer` is not cancelled until `GRACE_MS` (4 s) expires. Because `open()` does not check `users`, `cam.enabled`, or `document.hidden`, a pending `retryTimer` fires during the grace window and opens a connection with no viewers (or while disabled/hidden).
+  2. The delay `users > 0 ? 0 : GRACE_MS` uses `4000 ms` even when `!cam.enabled` or `document.hidden` if `users === 0` (resetting the timer for another 4 s instead of closing immediately).
+  3. When `users > 0` and `document.hidden` becomes `true`, teardown is still deferred to `setTimeout(..., 0)` instead of running synchronously; in Android WebView, JS timers can be suspended/throttled upon backgrounding, leaving the WebSocket open until resume (and allowing an already-due `retryTimer` to fire first).
+- **Concrete failure scenario:** Camera is in `'retry'` with `retryTimer` due in 1 s. The viewer unmounts (`users` drops to 0), scheduling `graceTimer` for 4 s; at `t = 1 s`, `retryTimer` fires and calls `open()`, opening a WebSocket and streaming frames with 0 viewers. Similarly, if the user navigates off the viewscreen (`users === 0`, socket open in grace period) and disables the camera or hides the page, `sync()` extends the connection for another 4 s.
+- **Minimal fix:**
+  ```ts
+  const stop = () => {
+    window.clearTimeout(graceTimer)
+    window.clearTimeout(retryTimer)
+    close()
+    cam.status = 'off'
+    cam.fps = 0
+  }
+  ```
+  In `sync()`'s `!want` branch (and guard `open()` with `if (!users || !cam.enabled || document.hidden) return`):
+  ```ts
+  if (!cam.enabled || document.hidden || !ws) {
+    stop()
+    return
+  }
+  graceTimer = window.setTimeout(stop, GRACE_MS)
+  ```
+
+---
+
+### 3. [Medium] Disabled / cloud / no-device viewscreen keeps rendering the stale camera `<img>` behind the "NO SIGNAL" overlay
+- **File:** `frontend/src/lcars/components/LViewscreen.vue`
+- **Code:**
+  ```html
+  <img v-if="cam.url" :src="cam.url" alt="" draggable="false" @load="onLoad" />
+  <div v-if="!hasPicture" class="vs-none">
+    <div class="vs-none-t">{{ t('x.cam_none') }}</div>
+    <div class="vs-none-s">{{ reason }}</div>
+  </div>
+  ```
+  ```ts
+  const hasPicture = computed(() => !!cam.url && cam.status !== 'cloud' && cam.status !== 'nodevice' && cam.enabled)
+  ```
+- **Why it is wrong:** `<img>` is conditioned on `cam.url` instead of `hasPicture`. Because `cam.url` is never cleared when the camera is disabled or enters `'cloud'`/`'nodevice'`, the old JPEG stays visible directly behind the transparent `.vs-none` overlay.
+- **Concrete failure scenario:** After viewing at least one live frame from a LAN printer, the user disables the camera (`setCamEnabled(false)`) or switches to a cloud printer. `hasPicture` becomes `false`, rendering `.vs-none` ("NO SIGNAL" + reason) on top of the still-visible frozen picture instead of a black screen.
+- **Minimal fix:**
+  ```html
+  <img v-if="hasPicture" :src="cam.url" alt="" draggable="false" @load="onLoad" />
+  ```
+
+---
+
+### 4. [Medium] Switching devices or connection mode never clears the previous printer's `cam.url` and telemetry
+- **File:** `frontend/src/lcars/camera.ts`
+- **Code:**
+  ```ts
+  const open = () => {
+    window.clearTimeout(retryTimer)
+    close()
+    const dev = getCurrentDevice()
+    if (getPrinterConnectionMode() === 'cloud' || (dev && dev.connect === 'cloud' && dev.from !== 'local')) {
+      cam.status = 'cloud'
+      return
+    }
+    if (!dev?.ip || !dev.code) {
+      cam.status = 'nodevice'
+      return
+    }
+    target = `${dev.ip}|${dev.code}`
+    cam.status = 'connecting'
+  ```
+- **Why it is wrong:** When switching to a different printer (`nextTarget !== target`) or entering `'cloud'`/`'nodevice'`, `cam.url` (and `oldUrls`), `cam.frameAt`, `cam.frames`, `cam.bytes`, and `cam.fps` are not cleared (nor is `target` cleared on `'cloud'`/`'nodevice'`).
+- **Concrete failure scenario:** User watches LAN Printer A (`cam.url` populated), then switches to LAN Printer B, which is offline or has an invalid access code. `open()` sets `cam.status = 'connecting'` (then `'retry'`), while `cam.url` still holds Printer A's last frame. `hasPicture` stays `true`, so `LViewscreen` shows Printer A's frozen camera image, frame count, FPS, and frame size as Printer B's feed instead of the connecting/retrying placeholder.
+- **Minimal fix:** Add a helper to clear frame state and revoke blob URLs, and call it on device/mode change:
+  ```ts
+  const clearFrame = () => {
+    if (cam.url) oldUrls.push(cam.url)
+    while (oldUrls.length) URL.revokeObjectURL(oldUrls.shift()!)
+    cam.url = ''
+    cam.frameAt = 0
+    cam.frames = 0
+    cam.bytes = 0
+    cam.fps = 0
+  }
+  ```
+  Call `clearFrame()` (and `target = ''`) before returning on `'cloud'`/`'nodevice'`, and when `${dev.ip}|${dev.code} !== target`.
+
+---
+
+### 5. [Low] `FrameReader.push()` accepts `size === 1` and reads past the frame/received-data boundary
+- **File:** `frontend/src/lcars/camera.ts`
+- **Code:**
+  ```ts
+  const size = this.buf[at] | (this.buf[at + 1] << 8) | (this.buf[at + 2] << 16) | (this.buf[at + 3] << 24)
+  if (size <= 0 || size > MAX_FRAME) return false
+  if (this.len - at < HEADER + size) break
+  const start = at + HEADER
+  if (this.buf[start] !== 0xff || this.buf[start + 1] !== 0xd8) return false
+  ```
+- **Why it is wrong:** Allowing `size === 1` makes `this.buf[start + 1]` read past the 1-byte payload—either into stale/uninitialized buffer memory at `this.buf[this.len]` or into the first byte of the next header. A valid JPEG starts with a 2-byte SOI marker (`0xff 0xd8`).
+- **Concrete failure scenario:** On a corrupted/desynced stream where the 4-byte length decodes to `1`, followed by `0xff` and either a stale `0xd8` left in `this.buf[this.len]` or `0xd8` as the first byte of the following chunk, `FrameReader` does not return `false` and emits a 1-byte non-JPEG payload to `publish()`.
+- **Minimal fix:**
+  ```ts
+  if (size < 2 || size > MAX_FRAME) return false
+  ```=================== s3
+### 1. High — Fallback unzip decompresses all plates in a multi-plate `.3mf` simultaneously
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+    const pick = (want: (name: string) => boolean) => Object.values(unzipSync(zip, {
+      filter: (f) => {
+        if (!want(f.name)) return false
+        if (f.originalSize > MAX_BYTES) { tooLarge = true; return false }
+        return true
+      },
+    }))[0]
+    const bytes = pick(n => n === `Metadata/plate_${plate}.gcode`) ?? pick(n => /^Metadata\/plate_\d+\.gcode$/.test(n))
+```
+
+**Why it is wrong:** `fflate`'s `unzipSync` decompresses every entry for which `filter` returns `true`. When the fallback `pick(n => /^Metadata\/plate_\d+\.gcode$/.test(n))` runs, `filter` returns `true` for *every* plate `<= MAX_BYTES`, decompressing all of them into RAM at once before `Object.values(...)[0]` discards all but the first. This bypasses the `MAX_BYTES` memory cap.
+
+**Concrete failure scenario:** A 4-plate `.3mf` (40 MB G-code per plate) without a matching `slice_info.config` (or where the target plate exceeds `MAX_BYTES`, see #2) hits the fallback `pick`, allocating ~160 MB of decompressed buffers on top of the `.3mf` buffer simultaneously and OOM-crashing the Android WebView renderer.
+
+**Minimal fix:** Stop accepting entries after the first match:
+```ts
+    const pick = (want: (name: string) => boolean) => {
+      let matched = false
+      return Object.values(unzipSync(zip, {
+        filter: (f) => {
+          if (matched || !want(f.name)) return false
+          if (f.originalSize > MAX_BYTES) { tooLarge = true; return false }
+          matched = true
+          return true
+        },
+      }))[0]
+    }
+```
+
+---
+
+### 2. Medium — Oversized target plate falls back to a different plate's G-code instead of reporting `'large'`
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+    const bytes = pick(n => n === `Metadata/plate_${plate}.gcode`) ?? pick(n => /^Metadata\/plate_\d+\.gcode$/.test(n))
+    if (!bytes) throw new Error(tooLarge ? 'large' : 'no gcode')
+```
+
+**Why it is wrong:** If `Metadata/plate_${plate}.gcode` exists and exceeds `MAX_BYTES`, the first `pick` sets `tooLarge = true` and returns `undefined`. Because of `??`, the fallback `pick` still runs and returns another plate's G-code instead of failing with `'large'`.
+
+**Concrete failure scenario:** A multi-plate `.3mf` prints plate 1 (130 MB) while plate 2 is 15 MB. The first `pick` rejects plate 1 as too large, the fallback picks `Metadata/plate_2.gcode`, and the standby screen silently displays plate 2's G-code for plate 1's print.
+
+**Minimal fix:** Skip the fallback when `tooLarge` is already set:
+```ts
+    const bytes = pick(n => n === `Metadata/plate_${plate}.gcode`)
+      ?? (tooLarge ? undefined : pick(n => /^Metadata\/plate_\d+\.gcode$/.test(n)))
+```
+
+---
+
+### 3. Medium — Cloud-mode early return in `ensureGcode` does not increment `loadSeq`, causing an in-flight LAN load to overwrite state
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+  if (getPrinterConnectionMode() === 'cloud') {
+    gcode.status = 'cloud'
+    return
+  }
+  const mine = ++loadSeq
+```
+
+**Why it is wrong:** `loadSeq` is the cancellation token for in-flight loads, so returning early before incrementing it leaves any in-flight LAN load with `mine === loadSeq`.
+
+**Concrete failure scenario:** Job A starts loading in LAN mode (`loadSeq = 1`, awaiting `download3mf` or `buildIndex`). The connection switches to cloud mode and Job B starts, calling `ensureGcode('jobB')`: `gcode.key` becomes `'jobB'` and `gcode.status` becomes `'cloud'`, while `loadSeq` stays `1`. When Job A's download/indexing resolves (or throws), `mine !== loadSeq` is false, so Job A overwrites `index`, `gcode.lines`, `gcode.layers`, `gcode.progress`, and `gcode.status` (`'ready'` or `'error'`) with Job A's data under `gcode.key === 'jobB'`.
+
+**Minimal fix:** Increment `loadSeq` before the cloud-mode check:
+```ts
+  const mine = ++loadSeq
+  if (getPrinterConnectionMode() === 'cloud') {
+    gcode.status = 'cloud'
+    return
+  }
+```
+
+---
+
+### 4. Medium — Cancelled `buildIndex` runs to completion and pins up to 120 MB of G-code bytes concurrently with a new load
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+export const buildIndex = async (key: string, bytes: Uint8Array, slice = true, onProgress?: (k: number) => void): Promise<GcodeIndex> => {
+...
+    if (slice && (line & 4095) === 0 && performance.now() - t0 > SLICE_MS) {
+      onProgress?.(pos / n)
+      await yieldFrame()
+      t0 = performance.now()
+    }
+```
+```ts
+    const ix = await buildIndex(key, bytes, true, (k) => { if (mine === loadSeq) gcode.progress = k })
+    if (mine !== loadSeq) return
+```
+
+**Why it is wrong:** `buildIndex` has no cancellation check. Once `dropGcode()` or a new `ensureGcode()` increments `loadSeq`, the old `buildIndex` keeps scanning all remaining slices on the main thread and retaining its `bytes` buffer until EOF.
+
+**Concrete failure scenario:** Job A (80 MB G-code) enters `buildIndex`. The job is cancelled (`dropGcode()`) and Job B (80 MB G-code) starts immediately. Job A's `buildIndex` stays live on the event loop and pins Job A's 80 MB `Uint8Array` while Job B downloads, unzips, and indexes its own file, doubling peak memory on the WebView and starving Job B's main-thread slices.
+
+**Minimal fix:** Accept an optional `cancelled?: () => boolean` callback in `buildIndex` and bail out before/after `yieldFrame()`:
+```ts
+export const buildIndex = async (
+  key: string,
+  bytes: Uint8Array,
+  slice = true,
+  onProgress?: (k: number) => void,
+  cancelled?: () => boolean,
+): Promise<GcodeIndex> => {
+...
+    if (slice && (line & 4095) === 0 && performance.now() - t0 > SLICE_MS) {
+      if (cancelled?.()) return { key, bytes: new Uint8Array(0), lines: 0, sparse: new Uint32Array(0), layerLine: new Int32Array(0) }
+      onProgress?.(pos / n)
+      await yieldFrame()
+      if (cancelled?.()) return { key, bytes: new Uint8Array(0), lines: 0, sparse: new Uint32Array(0), layerLine: new Int32Array(0) }
+      t0 = performance.now()
+    }
+```
+And pass `() => mine !== loadSeq` from `ensureGcode`.
+
+---
+
+### 5. Low — Superseded load still downloads the full `.3mf` if cancelled while `openFtp()` is pending
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+    const ftp = await openFtp()
+    let zip: Uint8Array
+    try {
+      zip = await download3mf(ftp, subtask, gcodeFile)
+    } finally {
+      ftp.close()
+    }
+    if (mine !== loadSeq) return
+```
+
+**Why it is wrong:** `mine !== loadSeq` is only checked after `download3mf` completes, not after `await openFtp()`.
+
+**Concrete failure scenario:** Job A starts `openFtp()`. Before the FTPS handshake resolves, `dropGcode()` or Job B's `ensureGcode()` increments `loadSeq`. When Job A's `openFtp()` resolves, it still downloads the entire multi-megabyte `.3mf` over the P1S FTPS server (holding an FTPS slot and competing with Job B) only to immediately discard `zip`.
+
+**Minimal fix:** Check cancellation inside the `try` block so `finally` still closes the socket:
+```ts
+    const ftp = await openFtp()
+    let zip: Uint8Array
+    try {
+      if (mine !== loadSeq) return
+      zip = await download3mf(ftp, subtask, gcodeFile)
+    } finally {
+      ftp.close()
+    }
+```
+
+---
+
+### 6. Low — `readLines` slices UTF-8 at `maxLen * 2` bytes, corrupting and silently truncating non-ASCII lines
+**File:** `frontend/src/lcars/gcode.ts`
+
+```ts
+    let text = dec.decode(b.subarray(pos, Math.min(end, pos + maxLen * 2)))
+    if (text.length > maxLen) text = `${text.slice(0, maxLen - 1)}…`
+```
+
+**Why it is wrong:** UTF-8 characters can take 3 bytes per UTF-16 code unit (e.g. CJK). Slicing at `maxLen * 2` bytes can decode to fewer than `maxLen` code units while splitting the final multi-byte character across the byte boundary, producing a trailing `` (U+FFFD) without triggering `text.length > maxLen`.
+
+**Concrete failure scenario:** With default `maxLen = 72`, a G-code comment containing a 60-character CJK model/filament name (`; model_id=` + 180 bytes) is sliced at 144 bytes (11 ASCII + 44 CJK + 1 orphaned lead byte). `dec.decode` yields 56 code units ending in ``; because `56 <= 72`, the line is returned truncated with a stray `` and no `…`.
+
+**Minimal fix:** Decode up to `maxLen * 4` bytes (since every UTF-16 code unit uses at most 3 UTF-8 bytes, `maxLen * 4` bytes always decodes to `> maxLen` code units whenever `end` exceeds the cap, ensuring the subsequent `.slice(0, maxLen - 1)` strips any split trailing byte and appends `…`):
+```ts
+    let text = dec.decode(b.subarray(pos, Math.min(end, pos + maxLen * 4)))
+```=================== s4
+### 1. High — Touch wake allows ghost `click` pass-through to underlying controls on Android WebView
+- **File:** `frontend/src/lcars/components/LStandby.vue`
+- **Code:**
+  ```html
+  <div class="sb" :style="{ width: `${stage.w}px` }" role="button" tabindex="0" :aria-label="t('x.sb_wake')" @pointerdown.prevent.stop="emit('wake')" @keydown.prevent="emit('wake')">
+  ```
+- **Why it is wrong:** Per the Pointer Events spec and Chromium/Android WebView behavior, `preventDefault()` on `pointerdown` only suppresses compatibility mouse events (`mousedown`, `mouseup`, `mousemove`); it does **not** cancel `touchstart`/`touchend` and does **not** suppress the `GestureTap` (`click`) event synthesized on finger lift. Because `emit('wake')` runs on `pointerdown`, the overlay unmounts in the microtask before `touchend`, so Chromium hit-tests `GestureTap` against the exposed UI underneath and dispatches `click` to it.
+- **Failure scenario:** The user taps anywhere on the black standby screen to wake the console; if their finger lands over an underlying button (e.g., Pause/Cancel print, heater toggle, or navigation button), `LStandby` unmounts on `pointerdown` and releasing the finger triggers a real `click` on that hidden button.
+- **Minimal fix:** Suppress the touch gesture at `touchstart` (which prevents `GestureTap`/`click` and compatibility mouse events) and handle mouse separately:
+  ```html
+  @touchstart.prevent.stop="emit('wake')" @mousedown.prevent.stop="emit('wake')"
+  ```
+  (Alternatively, wake on `@click.prevent.stop="emit('wake')"` so the overlay stays mounted until the `click` is consumed.)
+
+---
+
+### 2. Medium — Layer-duration sampling records idle/partial layers, leaks across jobs, and can produce `NaN`
+- **File:** `frontend/src/lcars/components/LStandby.vue`
+- **Code:**
+  ```ts
+  let layerAt = Date.now()
+  let lastLayer = -1
+  const durations: number[] = []
+  watch(() => device.value?.layer_num, (l) => {
+    if (l === undefined) return
+    const t1 = Date.now()
+    if (lastLayer >= 0 && l === lastLayer + 1) {
+      durations.push(t1 - layerAt)
+      if (durations.length > 6) durations.shift()
+    }
+    if (l !== lastLayer) layerAt = t1
+    lastLayer = l
+  }, { immediate: true })
+  const layerMs = () => {
+    if (durations.length) return [...durations].sort((a, b) => a - b)[Math.floor(durations.length / 2)]
+    const p = device.value
+    const left = Math.max(1, (p?.total_layer_num ?? 0) - (p?.layer_num ?? 0) + 1)
+    return Math.max(20000, ((p?.mc_remaining_time ?? 0) * 60000) / left)
+  }
+  ...
+  const k = Math.min(.98, Math.max(0, (Date.now() - layerAt) / layerMs()))
+  cur = Math.round(span[0] + k * (span[1] - span[0]))
+  ```
+- **Why it is wrong:**
+  1. **Idle/prep `0 -> 1` counted as a layer:** The watcher runs even when `!printing.value` and allows `lastLayer === 0`. Idle time plus heating/calibration (while `layer_num` stays `0`) is pushed as a full layer duration when layer `1` starts.
+  2. **Partial layer on mount and division by zero (`NaN`):** `{ immediate: true }` sets `layerAt` to mount time rather than when the current layer started, so the first `l -> l + 1` transition pushes only the remaining fragment with no floor. If `t1 === layerAt` (same-ms update or clock step), `durations` gets `0` (or negative); the `layer_num` watcher then immediately runs `refreshCode()` in the same ms, computing `(Date.now() - layerAt) / 0` = `NaN` -> `codeCur.value = NaN` and `readLines(ix, NaN, 6, 58)`.
+  3. **No reset on job change:** `durations` and `lastLayer` are never cleared when `jobKey` changes, so a new job inherits up to 6 layer durations from the previous job.
+- **Failure scenario:**
+  - Standby sits idle (`layer_num = 0`) for 2 hours, then a print is started remotely. When `layer_num` goes `0 -> 1`, `durations` records `> 7_200_000` ms and the G-code cursor stays stuck at the start of layer 1 for the entire layer.
+  - Standby mounts 1 s before layer 10 finishes on a 4-minute/layer print. Layer 11 gets `layerMs() = 1000`, pinning the cursor at 98% for the next 4 minutes (or `NaN` if `t1 === layerAt`).
+- **Minimal fix:** Reset `durations.length = 0`, `lastLayer = -1`, `layerStarted = false`, and `layerAt = Date.now()` in the `jobKey` watcher. In the `layer_num` watcher, ignore updates when `!printing.value`, only push `dt = t1 - layerAt` when `layerStarted && lastLayer >= 1 && l === lastLayer + 1 && dt >= 1000`, set `layerStarted = true` only after seeing a transition to `l >= 1`, and clamp `layerMs()` to at least `1000`.
+
+---
+
+### 3. Low — Off-by-one indexing of `mc_print_line_number`
+- **File:** `frontend/src/lcars/components/LStandby.vue`
+- **Code:**
+  ```ts
+  const ln = Number(p.mc_print_line_number)
+  let cur = -1
+  if (Number.isFinite(ln) && ln > 0 && ln < ix.lines) {
+    cur = ln
+    codeM0de.value = 'line'
+  }
+  ```
+  ```ts
+  if (codeM0de.value === 'line') return `${t('x.sb_gcode')} • ${t('x.sb_line')} ${codeCur.value + 1}`
+  ```
+  ```html
+  <span class="sb-ln num">{{ l.n + 1 }}</span>
+  ```
+- **Why it is wrong:** Bambu Lab's `mc_print_line_number` is 1-based (`0` when unavailable/idle, `1` for the first line, `ix.lines` for the final line), whereas `codeCur` and `l.n` are 0-based indices (rendered with `+ 1`). Storing `cur = ln` shifts the highlighted line and displayed header line number forward by 1, and `ln < ix.lines` rejects the final line of the file.
+- **Failure scenario:** Printer reports `mc_print_line_number: "100"`; standby sets `cur = 100`, displays `LINE 101` in the header, and highlights line 101 instead of line 100. On the last line (`ln === ix.lines`), it falls back to layer estimation.
+- **Minimal fix:**
+  ```ts
+  if (Number.isFinite(ln) && ln >= 1 && ln <= ix.lines) {
+    cur = ln - 1
+    codeM0de.value = 'line'
+  }
+  ```
+
+---
+
+### 4. Low — `jobKey` is truthy (`'|'`) when `task_id` and `subtask_name` are empty and omits `gcode_file`
+- **File:** `frontend/src/lcars/components/LStandby.vue`
+- **Code:**
+  ```ts
+  const jobKey = computed(() => {
+    const p = device.value
+    return p && printing.value ? `${p.task_id || ''}|${p.subtask_name || ''}` : ''
+  })
+  watch(jobKey, (k) => {
+    if (k) ensureGcode(k, device.value?.subtask_name, device.value?.gcode_file)
+  }, { immediate: true })
+  ```
+- **Why it is wrong:** When `printing.value` is true and both `task_id` and `subtask_name` are empty, `jobKey` evaluates to `'|'` (truthy), so `if (k)` still invokes `ensureGcode('|', ...)`. Because `gcode_file` is passed to `ensureGcode` but excluded from `jobKey`, a late-arriving `gcode_file` delta never re-triggers `ensureGcode`, and two consecutive unnamed/SD prints with different `gcode_file` values collide on the same key (`'|'`), causing `ix.key !== jobKey.value` to keep displaying the previous job's G-code.
+- **Failure scenario:** Two different SD-card `.gcode` prints with empty `task_id`/`subtask_name` run sequentially while standby is used (or `gcode_file` arrives in a separate MQTT delta after `gcode_state` becomes `PREPARE`/`RUNNING`). The first call passes `gcode_file = undefined` and never retries when `gcode_file` arrives; the second print reuses the first print's cached G-code index under key `'|'`.
+- **Minimal fix:**
+  ```ts
+  const jobKey = computed(() => {
+    const p = device.value
+    if (!p || !printing.value || (!p.task_id && !p.subtask_name && !p.gcode_file)) return ''
+    return `${p.task_id || ''}|${p.subtask_name || ''}|${p.gcode_file || ''}`
+  })
+  ```
+
+---
+
+### 5. Low — Stale clock, ETA, and heater liveness for up to 15 s after waking from screen sleep
+- **Files:** `frontend/src/lcars/plantModel.ts` and `frontend/src/lcars/components/LStandby.vue`
+- **Code:**
+  ```ts
+  // plantModel.ts
+  const tick = ref(Date.now())
+  let tickTimer = 0
+  onMounted(() => { tickTimer = window.setInterval(() => { if (!document.hidden) tick.value = Date.now() }, 15000) })
+  ```
+  ```ts
+  // LStandby.vue
+  const eta = computed(() => {
+    const d = new Date(tick.value + (device.value?.mc_remaining_time ?? 0) * 60000)
+    return `${two(d.getHours())}:${two(d.getMinutes())}`
+  })
+  ...
+  fast = window.setInterval(() => {
+    if (document.hidden) return
+    now.value = new Date()
+    refreshCode()
+  }, 2000)
+  ```
+- **Why it is wrong:** Both timers skip updates while `document.hidden` is true (screen off during idle sleep), and neither module listens for `visibilitychange` to refresh immediately when the screen turns back on.
+- **Failure scenario:** Screen sleeps at 14:00 (180 min remaining, ETA 17:00). At 16:00 (60 min remaining), the user waves at the proximity sensor to glance at the console: `clock` stays at `14:00` for up to 2 s, `eta` displays `15:00` (1 hour in the past, earlier than the 16:00 clock) for up to 15 s until `tickTimer` fires, and `heaterLive` keeps showing a pre-sleep temperature as live for up to 15 s if the chamber heater dropped offline while asleep.
+- **Minimal fix:** Register a `document` `visibilitychange` listener (removed in `onBeforeUnmount`) that sets `tick.value = Date.now()` in `plantModel.ts` and runs `now.value = new Date(); refreshCode()` in `LStandby.vue` whenever `!document.hidden` (and compute `eta` in `LStandby.vue` using `now.value.getTime()`).

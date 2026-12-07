@@ -1,0 +1,109 @@
+### A. P1/P1S Timelapse Files (with confidence)
+
+* **Container & codec** *(High)*: Motion-JPEG inside standard **AVI 1.0** (`RIFF`/`AVI `). Unlike the X1C (Linux AP + H.264 `.mp4`), the P1S runs on an ESP32-class board and writes raw JPEG frames from its camera straight into AVI.
+* **Directory layout** *(High)*: Videos live in `/timelapse/*.avi`. Thumbnails live in `/timelapse/thumbnail/<same-basename>.jpg` (e.g., `/timelapse/video_2024-05-01_14-22-10.avi` → `/timelapse/thumbnail/video_2024-05-01_14-22-10.jpg`). Short or aborted prints may lack a thumbnail, and some firmware leaves 0-byte or `.tmp` files.
+* **Naming** *(Medium–High)*: Typically `video_YYYY-MM-DD_HH-MM-SS.avi` (some firmware/models include plate/model prefixes). Parse timestamps with a forgiving regex like `/(\d{4}-\d{2}-\d{2})[_T-](\d{2}[-:]\d{2}[-:]\d{2})/` and fall back to the raw filename + FTP `rawModifiedAt`.
+* **Resolution & FPS** *(High for res, Medium for FPS)*: The P1S camera is **1280×720 (720p)**, not 1080p. Playback frame rate in `avih`/`strh` is typically **30 fps** (occasionally 15–25 fps depending on firmware).
+* **Typical sizes** *(Medium–High)*: ~40–90 KB per 720p JPEG frame. A 300-layer print (10 s @ 30 fps) is ~15–25 MB; a long 1,000-layer print is ~50–90 MB.
+* **AVI flavour** *(Medium)*: Standard AVI 1.0 with `hdrl`, `movi`, and a trailing `idx1` when finalized cleanly. OpenDML (`AVIX`/`indx`) is very unlikely on P1S firmware (files stay well under 2 GB). Cancelled prints or power loss commonly leave **truncated files without `idx1`** and/or a `0` RIFF/movi size.
+* **FTPS quirks** *(High)*: P1S FTPS is slow (~200–500 KB/s), dislikes concurrent sessions, and `REST` support is unreliable/unverified—assume **no resume** unless probed via `FEAT` or a test `REST 0`. **Bug in current `FTPSClient.ts`**: it never sends `TYPE I` (binary mode) before `RETR`, and `parseList` uses `([^ ]+)$` which breaks if any filename contains spaces.
+
+---
+
+### B. Pitfalls on Old Android 10 WebView (LG G7) & Better Alternatives
+
+Assuming Chromium ~74–83 (pre-`flex-gap`) on Snapdragon 845 (4 GB RAM):
+
+1. **RAM spike & OOM during download**:
+   * *Problem*: `new Blob(chunks)` holds all incoming `Uint8Array` chunks in renderer RAM until `idb.put(blob)` finishes, plus IPC cloning overhead. A 90 MB file can push the WebView renderer over its memory cap and get it killed by Android.
+   * *Better*: Store the video **chunked in IndexedDB as it arrives**—buffer incoming WS messages up to **2 MB**, flush `{ key: [id, idx], data: Uint8Array }` to a `chunks` store, then drop references. Peak RAM stays ~4 MB. (If you still want a single `Blob` for small files, only coalesce < 25 MB; better yet, build a tiny 40-line `ChunkedReader` over IDB chunks that implements `readSlice(offset, len)` and `sliceBlob(offset, len)`—only 1–2 chunks are ever touched per frame.)
+2. **`Blob.prototype.arrayBuffer()` missing on Chrome < 76**:
+   * *Fix*: Wrap slice reads with a `FileReader.readAsArrayBuffer` fallback.
+3. **`createImageBitmap` vs `<img>` vs `OffscreenCanvas`**:
+   * `createImageBitmap(blob)` is supported (Chrome 50+) and decodes off-main-thread in Skia. On Snapdragon 845, a 720p JPEG decodes in ~4–10 ms—easily 30 fps.
+   * **Critical gotcha**: You **must** call `bitmap.close()` immediately after `ctx.drawImage(bitmap, ...)` (and on every dropped/cancelled prefetched bitmap). Without it, GPU textures leak and crash WebView after ~50–150 frames.
+   * **Avoid `createImageBitmap` resize options** (buggy on older Chromium) and **avoid `OffscreenCanvas`** (black-frame / GPU-context bugs on older Android WebViews).
+   * **`<img>` + `URL.createObjectURL` + `img.decode()`**: Good fallback if `createImageBitmap` throws, but needs double-buffered `<img>` elements to avoid flicker and careful `revokeObjectURL` management. Stick to **`createImageBitmap` → `<canvas>`** (backing size capped at video native 1280×720, or 960×540 if you want lower fill-rate cost; CSS scales it smoothly).
+   * **Workers**: Don't move rendering to a Worker. Only run the fallback `movi` index scan in chunks (e.g., yielding every 16 ms or in a small Worker) if scanning large unindexed files causes UI jank.
+4. **High-speed playback (2×–8×), battery & heat**:
+   * Never decode 120–240 JPEGs/sec at 4×–8× speed. Keep display decode capped at ≤ 30 fps and **advance the frame index by `Math.max(1, Math.round(speed))`** (or compute `targetFrame = Math.floor(elapsedSec * fps * speed)` from wall-clock time).
+   * Keep prefetch queue tiny (**2–3 frames max**), cancel/close stale bitmaps immediately on seek/scrub, and pause playback on `document.visibilitychange`.
+5. **IndexedDB quota**:
+   * Check `navigator.storage?.estimate?.()` before starting a download (warn if `file.size * 1.2 > quota - usage`). Always catch `QuotaExceededError`. Note that WebView may still evict data if Android runs critically low on disk.
+
+---
+
+### C. Robust AVI MJPEG Parser Outline
+
+Use a `Reader` interface (`size: number`, `readBytes(offset, len): Promise<Uint8Array>`, `sliceBlob(offset, len): Promise<Blob>`) backed by either `Blob` or your chunked IDB store. All integers are **little-endian**.
+
+1. **Validate RIFF header**:
+   * Read bytes `0..12`: require `'RIFF'` at 0 and `'AVI '` at 8. Ignore RIFF size if `0` or `> reader.size` (truncated file).
+2. **Walk top-level chunks** (`pos = 12` while `pos + 8 <= reader.size`):
+   * Read `fourcc` (4B) and `size` (u32).
+   * `nextPos = pos + 8 + size + (size & 1)` *(critical: RIFF chunks are 2-byte word-aligned; odd sizes have 1 padding byte)*.
+   * Skip `'JUNK'`, `'PAD '`, `'INFO'`, unknown FourCCs.
+   * **`'LIST'`**: read `listType` at `pos + 8`:
+     * **`'hdrl'`**: walk sub-chunks for:
+       * `'avih'`: `usPerFrame` (+0), `width` (+32), `height` (+36).
+       * `'strl'` → `'strh'`: track stream index (`00`, `01`…); for `fccType === 'vids'`, record `videoStreamIdx`, `scale` (+20), `rate` (+24) → `fps = rate / scale` (prefer over `avih` if valid, fallback `1e6 / usPerFrame`, fallback `30`).
+       * `'strf'` (optional sanity check for `MJPG`/`JPEG` compression).
+     * **`'movi'`**: record `moviFourccPos = pos + 8` and `moviEnd = size > 0 ? Math.min(pos + 8 + size, reader.size) : reader.size`.
+   * **`'idx1'`**: record `idx1Pos = pos + 8`, `idx1Size = Math.min(size, reader.size - (pos + 8))`.
+   * *(Optional OpenDML safety)*: If a second `'RIFF'` with `'AVIX'` follows, append its `'movi'` bounds to a list of `movi` ranges and force sequential scan.
+3. **Build frame index `frames: { offset: number, size: number }[]`**:
+   * Match video chunk IDs: `^00(dc|db)$` (using `videoStreamIdx` formatted to 2 digits; accept both `dc` compressed and `db` uncompressed since some firmware writes `00db` for MJPEG).
+   * **Fast path (`idx1` present & `>= 16` bytes)**:
+     * Parse 16-byte entries: `{ ckid, flags, chunkOff, chunkLen }`.
+     * **Resolve `idx1` offset base** on the first matching video entry (`chunkLen > 0`): test 3 candidates by reading 4 bytes at candidate pos and matching `ckid`:
+       1. `moviFourccPos + chunkOff` *(standard: relative to `'movi'` FourCC)*
+       2. `moviFourccPos + 4 + chunkOff` *(quirky encoders: relative to first byte after `'movi'`)*
+       3. `chunkOff` *(non-standard absolute file offset)*
+     * If one matches, set `dataBase = matchedBase + 8` and populate `frames` (skip `chunkLen === 0` or mark as duplicate-frame; drop any entry where `offset + size > reader.size`). If none match, fall back to `movi` scan.
+   * **Fallback path (`movi` sequential scan — missing/corrupt `idx1` or truncated file)**:
+     * Read `movi` in **64 KB buffered windows** (avoids thousands of tiny async reads) starting at `moviFourccPos + 4`.
+     * If `fourcc === 'LIST'` and `listType === 'rec '`, step into it (`+12`) rather than skipping it.
+     * If `fourcc` matches video `00dc`/`00db` and `size > 0`: if `dataStart + size <= reader.size`, push `{ offset: dataStart, size }`; otherwise stop (truncated last frame).
+     * Advance by `8 + size + (size & 1)` (if `size === 0` on `'JUNK'`/`00dc`, still advance by 8).
+4. **JPEG sanity**:
+   * P1S frames are typically complete JFIF JPEGs (`FF D8 ... FF D9`). Verify the first frame decodes; only if you ever encounter MJPEG lacking Huffman tables (`FF C4`), splice the standard 420-byte MJPEG DHT segment after `FF D8`.
+
+---
+
+### D. LCARS UI & Interaction (6.1" landscape, 640×360 stage, ≥38 px targets)
+
+*(Note: avoid CSS `gap` on flex containers—even existing `.fmap` uses it, which breaks on pre-Chrome-84 WebView; use margins or absolute layout like `.rec`.)*
+
+* **Header tabs (offline-capable)**:
+  * Replace the static `.lbl` in `.hd` with two LCARS pill tabs (`RECORDS` | `TIMELAPSE`, ≥ 38 px tall via `slop` or a slightly taller 34–38 px header + 230 px list).
+  * **Crucial**: Keep the Timelapse tab **usable when `!lan` (offline)**—show locally stored IndexedDB recordings immediately, and simply hide/disable remote-only items and the Reindex button when disconnected.
+* **List rows (avoid thumbnail storms)**:
+  * Do **not** auto-fetch thumbnails for every row over P1S FTPS. On refresh, run just two commands: `LIST /timelapse/` and `LIST /timelapse/thumbnail/`, matching thumbnails by basename.
+  * Fetch a thumbnail only **on row selection** (just like 3MF previews, except a ~20 KB JPG loads in ~0.1 s) and cache it in IndexedDB immediately so subsequent visits show thumbnails even in the list.
+  * Make rows **40 px tall** (≥ 38 px target): LCARS status stripe on left (cyan = remote, orange = downloading, green/amber = local), parsed date/time (`2024-05-01 14:22`), size, and a compact state tag (`LOCAL` / `48%`).
+* **Detail pane**:
+  * Top: 16:9 reticle preview (`222×125`) + metadata (date/time, size, local cache usage e.g. `STORE 142 MB`).
+  * Bottom actions (≥ 44 px tall):
+    * *Remote*: full-width `[DOWNLOAD]`
+    * *Downloading*: LCARS bar showing `% · MB / MB · KB/s · ETA` + `[CANCEL]`
+    * *Local*: wide `[PLAY]` (primary `o3`) + `[DELETE]` (with `confirmPanel`).
+* **Surviving page changes during slow downloads**:
+  * Do **not** own the FTPS download inside `LibraryView.vue` (its `onBeforeUnmount` closes `previewFtp`).
+  * Hoist downloads into an **app-level reactive store** (`timelapseDownloadStore`) with a **single-file queue** and a lightweight FTPS mutex so thumbnail fetches pause/skip while a video is downloading.
+  * Display a subtle global LCARS progress badge in the top shell bar while a download runs in the background; tapping it jumps back to Library → Timelapse.
+* **Full-screen LCARS Player Overlay (640×360)**:
+  * Full-stage black canvas (`object-fit: contain`); tap anywhere on the video to toggle an auto-hiding HUD (auto-hide 3 s after play).
+  * **Top bar**: title/timestamp left + `[CLOSE]` button right (44×40 px).
+  * **Bottom dock**:
+    * *Scrubber*: 38 px vertical touch target wrapping an 8 px LCARS progress rail; use Pointer Events (`setPointerCapture`) and throttle live frame decode to ~10 fps while dragging.
+    * *Transport row* (all ≥ 40×40 px): `[−1F]` `[PLAY/PAUSE]` `[+1F]` `[1×]` (single cycling pill: `0.5× → 1× → 2× → 4× → 8×` saves width) + monospace readout `00:04 / 00:12 · 124/360`.
+
+---
+
+### E. Top Risks
+
+1. **P1S FTPS instability & binary corruption**: Missing `TYPE I` can corrupt `.avi` bytes; concurrent FTPS sessions (background download + thumbnail or 3MF preview) often stall or drop the printer's FTPS daemon. *Mitigation*: Send `TYPE I` on login/before `RETR`, and gate all FTPS work through a single-connection queue/mutex.
+2. **WebView OOM / GPU texture crashes**: Buffering 80+ MB in RAM before IndexedDB write, or leaking `ImageBitmap` GPU textures. *Mitigation*: Stream 2 MB chunks directly into IndexedDB during download and strictly `close()` every `ImageBitmap` in a `finally` block.
+3. **Old WebView compatibility traps**: Missing `Blob.prototype.arrayBuffer()` (Chrome < 76), missing flex `gap`, and `parseList` failing on filenames with spaces. *Mitigation*: `FileReader` fallback, margin/absolute CSS, and a date-anchored `LIST` parser.
+4. **Slow link UX & interrupted transfers**: A 60 MB download at 250 KB/s takes ~4 minutes; component-scoped downloads or screen sleep will kill it. *Mitigation*: App-level download store, progress/ETA + cancel UI, and clear "keep screen awake while downloading" hint (or Wake Lock if supported).
+5. **Broken/truncated AVIs & scrub thrashing**: Cancelled prints omit `idx1` or cut mid-frame; rapid scrubbing piles up async decodes. *Mitigation*: Implement the `movi` fallback scan from day one and enforce a single in-flight decode / cancellation token on seeks.

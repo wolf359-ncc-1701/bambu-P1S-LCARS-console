@@ -1,0 +1,152 @@
+### 1. [Medium] `restartCamera()` connects and streams even when camera is disabled or page is hidden
+- **File:** `frontend/src/lcars/camera.ts`
+- **Code:**
+  ```ts
+  export const restartCamera = () => {
+    attempt = 0
+    if (users) open()
+  }
+  ```
+- **Why it is wrong:** `restartCamera()` calls `open()` whenever `users > 0`, bypassing the `cam.enabled` and `!document.hidden` checks in `sync()`, and `open()` does not check them either. It also fails to clear a pending `graceTimer` or close a lingering grace-period socket when `users === 0`.
+- **Concrete failure scenario:** `LViewscreen` is mounted (`users === 1`) and the user disables the camera (`cam.enabled = false`), or the page is backgrounded/asleep (`document.hidden = true`). A device switch or access-code change invokes `restartCamera()`, which opens a WebSocket to port 6000, authenticates, and streams JPEG frames indefinitely (allocating Blob URLs and consuming bandwidth/camera slot) while the camera is supposed to be off or hidden.
+- **Minimal fix:**
+  ```ts
+  export const restartCamera = () => {
+    attempt = 0
+    window.clearTimeout(graceTimer)
+    window.clearTimeout(retryTimer)
+    close()
+    if (users > 0 && cam.enabled && !document.hidden) open()
+    else {
+      cam.status = 'off'
+      cam.fps = 0
+    }
+  }
+  ```
+
+---
+
+### 2. [Medium] `sync()` teardown races with `retryTimer`, misapplies `GRACE_MS`, and defers hidden-page close via `setTimeout`
+- **File:** `frontend/src/lcars/camera.ts`
+- **Code:**
+  ```ts
+  const sync = () => {
+    window.clearTimeout(graceTimer)
+    const want = users > 0 && cam.enabled && !document.hidden
+    if (want) {
+      const dev = getCurrentDevice()
+      const key = dev ? `${dev.ip}|${dev.code}` : ''
+      if (!ws && cam.status !== 'retry') open()
+      else if (ws && key !== target) open()
+      return
+    }
+    // a short grace, so switching between two views does not reconnect
+    graceTimer = window.setTimeout(() => {
+      window.clearTimeout(retryTimer)
+      close()
+      cam.status = 'off'
+      cam.fps = 0
+    }, users > 0 ? 0 : GRACE_MS)
+  }
+  ```
+- **Why it is wrong:**
+  1. When `!want` with `users === 0`, `retryTimer` is not cancelled until `GRACE_MS` (4 s) expires. Because `open()` does not check `users`, `cam.enabled`, or `document.hidden`, a pending `retryTimer` fires during the grace window and opens a connection with no viewers (or while disabled/hidden).
+  2. The delay `users > 0 ? 0 : GRACE_MS` uses `4000 ms` even when `!cam.enabled` or `document.hidden` if `users === 0` (resetting the timer for another 4 s instead of closing immediately).
+  3. When `users > 0` and `document.hidden` becomes `true`, teardown is still deferred to `setTimeout(..., 0)` instead of running synchronously; in Android WebView, JS timers can be suspended/throttled upon backgrounding, leaving the WebSocket open until resume (and allowing an already-due `retryTimer` to fire first).
+- **Concrete failure scenario:** Camera is in `'retry'` with `retryTimer` due in 1 s. The viewer unmounts (`users` drops to 0), scheduling `graceTimer` for 4 s; at `t = 1 s`, `retryTimer` fires and calls `open()`, opening a WebSocket and streaming frames with 0 viewers. Similarly, if the user navigates off the viewscreen (`users === 0`, socket open in grace period) and disables the camera or hides the page, `sync()` extends the connection for another 4 s.
+- **Minimal fix:**
+  ```ts
+  const stop = () => {
+    window.clearTimeout(graceTimer)
+    window.clearTimeout(retryTimer)
+    close()
+    cam.status = 'off'
+    cam.fps = 0
+  }
+  ```
+  In `sync()`'s `!want` branch (and guard `open()` with `if (!users || !cam.enabled || document.hidden) return`):
+  ```ts
+  if (!cam.enabled || document.hidden || !ws) {
+    stop()
+    return
+  }
+  graceTimer = window.setTimeout(stop, GRACE_MS)
+  ```
+
+---
+
+### 3. [Medium] Disabled / cloud / no-device viewscreen keeps rendering the stale camera `<img>` behind the "NO SIGNAL" overlay
+- **File:** `frontend/src/lcars/components/LViewscreen.vue`
+- **Code:**
+  ```html
+  <img v-if="cam.url" :src="cam.url" alt="" draggable="false" @load="onLoad" />
+  <div v-if="!hasPicture" class="vs-none">
+    <div class="vs-none-t">{{ t('x.cam_none') }}</div>
+    <div class="vs-none-s">{{ reason }}</div>
+  </div>
+  ```
+  ```ts
+  const hasPicture = computed(() => !!cam.url && cam.status !== 'cloud' && cam.status !== 'nodevice' && cam.enabled)
+  ```
+- **Why it is wrong:** `<img>` is conditioned on `cam.url` instead of `hasPicture`. Because `cam.url` is never cleared when the camera is disabled or enters `'cloud'`/`'nodevice'`, the old JPEG stays visible directly behind the transparent `.vs-none` overlay.
+- **Concrete failure scenario:** After viewing at least one live frame from a LAN printer, the user disables the camera (`setCamEnabled(false)`) or switches to a cloud printer. `hasPicture` becomes `false`, rendering `.vs-none` ("NO SIGNAL" + reason) on top of the still-visible frozen picture instead of a black screen.
+- **Minimal fix:**
+  ```html
+  <img v-if="hasPicture" :src="cam.url" alt="" draggable="false" @load="onLoad" />
+  ```
+
+---
+
+### 4. [Medium] Switching devices or connection mode never clears the previous printer's `cam.url` and telemetry
+- **File:** `frontend/src/lcars/camera.ts`
+- **Code:**
+  ```ts
+  const open = () => {
+    window.clearTimeout(retryTimer)
+    close()
+    const dev = getCurrentDevice()
+    if (getPrinterConnectionMode() === 'cloud' || (dev && dev.connect === 'cloud' && dev.from !== 'local')) {
+      cam.status = 'cloud'
+      return
+    }
+    if (!dev?.ip || !dev.code) {
+      cam.status = 'nodevice'
+      return
+    }
+    target = `${dev.ip}|${dev.code}`
+    cam.status = 'connecting'
+  ```
+- **Why it is wrong:** When switching to a different printer (`nextTarget !== target`) or entering `'cloud'`/`'nodevice'`, `cam.url` (and `oldUrls`), `cam.frameAt`, `cam.frames`, `cam.bytes`, and `cam.fps` are not cleared (nor is `target` cleared on `'cloud'`/`'nodevice'`).
+- **Concrete failure scenario:** User watches LAN Printer A (`cam.url` populated), then switches to LAN Printer B, which is offline or has an invalid access code. `open()` sets `cam.status = 'connecting'` (then `'retry'`), while `cam.url` still holds Printer A's last frame. `hasPicture` stays `true`, so `LViewscreen` shows Printer A's frozen camera image, frame count, FPS, and frame size as Printer B's feed instead of the connecting/retrying placeholder.
+- **Minimal fix:** Add a helper to clear frame state and revoke blob URLs, and call it on device/mode change:
+  ```ts
+  const clearFrame = () => {
+    if (cam.url) oldUrls.push(cam.url)
+    while (oldUrls.length) URL.revokeObjectURL(oldUrls.shift()!)
+    cam.url = ''
+    cam.frameAt = 0
+    cam.frames = 0
+    cam.bytes = 0
+    cam.fps = 0
+  }
+  ```
+  Call `clearFrame()` (and `target = ''`) before returning on `'cloud'`/`'nodevice'`, and when `${dev.ip}|${dev.code} !== target`.
+
+---
+
+### 5. [Low] `FrameReader.push()` accepts `size === 1` and reads past the frame/received-data boundary
+- **File:** `frontend/src/lcars/camera.ts`
+- **Code:**
+  ```ts
+  const size = this.buf[at] | (this.buf[at + 1] << 8) | (this.buf[at + 2] << 16) | (this.buf[at + 3] << 24)
+  if (size <= 0 || size > MAX_FRAME) return false
+  if (this.len - at < HEADER + size) break
+  const start = at + HEADER
+  if (this.buf[start] !== 0xff || this.buf[start + 1] !== 0xd8) return false
+  ```
+- **Why it is wrong:** Allowing `size === 1` makes `this.buf[start + 1]` read past the 1-byte payload—either into stale/uninitialized buffer memory at `this.buf[this.len]` or into the first byte of the next header. A valid JPEG starts with a 2-byte SOI marker (`0xff 0xd8`).
+- **Concrete failure scenario:** On a corrupted/desynced stream where the 4-byte length decodes to `1`, followed by `0xff` and either a stale `0xd8` left in `this.buf[this.len]` or `0xd8` as the first byte of the following chunk, `FrameReader` does not return `false` and emits a 1-byte non-JPEG payload to `publish()`.
+- **Minimal fix:**
+  ```ts
+  if (size < 2 || size > MAX_FRAME) return false
+  ```

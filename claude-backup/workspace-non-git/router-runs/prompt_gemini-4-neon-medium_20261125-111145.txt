@@ -1,0 +1,78 @@
+### 1. High — Extruder gears tumble out-of-plane instead of spinning (`components/LHoloThermal.vue`)
+- **Code:**
+  ```ts
+  import { X, type V3 } from '../holo/mesh'
+  ...
+  gearA: { color: feedLeft > 0 ? P.o4 : P.c4, alpha: 1, off: [0, 0, ex.ext], spin: { pivot: GEAR_A, axis: X, angle: gear || 1e-6 } },
+  gearB: { color: feedLeft > 0 ? P.o4 : P.c4, alpha: 1, off: [0, 0, ex.ext], spin: { pivot: GEAR_B, axis: X, angle: -gear * 1.36 || 1e-6 } },
+  ```
+- **Why wrong:** In `holo/thermal.ts`, `gearA` and `gearB` are constructed in the `XZ` plane (`circle(GEAR_A, X, Z, ...)` / `spokes(..., X, Z, ...)`). Their axle is `Y`, not `X`.
+- **Concrete failure:** During any filament inject/withdraw, both gears flip end-over-end through the front face of the extruder housing (going edge-on) instead of rotating in the `XZ` plane.
+- **Minimal fix:** Import `Y` from `../holo/mesh` and use `axis: Y` for both `gearA` and `gearB` (the existing signs of `gear` and `-gear * 1.36` already match the filament feed direction under right-handed rotation around `+Y`).
+
+---
+
+### 2. High — AMS filament mesh fails to rebuild when loading a spool with unchanged `remain` (`components/LHoloAms.vue`)
+- **Code:**
+  ```ts
+  meshKey: () => JSON.stringify([props.drying, props.slots.map(s => (s.remain < 0 ? -1 : Math.round(s.remain * 10)))]),
+  build: () => buildAms(props.slots.map(s => ({ remain: s.loaded ? s.remain : 0 })), props.drying),
+  ```
+- **Why wrong:** `build` maps unloaded slots to `remain: 0` (`rOut = 32`), but `meshKey` does not include `s.loaded`.
+- **Concrete failure:** An empty AMS slot reports `loaded: false, remain: -1`, so its filament mesh is built at `rOut = 32` (barely above the 26 mm hub). When a non-RFID / third-party spool is loaded (`loaded: true, remain: -1`), `meshKey` is identical, the mesh is not rebuilt, and the newly loaded spool renders as an almost-empty core (`rOut = 32`) instead of the unknown-amount radius (`rOut = 70`). The same happens if a slot transitions `loaded: false → true` with any unchanged `remain`.
+- **Minimal fix:** Include `s.loaded` in `meshKey` (matching `build`):
+  ```ts
+  meshKey: () => JSON.stringify([props.drying, props.slots.map(s => (!s.loaded ? -2 : s.remain < 0 ? -1 : Math.round(s.remain * 10)))]),
+  ```
+
+---
+
+### 3. Medium — Driven gear `gearB` visibly snaps backwards twice per feed (`components/LHoloThermal.vue`)
+- **Code:**
+  ```ts
+  gear = (gear + step * .006 * props.feedDir) % TAU
+  ...
+  gearB: { ..., spin: { pivot: GEAR_B, axis: X, angle: -gear * 1.36 || 1e-6 } },
+  ```
+- **Why wrong:** `gear` wraps modulo `TAU`, and `gearB` multiplies that wrapped angle by the non-integer ratio `1.36`.
+- **Concrete failure:** A single 2600 ms feed advances `gear` by `15.6 rad` (~2.48 turns), wrapping twice. At each wrap, `-gear * 1.36` jumps by `0.36 * 360° = 129.6°` (a visible `14.4°` backward / `57.6°` forward snap on the 5-spoke gear).
+- **Minimal fix:** Track `gearB` independently:
+  ```ts
+  let gearB = 0
+  ...
+  gearB = (gearB - step * .006 * 1.36 * props.feedDir) % TAU
+  ...
+  gearB: { ..., spin: { pivot: GEAR_B, axis: Y, angle: gearB || 1e-6 } },
+  ```
+
+---
+
+### 4. Medium — Toggling `sway` prop while idle does not update `LHoloAms` (`components/LHoloAms.vue`)
+- **Code:**
+  ```ts
+  deps: () => [props.slots, props.drying, props.w, props.h],
+  ...
+  animating: () => props.sway || props.drying || props.slots.some(s => s.active || s.pending),
+  ```
+- **Why wrong:** `props.sway` affects both `animating()` and the camera `yaw` in `render()`, but is omitted from `deps`.
+- **Concrete failure:** When the AMS is idle (`!drying` and no `active`/`pending` slot), changing `props.sway` from `false` to `true` will not wake the render loop, and changing it from `true` to `false` while stopped will not reset the yaw.
+- **Minimal fix:** Add `props.sway` to `deps`:
+  ```ts
+  deps: () => [props.slots, props.drying, props.sway, props.w, props.h],
+  ```
+
+---
+
+### 5. Low — Heatsink corner tie-lines float outside the chamfered fins (`holo/thermal.ts`)
+- **Code:**
+  ```ts
+  for (let i = 0; i < 9; i++) m.tier(i % 4 === 0 ? T_STRUCT : T_DETAIL).chamferRect([-16, -14, sk + i * 3.2], X, Y, 32, 28, 3)
+  m.tier(T_HAIR)
+  for (const [x, y] of [[-16, -14], [16, -14], [16, 14], [-16, 14]]) m.line([x, y, sk], [x, y, sk + 8 * 3.2])
+  ```
+- **Why wrong:** Each fin is chamfered by `3 mm` at all four corners (unlike `ext` and `bed`, which inset their connecting lines by the chamfer size). The coordinates `[±16, ±14]` lie outside the chamfered boundary.
+- **Concrete failure:** The four vertical hairline struts float ~2.1 mm outside the corners of the heatsink fins instead of connecting them.
+- **Minimal fix:** Inset the vertical lines by the chamfer radius `3` along `y` (matching `bed`):
+  ```ts
+  for (const [x, y] of [[-16, -11], [16, -11], [16, 11], [-16, 11]]) m.line([x, y, sk], [x, y, sk + 8 * 3.2])
+  ```

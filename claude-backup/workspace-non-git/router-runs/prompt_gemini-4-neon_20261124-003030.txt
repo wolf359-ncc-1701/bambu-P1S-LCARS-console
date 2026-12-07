@@ -1,0 +1,39 @@
+### Critique of Your Draft Mapping
+
+Your mapping has a split personality: it mixes **Industrial Replicator** (fabrication) with **Bridge/Propulsion** (warp core, warp factors, thrusters, ship MSD). A 3D printer does not fly through space—it melts matter onto a plate inside a box. Mixing propulsion into it makes the metaphor feel like a theme-park skin rather than a real piece of Starfleet hardware. **Commit 100% to a Cargo Bay Industrial Replicator / Matter Synthesis Plant.**
+
+*   **Kill MSD decks for layers:** This is your weakest link and slips into reskinning. Lighting up decks of a starship cross-section bottom-to-top reads like a ship flooding or booting power, not an object being built. Replace it with an actual **Materialization Chamber** showing horizontal build strata.
+*   **Kill thrusters for XY jog:** Thrusters push a hull through open space; XY jog moves a printhead over a fixed bed. Use **Emitter Alignment** (XY) and **Pad Elevation** (Z).
+*   **Reframe the warp core:** Keep the iconic pulsing vertical column—it is unbeatable at 640×360—but call it a **Thermal Plasma Conduit** feeding the replicator emitter, not the ship’s main warp core.
+*   **Drop warp factors for speed:** Cute, but mixes helm controls back into fabrication. Use **Synthesis Throughput** (four ascending power steps/chevrons).
+*   **Rename "dehydration cycle":** That sounds like making beef jerky. Call it a **Thermal Desiccation Purge**.
+*   **Keep intact:** Replication Pad, Matter Silos, Alert Conditions (Yellow/Red), Library Computer, Level-1 Diagnostic, and Subspace vs. Local ODN. Those are dead-on.
+
+---
+
+### Tab Redesigns (640×360 Landscape)
+
+#### HOME — `SYNTH-401`
+**Analogy:** Active Replication Bay. Replace ship MSD decks with a **Materialization Chamber**; keep the vertical column silhouette as a **Thermal Plasma Conduit** (hotend) feeding the **Replication Pad** (bed). Speed becomes **Synthesis Throughput** (four ascending power steps).
+
+**Signature Element:** A left-to-right **Thermal-to-Build Schematic** built for 640×360. Left: a vertical segmented column pulsing upward faster as nozzle temp rises, locking solid at target. An LCARS elbow pipes it rightward into a rectangular chamber silhouette where thin horizontal strata light bottom-to-top (exact layer progress) above a glowing orange floor (bed temp). The outer frame shifts yellow/red on pause or HMS fault. Non-Trekkies immediately see heat flowing into a chamber building upward.
+
+#### CONTROL — `ENG-247`
+**Analogy:** **Emitter Vectoring & Environmental Control**. Drop thrusters—map XY to **Emitter Alignment**, Z to **Pad Elevation**, and part/aux/chamber fans to **Coolant Louvers**.
+
+**Signature Element:** A three-zone horizontal console. Left: a rounded crosshair grid with concentric step rings (1mm/10mm jogs) and a glowing emitter dot; tapping pulses a target-lock ripple. Center: a vertical slotted rail with a thick horizontal platform bar sliding physically up/down to reflect Z-height. Right: three stacked louver bars whose scrolling diagonal hatches accelerate directly with each fan’s PWM percentage, beside a four-chevron throttle for print speed. Zero labels needed: crosshairs steer XY, the elevator shifts Z, and moving slats blow air.
+
+#### AMS — `MATR-314`
+**Analogy:** **Matter Silos & Feed Manifold**. Replace "dehydration cycle" with **Thermal Desiccation Purge**, and frame RFID spool sensing as **Molecular Signature Lock**.
+
+**Signature Element:** A **Four-Silo Multiplexer** spanning the wide frame. Four tall pill-shaped canisters display each spool’s real filament hex color, filled proportionally to remaining stock. Sweeping LCARS elbow conduits curve from all four bases into a single horizontal pipe exiting right. The active slot illuminates with animated dash-packets streaming toward the emitter (reversing during unload). During drying, rising heat-shimmer chevrons animate across the pods while a blue humidity bar drains downward. Anyone instantly reads four colored tanks feeding one nozzle.
+
+#### FILES — `LIB-470`
+**Analogy:** **Replicator Pattern Library**. Treat print jobs as **Molecular Pattern Matrices** queued in a **Pattern Buffer**, honoring LCARS’s literal Library Computer heritage.
+
+**Signature Element:** A widescreen **Split Pattern Inspector**. Left 45%: stacked pill-tabs embedding a proportional width bar (longer bar = longer print) and colored filament pips matching required AMS slots. Right 55%: the selected job renders its preview silhouette in high-contrast amber/cyan wireframe inside a targeting reticle, flanked by a curved arc gauge encoding filament mass. Triggering a print sweeps a glowing horizontal scanline down the model before jumping to `SYNTH-401`. Non-Trekkies immediately grasp: pick shape, compare duration, verify colors.
+
+#### SETTINGS — `DIAG-501`
+**Analogy:** **Diagnostic Bus & Subspace Telemetry**. Keep **Level-1 Diagnostic** (calibration), **Core OS Revision** (firmware), **Subspace Relay vs. Local ODN** (cloud/LAN), and **Alert Log** (HMS).
+
+**Signature Element:** A horizontal **Diagnostic Circuit Bus** paired with a **Comms Oscilloscope**. Left 65%: four rounded nodes (*Resonance, Bed Mesh, Motor Noise, Flow*) wired in series; running calibration sends a live pulse sequentially through each node, flipping amber outlines to solid teal upon pass, or pulsing red on HMS faults. Right 35%: a telemetry tile toggling between outward-radiating wave arcs (Cloud/Subspace) and a closed shielded loop (LAN-only). Universally legible: sequential health checks plus online/local link status.

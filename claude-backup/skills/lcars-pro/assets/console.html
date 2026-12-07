@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LCARS Console</title>
+<link href="fonts/fonts.css" rel="stylesheet">
+<style>
+  :root {
+    --g0:#000; --g1:#1E2229; --g2:#2F3749; --g3:#52596E; --g4:#6D748C; --g5:#9EA5BA; --g6:#DFE1E8;
+    --c0:#002241; --c1:#1C3C55; --c2:#2A7193; --c3:#37A6D1; --c4:#67CAF0; --c5:#93E1FF;
+    --o1:#EF1D10; --o2:#E7442A; --o3:#FF6753; --o4:#FF977B; --o5:#FCC59D; --o6:#FAE3C7;
+  }
+  html, body { height: 100%; margin: 0; background: #000; overflow: hidden; }
+  .lcars-stage { display: block; font-family: Antonio, "Arial Narrow", Helvetica, sans-serif; text-transform: uppercase; user-select: none; }
+  text { font-family: inherit; }
+  .btn { cursor: pointer; outline: none; }
+  .btn:hover { filter: brightness(1.35) saturate(.9); }
+  .btn:active { filter: brightness(.8) saturate(.8); }
+  .btn:focus-visible rect { stroke: var(--c5); stroke-width: 2; }
+  .flick { animation: lcB2 .7s linear 1; }
+  .lt { animation: lt var(--d, 2s) steps(1) infinite; }
+  @keyframes lt { 0%{opacity:1} 34%{opacity:.35} 58%{opacity:.08} 76%{opacity:1} }
+  .pulse { animation: pulse 3.3s steps(5) infinite alternate; }
+  @keyframes pulse { from{opacity:.25} to{opacity:.95} }
+  .spin { animation: spin 137s steps(274) infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .hidden { display: none; }
+  /* MSD: system state is an attribute; colour follows */
+  [data-sys=off] { opacity: .16; }
+  [data-sys=standby] { opacity: .45; }
+  [data-sys=caution] { color: var(--o4) !important; }
+  [data-sys=alert] { color: var(--o2) !important; animation: lcBlinkLoop 1.6s steps(2) infinite; }
+  /* Red alert */
+  /* Red alert: scale waves, not blinking. Scoped to [data-alert] so the loops do not run (and
+     cost style work every frame) while the alert layer is hidden. */
+  [data-alert] .aBar { animation: aBar 2s ease-out infinite; animation-delay: var(--ad); transform-box: fill-box; transform-origin: center; }
+  @keyframes aBar { 0% { transform: scale(.7, .7) } 37%, 42% { transform: scale(2, 1) } 70%, 100% { transform: scale(.7, .7) } }
+  [data-alert] .aCore { animation: aCore 2s ease-out infinite; animation-delay: var(--ad); }
+  @keyframes aCore { 0% { opacity: .55 } 37%, 42% { opacity: 1 } 70%, 100% { opacity: .55 } }
+  [data-alert] .aRung { animation: aRung 2s ease-in-out infinite; animation-delay: var(--ad); transform-box: fill-box; transform-origin: center; }
+  @keyframes aRung { 0% { transform: scale(.85, .7) } 15%, 30% { transform: scale(1.05, 1) } 60%, 100% { transform: scale(.85, .7) } }
+  [data-alert] .aRungCore { animation: aRungCore 2s ease-in-out infinite; animation-delay: var(--ad); transform-box: fill-box; transform-origin: center; }
+  @keyframes aRungCore { 0% { transform: scaleY(.4) } 15%, 30% { transform: scaleY(1) } 60%, 100% { transform: scaleY(.4) } }
+  [data-alert] .aEmblem { animation: aEmblem 2s ease-in-out infinite; }
+  @keyframes aEmblem { 5% { opacity: .75 } 40% { opacity: 1 } }
+  /* The rest of the system answers: the alert pill blinks, nav buttons pulse, the hull outline breathes */
+  [data-alert] .aPill { animation: aPill 2s steps(1) infinite; }
+  @keyframes aPill { 0%, 9%, 16%, 39%, 46%, 100% { opacity: 1 } 10%, 15%, 40%, 45% { opacity: .2 } }
+  [data-alert] .aNav { animation: aNav 1.3s ease-in-out infinite; }
+  /* A tab blinks from the moment its module is requested until its intro has finished */
+  .navPending { animation: navPending .5s steps(1) infinite !important; }
+  @keyframes navPending { 0% { opacity: 1 } 50% { opacity: .25 } }
+  @keyframes aNav { 50% { opacity: .45 } }
+  [data-alert] [data-part-halo] { animation: aHalo 4.7s ease-in-out infinite; }
+  @keyframes aHalo { 0%, 100% { opacity: .78 } 50% { opacity: 1 } }
+  .loaderBar { animation: loaderBar .9s ease-in-out infinite alternate; animation-delay: var(--ad); }
+  @keyframes loaderBar { from { opacity: .25 } to { opacity: 1 } }
+</style>
+</head>
+<body>
+<script src="lcars-kit.js"></script>
+<script src="lcars-ships.js"></script>
+<script src="lcars-core.js"></script>
+<script src="lcars-motion.js"></script>
+<script src="lcars-sounds.js"></script>
+<script>
+/* Real content lives here. Everything else on screen is texture from the filler generator. */
+const CONFIG = {
+  ship: { prefix: 'U.S.S.', name: 'Meridian', registry: 'NCC-80419', class: 'Pathfinder Class' },
+  system: 'MERIDIAN.DS',
+  /* One version source: the loader card and the bottom-frame build label both read it. */
+  version: '1.3.4', buildDate: '2026.Nov.23', newest: 'Review Backlog Cleared',
+  get build() { return `Build: ${this.buildDate} • v${this.version}`; },
+  /* Each metric belongs to a system, so its block changes colour with that system. */
+  metrics: [
+    { label: 'Warp Core Output', value: '64%', sys: 'warpCore' },
+    { label: 'EPS Main Bus', value: '401 GW', sys: 'eps' },
+    { label: 'Coolant Delta', value: '12.4 K', sys: 'nacelleS' },
+    { label: 'Shield Grid', value: '5%', sys: 'shields' },
+    { label: 'Structural Field', value: '5 / 5', sys: 'sif' },
+  ],
+  auto: { idle: 120, level: 'normal' },
+};
+window.CONSOLE = { CONFIG };
+</script>
+<script src="console-modules/home.js"></script>
+<script src="console-modules/propulsion.js"></script>
+<script src="console-modules/fleet.js"></script>
+<script src="console-modules/cartography.js"></script>
+<script src="console-modules/map.js"></script>
+<script src="console-modules/pages.js"></script>
+<script src="console-modules/events.js"></script>
+<script>
+(function () {
+const { R, el, g, block, pill, text, elbow, rrect, lights, gaugeV, gaugeH, trackBar, FMT, audio } = LCARS;
+const { core } = LCARS;
+const shipName = `${CONFIG.ship.prefix} ${CONFIG.ship.name} • ${CONFIG.ship.registry}`;
+
+const svg = LCARS.stage(1920, 1080);
+const defs = el('defs', null, svg);
+function grad(id, a, b) { const lg = el('linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 }, defs); el('stop', { offset: 0, 'stop-color': a }, lg); el('stop', { offset: 1, 'stop-color': b }, lg); }
+grad('frameA', '#454c60', '#6D748C'); grad('frameB', '#2F3749', '#555c72'); grad('frameAb', '#6D748C', '#454c60'); grad('frameBb', '#555c72', '#2F3749');
+const glow = el('radialGradient', { id: 'coreGlow' }, defs);
+[[0, '#FFD9C4', 1], [.25, '#FF6753', .85], [.6, '#E7442A', .22], [1, '#E7442A', 0]].forEach(([o, c, a]) => el('stop', { offset: o, 'stop-color': c, 'stop-opacity': a }, glow));
+
+const ROW = 38.4, RH = 31, Y0 = 168, rowY = (i) => Y0 + i * ROW;
+const STYLES = [
+  ['var(--g1)', 'var(--g5)'], ['var(--g1)', 'var(--g5)'], ['var(--g2)', 'var(--g5)'], ['var(--g2)', 'var(--g5)'], ['var(--g3)', 'var(--g5)'],
+  ['var(--g3)', 'var(--g5)'], ['var(--g4)', '#000'], ['var(--g4)', '#000'], ['var(--c1)', 'var(--c4)'], ['var(--c0)', 'var(--c3)'],   /* no bright cyan on the rails: they stay quiet so the hero leads */
+];
+const HOT = [['var(--o4)', '#000'], ['var(--o3)', '#000']];
+const ALERT_HOT = [['var(--o2)', '#000'], ['var(--o3)', '#000']];
+const paint = (b, s) => { if (b.rect) b.rect.setAttribute('fill', s[0]); if (b.label) b.label.setAttribute('fill', s[1]); };
+const SYS_STYLE = { off: ['var(--g1)', 'var(--g4)'], standby: ['var(--g2)', 'var(--g6)'], nominal: ['var(--c1)', 'var(--c4)'], caution: ['var(--o4)', '#000'], alert: ['var(--o2)', '#000'] };
+
+/* ---------- the ship's systems: shared by every module ---------- */
+const sys = core.systems([
+  { id: 'deuterium' }, { id: 'antimatter' }, { id: 'dilithium' },
+  { id: 'warpCore', deps: ['deuterium', 'antimatter', 'dilithium'] },
+  { id: 'impulse', deps: ['deuterium'] },
+  { id: 'nacelleP', deps: ['warpCore'] }, { id: 'nacelleS', deps: ['warpCore'] },
+  { id: 'eps', deps: ['warpCore'] },
+  { id: 'sif', deps: ['eps'] }, { id: 'shields', deps: ['eps'], normal: 'standby' }, { id: 'phasers', deps: ['eps'], normal: 'standby' },
+  { id: 'deflector', deps: ['eps'] }, { id: 'sensors', deps: ['eps'] }, { id: 'lifeSupport', deps: ['eps'] }, { id: 'computer', deps: ['eps'] },
+  { id: 'bridge', deps: ['computer', 'lifeSupport'] },
+]);
+sys.nodes.forEach((n) => { if (n.normal) n.own = n.normal; }); sys.refresh();
+
+/* ---------- world: three pages side by side ---------- */
+/* The world is clipped to the 16:9 stage, so side pages never leak into letterbox margins. */
+const stageClip = el('clipPath', { id: 'stageClip' }, defs); const clipRect = el('rect', { x: 0, y: 0, width: 1920, height: 1080 }, stageClip);
+const viewport = g(svg, { 'clip-path': 'url(#stageClip)' });
+const world = g(viewport, { class: 'lc-world' });
+const mainPage = g(world, { id: 'page-main' });
+/* Side pages are 960 wide and sit flush against the main page. */
+const leftPage = g(world, { id: 'page-left', transform: 'translate(-960 0)' });
+const rightPage = g(world, { id: 'page-right', transform: 'translate(1920 0)' });
+/* Side pages sit beneath the main page, so the main page always wins where they meet. */
+world.appendChild(mainPage);
+
+/* ========== shell: frame ========== */
+const frame = g(mainPage, { id: 'frame' });
+const topFrame = g(frame), botFrame = g(frame), botBars = g(frame);
+el('path', { d: elbow({ x: 25, y: 24, w: 192, h: 136, bar: 34, stem: 86, corner: 'tr' }), fill: 'url(#frameA)' }, topFrame);
+el('path', { d: elbow({ x: 231, y: 24, w: 1239, h: 136, bar: 34, stem: 182, corner: 'tl' }), fill: 'url(#frameB)' }, topFrame);
+el('rect', { x: 197, y: 138, width: 11, height: 12, fill: '#000' }, topFrame);
+el('rect', { x: 392, y: 138, width: 12, height: 12, fill: '#000' }, topFrame);
+text(topFrame, 245, 150, CONFIG.system, { fill: 'var(--g5)', size: 26, weight: 300, ls: '.04em' });
+el('rect', { x: 1496, y: 24, width: 400, height: 34, fill: 'var(--g1)' }, topFrame);
+el('rect', { x: 1592, y: 31, width: 293, height: 20, fill: '#000' }, topFrame);
+const topLights = lights(topFrame, 1605, 41, 18, { fill: 'var(--g6)', pitch: 12 });
+const title = text(topFrame, 1896, 100, '', { anchor: 'end', fill: 'var(--o4)', size: 34, weight: 300, ls: '.01em' });
+
+/* Warm header used by modules in 'header' frame mode */
+const warmHead = g(frame, { style: 'display:none' });
+el('rect', { x: 25, y: 24, width: 85, height: 34, fill: 'var(--o2)', opacity: .8 }, warmHead);
+el('rect', { x: 131, y: 24, width: 1365, height: 34, rx: 3, fill: 'var(--o2)', opacity: .8 }, warmHead);
+el('rect', { x: 131, y: 66, width: 1365, height: 4, fill: 'var(--o2)', opacity: .7 }, warmHead);
+const warmTitle = text(warmHead, 1838, 74, '', { anchor: 'end', fill: 'var(--o4)', size: 60, weight: 300 });
+el('rect', { x: 1860, y: 24, width: 36, height: 50, rx: 3, fill: 'var(--o2)', opacity: .8 }, warmHead);
+
+const stubA = (h) => elbow({ x: 25, y: 858, w: 192, h, bar: 25, stem: 86, corner: 'br' }), stubB = (h) => elbow({ x: 231, y: 858, w: 567, h, bar: 25, stem: 182, corner: 'bl' });
+const elbA = el('path', { d: stubA(197), fill: 'url(#frameAb)' }, botFrame);
+const elbB = el('path', { d: stubB(197), fill: 'url(#frameBb)' }, botFrame);
+el('rect', { x: 810, y: 1030, width: 300, height: 25, fill: 'var(--g2)' }, botBars);
+el('rect', { x: 1122, y: 1030, width: 364, height: 25, fill: 'var(--g1)' }, botBars);
+el('rect', { x: 1496, y: 1030, width: 400, height: 25, fill: 'var(--g1)' }, botBars);
+el('rect', { x: 1592, y: 1034, width: 293, height: 17, fill: '#000' }, botBars);
+const botLights = lights(botBars, 1604, 1042, 18, { fill: 'var(--g6)', pitch: 12 });
+text(botFrame, 146, 877, 'Dimmer', { fill: '#000', size: 15, weight: 500 });
+el('rect', { x: 197, y: 865, width: 11, height: 12, fill: '#000' }, botFrame);
+text(botFrame, 245, 877, CONFIG.build, { fill: '#000', size: 15, weight: 500 });
+el('rect', { x: 392, y: 865, width: 12, height: 12, fill: '#000' }, botFrame);
+const subtitle = text(frame, 1896, 945, shipName, { anchor: 'end', fill: 'var(--g4)', size: 36, weight: 300 });
+
+/* Instruments */
+const instr = g(frame), instrR = g(frame);
+block(instr, 497, 954, 85, 24, { fill: 'var(--g4)', label: FMT.pair(), size: 14 });
+el('rect', { x: 592, y: 954, width: 14, height: 24, fill: 'var(--c2)' }, instr);
+const ga = gaugeH(instr, 621, 952, 490, { label: 'Gamma' });
+block(instr, 497, 986, 85, 24, { fill: 'var(--g2)', label: 'Scr. Left', size: 14, color: 'var(--g5)', btn: true, id: 'pageLeft' });
+el('rect', { x: 592, y: 986, width: 14, height: 24, fill: 'var(--g3)' }, instr);
+const gb = gaugeH(instr, 621, 984, 490, { label: 'Theta', fill: 'var(--o2)' });
+const t1 = trackBar(instrR, 1173, 952, 560, { col: 'var(--g3)' });
+const t2 = trackBar(instrR, 1173, 984, 560, { col: 'var(--g2)' });
+[0, 22, 44].forEach((d, i) => el('rect', { x: 1740 + d, y: 992, width: 14, height: 14, fill: ['var(--c2)', 'var(--c1)', 'var(--c2)'][i] }, instrR));
+el('rect', { x: 1726, y: 960, width: 14, height: 14, fill: 'var(--c2)' }, instrR);
+block(instrR, 1810, 952, 86, 26, { fill: 'var(--g4)', label: FMT.pair(), size: 14 });
+block(instrR, 1810, 984, 86, 26, { fill: 'var(--g2)', label: 'Scr. Right', size: 14, color: 'var(--g5)', btn: true, id: 'pageRight' });
+
+/* Pills */
+pill(frame, 25, 76, 85, 27, { fill: 'var(--g2)', label: 'Zoom', color: 'var(--g5)', size: 13, btn: true, id: 'zoom', align: 'end' });
+const pillBottom = g(frame);
+pill(pillBottom, 25, 890, 85, 27, { fill: 'var(--c0)', label: '• Settings', color: 'var(--c3)', size: 13, btn: true, id: 'pageRight' });
+const autoPill = pill(pillBottom, 25, 928, 85, 27, { fill: 'var(--g2)', stroke: 'var(--g4)', sw: 1.5, label: 'Auto•Idle', color: 'var(--g6)', size: 13, btn: true, id: 'auto' });
+const autoSkip = g(pillBottom, { class: 'blk btn', 'data-id': 'autoSkip', role: 'button', tabindex: 0, 'aria-label': 'Start autopilot now' });
+el('rect', { x: 29, y: 935, width: 12, height: 13, rx: 2, fill: 'var(--g4)' }, autoSkip);
+const redPill = pill(frame, 25, 981, 85, 27, { fill: 'var(--o2)', label: 'Red Alert', color: '#000', size: 13, btn: true, id: 'alert' });
+redPill.classList.add('aPill');
+
+/* ---------- shell: left instrument column and the persistent data column ---------- */
+const left = g(mainPage);
+block(left, 25, 168, 85, RH, { fill: 'var(--g2)', label: FMT.pair(), color: 'var(--g4)', size: 19 });
+const gv1 = gaugeV(left, 25, 242, 186, { value: .78 });
+const hotLabel = block(left, 25, 513, 85, RH, { fill: 'var(--o2)', label: FMT.pair(), size: 19, color: '#000' });
+const gv2 = gaugeV(left, 25, 587, 186, { value: .62 });
+
+const col1 = [];
+const col1Layer = g(mainPage);
+/* Coral accents on the rails stay rare (about one pill in thirty): a blind review marked down a version with one in ten, because warm colour must remain a focal signal */
+const dress = () => (R.chance(.03) ? R.pick(HOT) : R.pick(STYLES));
+for (let i = 0; i < 18; i++) { if ([2, 3, 15, 16].includes(i)) continue; const b = block(col1Layer, 131, rowY(i), 86, RH, { label: FMT.pair(), size: 19 }); paint(b, dress()); b.row = i; col1.push(b); }
+const audioBtn = col1.find((b) => b.row === 17); audioBtn.remove(); col1.splice(col1.indexOf(audioBtn), 1);
+const audioBlk = block(col1Layer, 131, rowY(17), 86, RH, { fill: 'var(--g4)', label: 'Audio•Off', size: 17, btn: true, id: 'audio', color: '#000', dot: 'var(--o1)' });
+
+/* Right column: data on top, navigation below */
+/* Navigation takes one row per module, up to 14 (rows 4..17). With 7 modules or fewer it starts at row 11 as before;
+   with more it grows upward and the decorative data rows above it give way. */
+const NAV_N = Math.min((window.CONSOLE_MODULES || []).length, 14), NAV_Y0 = Math.min(11, 18 - NAV_N);
+const rightCol = g(mainPage), rightFill = [];
+for (const i of (NAV_Y0 === 11 ? [0, 1, 2, 5, 7, 8, 9] : [0, 1, 2, 4, 5, 6, 7, 8, 9, 10].filter((r) => r < NAV_Y0))) { const b = block(rightCol, 1810, rowY(i), 86, RH, { label: i % 2 ? `NCC-${R.int(1000, 9999)}` : FMT.pair(), size: 18, dot: i % 2 === 1 }); paint(b, dress()); rightFill.push(b); }
+
+/* Content layer for modules, under the shell columns */
+/* Modules draw into their own composited layer, so their motion never repaints the shell. */
+const content = core.layer(mainPage); content.id = 'content';
+mainPage.insertBefore(content.foreignObject, col1Layer);
+
+/* ---------- red alert: the layout makes room for it ---------- */
+/* Bars: two mirrored rows that taper outward. Each bar scales about its own centre on a 2 s
+   loop, and each one starts 25 ms after its inner neighbour, so the row reads as a wave
+   travelling out from the emblem rather than as blinking. */
+const alertLayer = g(mainPage, { style: 'display:none' });
+const CY = 985;
+for (const side of [-1, 1]) for (let k = 0; k < 40; k++) {
+  const f = k / 39, w = 3.9 - f * 1.6, h = 44 - f * 12, x = 960 + side * (120 + k * 20.6) - w / 2;
+  const bar = g(alertLayer, { class: 'aBar', style: `--ad:${(k * .025).toFixed(3)}s` });
+  el('rect', { x, y: CY - h / 2, width: w, height: h, rx: w / 2, fill: '#FF1A00' }, bar);
+  el('rect', { x: x + w * .32, y: CY - h / 2 + 4, width: w * .36, height: h - 8, rx: w * .18, fill: '#FF9A2A', class: 'aCore', style: `--ad:${(k * .025).toFixed(3)}s` }, bar);
+}
+/* Emblem, the canonical LCARS alert: two red wings above and below a black label band. Each wing
+   is a chevron on the side facing the label and a convex arc on the far side, ending in side tips.
+   A black channel runs through both wings and the rung stacks continue inside it, away from the
+   label. End tabs sit on the band's ends. The lettering is a heavy extended face, drawn as stroke
+   glyphs because no condensed console font can give that width. */
+/* The frame opens around the emblem: a black backing behind it, under the bar rows. */
+alertLayer.insertBefore(el('rect', { x: 806, y: CY - 150, width: 308, height: 1080 - CY + 150, fill: '#000' }), alertLayer.firstChild);
+const emb = g(alertLayer, { class: 'aEmblem', role: 'button', tabindex: 0, 'data-id': 'alert', 'aria-label': 'Cancel red alert', style: 'cursor:pointer' });
+const X = (v) => 960 + v;
+for (const s of [-1, 1]) {
+  const Y = (v) => CY + s * v;
+  const sw = s < 0 ? 1 : 0;
+  /* the wing, open where the channel leaves it */
+  el('path', { d: `M${X(-87)} ${Y(50)}C${X(-82)} ${Y(66)} ${X(-70)} ${Y(77)} ${X(-52)} ${Y(77)}H${X(-42)}V${Y(36)}A5 5 0 0 ${sw} ${X(-37)} ${Y(31)}H${X(37)}A5 5 0 0 ${sw} ${X(42)} ${Y(36)}V${Y(77)}H${X(52)}C${X(70)} ${Y(77)} ${X(82)} ${Y(66)} ${X(87)} ${Y(50)}L${X(63)} ${Y(27)}H${X(-63)}Z`, fill: '#F21400' }, emb);
+  /* rung stack: brightest at the wing, fading away from the label */
+  for (let i = 0; i < 9; i++) {
+    const y = Y(43 + i * 11) - 2, op = [1, 1, 1, .92, .8, .65, .5, .36, .24][i];
+    const r = g(emb, { class: 'aRung', style: `--ad:${(i * .054).toFixed(3)}s;opacity:${op}` });
+    el('rect', { x: X(-33), y, width: 66, height: 4, rx: 2, fill: '#FF2200' }, r);
+    el('rect', { x: X(-25), y: y + 1.2, width: 50, height: 1.6, rx: .8, fill: '#FFA040', class: 'aRungCore', style: `--ad:${(i * .054).toFixed(3)}s` }, r);
+  }
+}
+/* end tabs, rounded only on their outer corners */
+el('path', { d: `M${X(-74)} ${CY - 17.5}V${CY + 17.5}H${X(-100)}Q${X(-105)} ${CY + 17.5} ${X(-105)} ${CY + 12.5}V${CY - 12.5}Q${X(-105)} ${CY - 17.5} ${X(-100)} ${CY - 17.5}Z`, fill: '#F21400' }, emb);
+el('path', { d: `M${X(74)} ${CY - 17.5}V${CY + 17.5}H${X(100)}Q${X(105)} ${CY + 17.5} ${X(105)} ${CY + 12.5}V${CY - 12.5}Q${X(105)} ${CY - 17.5} ${X(100)} ${CY - 17.5}Z`, fill: '#F21400' }, emb);
+/* Extended stroke lettering: each glyph is a centre-line path in a w x h box. */
+function glyphs(parent, str, cx, top, h, w, gap, sw, fill) {
+  const r = h * .28, q = sw / 2, G = {
+    A: (W) => `M${q} ${h - q}L${W * .36} ${q}H${W * .64}L${W - q} ${h - q}M${W * .2} ${h * .64}H${W * .8}`,
+    L: (W) => `M${q} 0V${h - q}H${W}`,
+    E: (W) => `M${W} ${q}H${q}V${h - q}H${W}M${q} ${h / 2}H${W * .86}`,
+    R: (W) => `M${q} ${h}V${q}H${W - r}Q${W - q} ${q} ${W - q} ${r}V${h / 2 - r + q}Q${W - q} ${h / 2} ${W - r} ${h / 2}H${q}M${W * .52} ${h / 2}L${W - q} ${h}`,
+    T: (W) => `M0 ${q}H${W}M${W / 2} ${q}V${h}`,
+    C: (W) => `M${W} ${q}H${r}Q${q} ${q} ${q} ${r}V${h - r}Q${q} ${h - q} ${r} ${h - q}H${W}`,
+    O: (W) => `M${r} ${q}H${W - r}Q${W - q} ${q} ${W - q} ${r}V${h - r}Q${W - q} ${h - q} ${W - r} ${h - q}H${r}Q${q} ${h - q} ${q} ${h - r}V${r}Q${q} ${q} ${r} ${q}Z`,
+    N: (W) => `M${q} ${h}V${q}L${W - q} ${h - q}V0`,
+    D: (W) => `M${q} ${q}H${W - r}Q${W - q} ${q} ${W - q} ${r}V${h - r}Q${W - q} ${h - q} ${W - r} ${h - q}H${q}Z`,
+    I: () => `M${q} 0V${h}`,
+    ':': () => `M${q} ${h * .18}v${sw * 1.5}M${q} ${h * .82 - sw * 1.5}v${sw * 1.5}`,
+    ' ': () => '',
+  };
+  const width = (c) => (c === 'I' ? sw : c === ':' ? sw * 1.5 : c === ' ' ? w * .45 : w);
+  const total = [...str].reduce((a, c) => a + width(c), 0) + gap * (str.length - 1);
+  let x = cx - total / 2, d = '';
+  for (const c of str) { const W = width(c), path = G[c](W); if (path) d += path.replace(/([ML])(-?[\d.]+) (-?[\d.]+)/g, (m, k, a, b) => `${k}${(+a + x).toFixed(2)} ${(+b + top).toFixed(2)}`).replace(/([HQ])(-?[\d.]+)(?: (-?[\d.]+) (-?[\d.]+) (-?[\d.]+))?/g, (m, k, a, b, c2, d2) => (k === 'H' ? `H${(+a + x).toFixed(2)}` : `Q${(+a + x).toFixed(2)} ${(+b + top).toFixed(2)} ${(+c2 + x).toFixed(2)} ${(+d2 + top).toFixed(2)}`)).replace(/V(-?[\d.]+)/g, (m, a) => `V${(+a + top).toFixed(2)}`); x += W + gap; }
+  return el('path', { d, fill: 'none', stroke: fill, 'stroke-width': sw, 'stroke-linejoin': 'round' }, parent);
+}
+glyphs(emb, 'ALERT', 960, CY - 15, 20, 21.5, 4.2, 4.4, '#FF9A7A');
+glyphs(emb, 'CONDITION: RED', 960, CY + 10.5, 7, 9.2, 2, 1.3, '#FFBFA3');
+
+/* ---------- loader: a boot card that waits for what the UI needs ---------- */
+/* It stays until fonts are loaded and a minimum time has passed, offers the audio choice up
+   front (browsers only allow sound after a gesture), and shows the build and what is new. */
+const loader = g(svg, { class: 'lc-loader' });
+const LX = 610, LY = 365, LW = 700, LH = 350, LOAD_W = 540;
+el('rect', { x: 0, y: 0, width: 1920, height: 1080, fill: '#000' }, loader);
+const lf = g(loader);
+/* A compact hardware bezel: a chamfered outer frame, a hairline inner frame, heavy rail segments, a notched tab, dot clusters,
+   micro glyphs and a progress track set into the bottom rail. Everything is a stroke or a flat fill of one weight class. */
+const cham = (ins, c) => `M${LX + ins} ${LY + ins + c}L${LX + ins + c} ${LY + ins}H${LX + LW - ins - 24}A24 24 0 0 1 ${LX + LW - ins} ${LY + ins + 24}V${LY + LH - ins - 24}A24 24 0 0 1 ${LX + LW - ins - 24} ${LY + LH - ins}H${LX + ins + 24}A24 24 0 0 1 ${LX + ins} ${LY + LH - ins - 24}Z`;
+el('path', { d: cham(0, 26), fill: 'none', stroke: 'var(--g4)', 'stroke-width': 2.4, 'stroke-linejoin': 'round' }, lf);
+el('path', { d: cham(9, 18), fill: 'none', stroke: 'var(--g2)', 'stroke-width': 1.2, opacity: .85 }, lf);
+el('path', { d: cham(16, 12), fill: 'none', stroke: 'var(--g1)', 'stroke-width': 1, opacity: .9 }, lf);
+[[190, 230, 'var(--g3)', LY], [330, 290, 'var(--g4)', LY + LH]].forEach(([x, w, c, y]) => el('rect', { x: LX + x, y: y - 4.5, width: w, height: 9, fill: c }, lf));
+[[430, 22, LY], [458, 8, LY], [100, 60, LY + LH], [172, 18, LY + LH]].forEach(([x, w, y]) => el('rect', { x: LX + x, y: y - 3, width: w, height: 6, fill: '#000' }, lf));
+el('rect', { x: LX + LW - 4, y: LY + 90, width: 8, height: 54, fill: 'var(--c2)' }, lf);
+el('rect', { x: LX + 192, y: LY + LH - 4.5, width: 8, height: 9, fill: 'var(--g5)' }, lf);
+/* The tab, with a cut corner, and dot clusters along the top rail */
+el('path', { d: `M${LX + 26} ${LY - 13}H${LX + 128}V${LY + 13}H${LX + 26}L${LX + 16} ${LY + 3}V${LY - 13}Z`, fill: 'var(--g4)' }, lf);
+el('rect', { x: LX + 24, y: LY - 8, width: 6, height: 6, fill: '#000' }, lf);
+text(lf, LX + 78, LY + 5, 'SYS•INIT', { anchor: 'middle', fill: '#000', size: 15, weight: 600 });
+lights(lf, LX + 150, LY, 12, { fill: 'var(--g5)', pitch: 11 });
+[0, 1, 2].forEach((i) => { el('rect', { x: LX + 520, y: LY - 5 + i * 5, width: 26, height: 1.6, fill: 'var(--g4)' }, lf); el('rect', { x: LX + 556, y: LY - 5 + i * 5, width: 26, height: 1.6, fill: 'var(--g4)' }, lf); });
+lights(lf, LX + 30, LY + LH, 7, { fill: 'var(--g4)', pitch: 11 });
+lights(lf, LX + LW - 150, LY + LH, 9, { fill: 'var(--g4)', pitch: 11 });
+/* Wordmark: a wide, heavy display line drawn twice. The lower copy is a thick light outline, the upper copy a solid light face with a
+   dark keyline, so each letter reads as a filled form inside a thin outer rim; the vessel name is bright, the system suffix slate. */
+const [tName, ...tRest] = CONFIG.system.split('.');
+const wordmark = (face) => {
+  const t = el('text', { x: 0, y: 0, transform: `translate(${LX + 38} ${LY + 104}) scale(1.32 1)`, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke', 'font-size': 92, 'font-weight': 700, 'letter-spacing': '.05em', fill: 'none', style: "font-family:'Teko','Antonio',sans-serif" }, lf);
+  const part = (str, ink, rim) => {
+    const s = document.createElementNS(LCARS.NS, 'tspan'); s.textContent = str;
+    if (face) { s.setAttribute('fill', ink); s.setAttribute('stroke', '#05080d'); s.setAttribute('stroke-width', 2.2); s.setAttribute('paint-order', 'stroke'); }
+    else { s.setAttribute('stroke', rim); s.setAttribute('stroke-width', 5.5); }
+    t.appendChild(s);
+  };
+  part(tName, '#CDD2DE', 'var(--g5)');
+  if (tRest.length) part('.' + tRest.join('.'), 'var(--g4)', 'var(--g3)');
+  t.fitWidth = 320; return t;
+};
+const bootRim = wordmark(false), bootTitle = wordmark(true);
+(document.fonts ? document.fonts.ready : Promise.resolve()).then(() => { LCARS.fit(bootRim); LCARS.fit(bootTitle); });   /* a long system name condenses to its room */
+const idText = text(lf, LX + LW - 40, LY + 54, `${CONFIG.ship.prefix} ${CONFIG.ship.name}`.toUpperCase(), { anchor: 'end', fill: 'var(--c3)', size: 24, weight: 500, ls: '.02em' });
+idText.fitWidth = 150;
+text(lf, LX + LW - 40, LY + 74, `${CONFIG.ship.registry} • ${CONFIG.ship.class}`.toUpperCase(), { anchor: 'end', fill: 'var(--g5)', size: 14, weight: 400, ls: '.04em' });
+el('rect', { x: LX + 38, y: LY + 126, width: LW - 76, height: 1.6, fill: 'var(--g2)' }, lf);
+for (let i = 0; i <= 62; i++) el('rect', { x: LX + 38 + i * ((LW - 76) / 62), y: LY + 126 - (i % 5 === 0 ? 8 : 4), width: 1, height: i % 5 === 0 ? 8 : 4, fill: 'var(--g3)', opacity: .8 }, lf);
+/* Audio choice; disable is the default, so it carries the quiet selected look */
+block(lf, LX + 38, LY + 150, 104, 38, { fill: 'var(--c1)', label: 'Audio', color: 'var(--c4)', size: 25 });
+el('rect', { x: LX + 32, y: LY + 150, width: 4, height: 38, fill: 'var(--c3)' }, lf);
+const mkBtn = (x, label, id) => { const G = g(lf, { class: 'blk btn', 'data-id': id, role: 'button', tabindex: 0, 'aria-label': `Audio ${label}` }); el('rect', { x, y: LY + 150, width: 100, height: 38, rx: 3, fill: '#000', stroke: 'var(--c3)', 'stroke-width': 2.4 }, G); G.label = text(G, x + 50, LY + 178, label, { anchor: 'middle', fill: 'var(--c3)', size: 25, weight: 500 }); return G; };
+mkBtn(LX + 152, 'Enable', 'boot:on'); const disableBtn = mkBtn(LX + 260, 'Disable', 'boot:off');
+disableBtn.firstChild.setAttribute('fill', 'var(--c1)');
+/* Status, LED strip and key legend */
+const stBox = g(lf);
+el('rect', { x: LX + 38, y: LY + 204, width: 112, height: 30, fill: 'none', stroke: 'var(--g4)', 'stroke-width': 2 }, stBox);
+const stText = text(stBox, LX + 48, LY + 225, 'Loading', { fill: 'var(--g5)', size: 17, weight: 400 });
+el('rect', { x: LX + 138, y: LY + 204, width: 12, height: 30, fill: 'var(--g4)' }, stBox);
+for (let i = 0; i < 10; i++) el('rect', { x: LX + 162 + i * 9, y: LY + 206, width: 5, height: 26, fill: i < 3 ? 'var(--o2)' : 'var(--g5)', class: 'loaderBar', style: `--ad:${(i * .1).toFixed(1)}s` }, lf);
+[['M', 'Key to toggle mute'], ['F', 'Key = fullscreen'], ['R', 'Key = red alert']].forEach(([k, t], i) => {
+  el('rect', { x: LX + 262, y: LY + 200 + i * 22, width: 22, height: 18, rx: 3, fill: 'var(--g3)' }, lf);
+  text(lf, LX + 273, LY + 214 + i * 22, k, { anchor: 'middle', fill: '#000', size: 14, weight: 600 });
+  text(lf, LX + 292, LY + 214 + i * 22, t, { fill: 'var(--g4)', size: 14, weight: 500 });
+});
+/* Build card with a cut corner */
+const bc = g(lf);
+el('path', { d: `M${LX + 440} ${LY + 166}L${LX + 456} ${LY + 150}H${LX + LW - 38}V${LY + 250}H${LX + 440}Z`, fill: 'none', stroke: 'var(--g2)', 'stroke-width': 1.4 }, bc);
+el('rect', { x: LX + 440, y: LY + 166, width: 8, height: 84, fill: 'var(--g3)' }, bc);
+text(bc, LX + LW - 50, LY + 180, `${CONFIG.buildDate} • v${CONFIG.version}`, { anchor: 'end', fill: 'var(--g5)', size: 21, weight: 500 });
+text(bc, LX + LW - 50, LY + 200, `${CONFIG.system.split('.')[0]} Build`, { anchor: 'end', fill: 'var(--c3)', size: 15, weight: 600 });
+el('rect', { x: LX + 458, y: LY + 214, width: 188, height: 24, rx: 3, fill: 'none', stroke: 'var(--o2)', 'stroke-width': 2 }, bc);
+text(bc, LX + 466, LY + 231, 'New', { fill: 'var(--o3)', size: 14, weight: 500 });
+/* The badge text is condensed to the room beside "New" so a long release note never runs into it. */
+const newT = text(bc, LX + 640, LY + 231, `:: ${CONFIG.newest}`, { anchor: 'end', fill: 'var(--o5)', size: 14, weight: 600 });
+newT.fitWidth = 128; (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => LCARS.fit(newT));
+/* Progress: a track set into the bottom rail, a thin second track and a scale */
+el('rect', { x: LX + 38, y: LY + 282, width: LOAD_W, height: 7, fill: 'var(--g1)' }, lf);
+const loadFill = el('rect', { x: LX + 38, y: LY + 282, width: 0, height: 7, fill: 'var(--c3)' }, lf);
+el('rect', { x: LX + 38, y: LY + 293, width: LOAD_W, height: 2, fill: 'var(--g2)' }, lf);
+for (let i = 0; i <= 27; i++) el('rect', { x: LX + 38 + i * (LOAD_W / 27), y: LY + 298, width: 1.1, height: i % 9 === 0 ? 7 : 4, fill: 'var(--g3)', opacity: .85 }, lf);
+const pctT = text(lf, LX + LW - 38, LY + 296, '00%', { anchor: 'end', fill: 'var(--g4)', size: 22, weight: 500 });
+text(lf, LX + LW - 38, LY + 326, `BLD ${CONFIG.buildDate.replace(/•.*/, '').trim()}`.toUpperCase(), { anchor: 'end', fill: 'var(--g3)', size: 11, weight: 500, ls: '.08em' });
+
+/* ========== shell behaviour ========== */
+let zoomed = false;
+/* Until the loader is left, keys and presses reach only the loader: a stray arrow key or a focused
+   background button must not zoom, page or open modules behind the black card. */
+let booted = false;
+const shell = {
+  boot(sc, go) {
+    /* Gates: fonts ready and a minimum dwell. Progress is time-driven up to 85%, then each gate
+       that completes moves it on. The card can only be left once everything is ready. */
+    const t0 = performance.now(), MIN = 3000;
+    let ready = false, entered = false, fontsOk = false, choice;
+    if (document.fonts) Promise.all([document.fonts.load('600 20px Antonio'), document.fonts.load('300 20px Antonio'), document.fonts.ready]).then(() => (fontsOk = true), () => (fontsOk = true)); else fontsOk = true;
+    const setPct = (p) => { loadFill.setAttribute('width', LOAD_W * p); pctT.textContent = `${String(Math.round(p * 100)).padStart(2, '0')}%`; };
+    /* The audio choice is applied the moment it is clicked (the click is the user gesture the
+       browser needs to start sound), and remembered if the card is not ready yet: the card
+       then enters by itself as soon as it is ready, keeping that choice. */
+    const choose = (on) => {
+      choice = on;
+      if (on !== audio.on) setAudio();
+      lf.querySelectorAll('[data-id^="boot:"]').forEach((b) => { const sel = b.getAttribute('data-id') === (on ? 'boot:on' : 'boot:off'); b.firstChild.setAttribute('fill', sel ? 'var(--c3)' : '#000'); b.label.setAttribute('fill', sel ? '#000' : 'var(--c3)'); });
+    };
+    const enter = (withAudio) => {
+      if (withAudio !== undefined) choose(withAudio);
+      if (!ready || entered) return;
+      entered = true; booted = true;
+      loader.style.transition = 'opacity .5s ease'; loader.style.opacity = 0;
+      setTimeout(() => loader.remove(), 520);
+      go();
+    };
+    const tick = () => {
+      if (entered) return;
+      const p = Math.min(1, (performance.now() - t0) / MIN) * .85 + (fontsOk ? .15 : 0);
+      if (!ready) setPct(Math.min(p, .99));
+      stText.textContent = ready ? 'Ready' : fontsOk ? 'Initializing' : 'Loading';
+      if (!ready && fontsOk && performance.now() - t0 >= MIN) { ready = true; setPct(1); core.flick(stBox, 3); LCARS.sfx && LCARS.sfx.play('ready'); setTimeout(() => enter(), choice === undefined ? 3200 : 600); }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    loader.addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); const id = b && b.getAttribute('data-id'); enter(id === 'boot:on' ? true : id === 'boot:off' ? false : undefined); });
+    addEventListener('keydown', (e) => { if (entered || !['Enter', ' '].includes(e.key)) return; const id = e.target.closest && e.target.closest('[data-id]')?.getAttribute('data-id'); enter(id === 'boot:on' ? true : id === 'boot:off' ? false : undefined); });
+    core.ambient.lights([...topLights.children, ...botLights.children], [13, 42]);
+    return 'manual';
+  },
+  module(m, state, info = {}) {
+    const header = m.frame === 'header';
+    topFrame.style.display = header ? 'none' : '';
+    warmHead.style.display = header ? '' : 'none';
+    const tt = header ? warmTitle : title;
+    if (info.beat) {
+      /* While the opening beat runs the title reads LOADING MODULE, then the real title flickers in. */
+      let h = 0; for (const ch of m.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+      tt.textContent = `LOADING MODULE . ${String(m.label).toUpperCase()} . ${String(10000 + (h + Date.now() % 7919) % 89999)}`; tt.style.fill = 'var(--g5)';
+      info.sc.after(info.beat, () => { tt.textContent = m.title; tt.style.fill = ''; core.flick(tt, 3); });
+    } else { tt.textContent = m.title; tt.style.fill = ''; core.flick(tt, 3); }
+    nav.forEach((b) => { const on = b.mod === m.id; paint(b, on ? ['#000', 'var(--c5)'] : b.navStyle); b.rect.setAttribute('stroke', on ? 'var(--o3)' : 'none'); b.rect.setAttribute('stroke-width', 3); });
+  },
+  alert(on) {
+    alertLayer.style.display = on ? '' : 'none';
+    elbA.setAttribute('d', stubA(on ? 82 : 197)); elbB.setAttribute('d', stubB(on ? 82 : 197));
+    botBars.style.transform = on ? 'translateY(-115px)' : '';
+    instr.style.transform = on ? 'translate(146px,1027px) scale(.75) translate(-497px,-952px)' : '';
+    instrR.style.transform = on ? 'translate(1896px,1027px) scale(.75) translate(-1896px,-952px)' : '';
+    redPill.style.transform = on ? 'translateY(37px)' : '';
+    subtitle.style.transform = on ? 'translateY(-40px)' : '';
+    pillBottom.style.display = on ? 'none' : '';
+    nav.forEach((b) => { if (b.mod !== app.state.module) paint(b, b.navStyle); });  /* the right rail keeps its ramp: the alert lives on the left rail, the bottom bars and the ship */
+    if (on) filled.forEach((b, i) => { if (i % 4 === 1) paint(b, ALERT_HOT[i % 2]); });   /* a quarter of the data pills go red at once, the rest follow on the repaint clock */
+    sys.set('shields', on ? 'nominal' : 'standby'); sys.set('phasers', on ? 'nominal' : 'standby');
+    audio.chirp(on ? [660, 880, 660, 880] : [880, 520], .14, .06);
+  },
+};
+
+const modules = window.CONSOLE_MODULES || [];
+const app = core.app({ svg, world, content, pages: ['left', 'main', 'right'], pageShift: 960, modules, shell, auto: CONFIG.auto, beat: 1500 });
+window.CONSOLE.app = app;
+/* Sampled sounds from assets/sounds/; the synthesised chirps remain only as a fallback. */
+LCARS.sfx.attach(app, { base: 'sounds/', sys });
+
+const nav = modules.slice(0, NAV_N).map((m, i) => {
+  const b = block(rightCol, 1810, rowY(NAV_Y0 + i), 86, RH, { label: m.label, size: 17, btn: true, id: 'mod:' + m.id, dot: true });
+  b.navStyle = i === 0 ? ['var(--c2)', 'var(--c5)'] : i % 3 === 0 ? ['var(--c1)', 'var(--c4)'] : ['var(--g2)', 'var(--g5)'];   /* the navigation recedes like structural chrome */
+  paint(b, b.navStyle); b.mod = m.id; b.idx = i; b.classList.add('aNav'); return b;
+});
+
+
+app.on((e, v) => { if (e === 'pending' || e === 'ready') nav.forEach((b) => b.classList.toggle('navPending', e === 'pending' && b.mod === v)); });
+/* Side pages are hidden while off screen: their sweeps and meters would otherwise keep the whole
+   stage repainting. They are shown just before a pan or zoom reveals them. */
+let hideT = 0, wings = 0;
+const sideVis = () => { clearTimeout(hideT); const pg = app.state.page; leftPage.style.display = zoomed || wings || pg === 0 ? '' : 'none'; rightPage.style.display = zoomed || wings || pg === 2 ? '' : 'none'; };
+/* Any pan leaves the overview: the stage clip comes back so side pages never bleed into the letterbox. */
+app.on((e) => { if (e === 'page') { zoomed = false; viewport.setAttribute('clip-path', 'url(#stageClip)'); } });
+app.on((e) => {
+  if (e === 'page' || e === 'zoom') {
+    const l = leftPage.style.display === 'none', r = rightPage.style.display === 'none';
+    leftPage.style.display = rightPage.style.display = '';
+    if (l) leftPage.querySelectorAll('text').forEach(LCARS.fit);
+    if (r) rightPage.querySelectorAll('text').forEach(LCARS.fit);
+    clearTimeout(hideT); hideT = setTimeout(sideVis, 1000);
+  }
+});
+sideVis();
+/* Wings: on a screen wider than 16:9 the view grows sideways (up to 480 units a side) and shows the inner edges of the
+   side pages instead of black bars. The 1920x1080 stage stays centred and the pan and zoom are unchanged. */
+const fitWings = () => {
+  const extra = Math.max(0, Math.min(480, (innerWidth / Math.max(1, innerHeight) * 1080 - 1920) / 2)), was = wings;
+  wings = extra > 1 ? extra : 0;
+  svg.setAttribute('viewBox', `${-wings} 0 ${1920 + 2 * wings} 1080`);
+  clipRect.setAttribute('x', -wings); clipRect.setAttribute('width', 1920 + 2 * wings);
+  sideVis();
+  if (wings && !was) [...leftPage.querySelectorAll('text'), ...rightPage.querySelectorAll('text')].forEach(LCARS.fit);
+};
+addEventListener('resize', fitWings); fitWings();
+app.auto.on((mode) => { autoPill.label.textContent = mode === 'active' ? 'Auto•On' : mode === 'idle' ? 'Auto•Idle' : 'Auto•Off'; autoPill.firstChild.setAttribute('fill', mode === 'active' ? 'var(--c2)' : 'var(--g2)'); });
+
+function zoom(on) {
+  zoomed = on; app.emit('zoom', on);
+  /* Overview: all three pages (3840 wide) fitted into the stage. */
+  viewport.setAttribute('clip-path', on ? '' : 'url(#stageClip)');
+  world.style.transform = on ? 'translate(480px,270px) scale(.5)' : `translateX(${(app.pageMain - app.state.page) * 960}px)`;
+}
+const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
+const setAudio = () => { audioBlk.label.textContent = audio.toggle() ? 'Audio•On' : 'Audio•Off'; };
+LCARS.wireButtons(svg, (id) => {
+  if (!booted) return;
+  audio.chirp();
+  if (!id) return;
+  if (id === 'alert') app.alert(!app.state.alert);
+  else if (id === 'audio') setAudio();
+  else if (id === 'zoom') zoom(!zoomed);
+  else if (id === 'fs') toggleFs();
+  else if (id === 'auto') app.auto.toggle();
+  else if (id === 'autoSkip') app.auto.skip();
+  else if (id === 'pageLeft') { zoomed = false; app.page(app.state.page - 1); }
+  else if (id === 'pageRight') { zoomed = false; app.page(app.state.page + 1); }
+  else if (id.startsWith('mod:')) app.go(id.slice(4));
+});
+addEventListener('keydown', (e) => {
+  if (!booted || e.ctrlKey || e.metaKey || e.altKey) return;  /* browser shortcuts such as Ctrl+R must pass through */
+  const k = e.key;
+  if (k === 'r' || k === 'R') app.alert(!app.state.alert);
+  else if (k === 'z' || k === 'Z') zoom(!zoomed);
+  else if (/^[0-9]$/.test(k)) { const m = modules[(Number(k) + 9) % 10]; if (m) app.go(m.id); }  /* 1..9, 0 = the tenth module */
+  else if (k === 'm' || k === 'M') setAudio();
+  else if (k === 'f' || k === 'F') toggleFs();
+  else if (k === 'ArrowLeft') { zoomed = false; app.page(app.state.page - 1); }
+  else if (k === 'ArrowRight') { zoomed = false; app.page(app.state.page + 1); }
+  else if (k === 'ArrowUp') zoom(true);
+  else if (k === 'ArrowDown') zoom(false);
+  else if (k === 'd' && !e.shiftKey) { const pool = modules.filter((m) => m.id !== app.state.module); app.go(R.pick(pool).id); }
+  else if (k === 'D') app.go(modules[0].id);
+});
+
+/* Shell ambient: data blocks recolour on unrelated clocks */
+const filled = [...col1, ...rightFill];
+app.sc.every(900, () => { for (let i = 0; i < 3; i++) { const b = R.pick(filled); paint(b, R.chance(app.state.alert ? .24 : .03) ? R.pick(app.state.alert ? ALERT_HOT : HOT) : R.pick(STYLES)); if (R.chance(.5)) b.label.textContent = b.label.textContent.startsWith('NCC') ? `NCC-${R.int(1000, 9999)}` : FMT.pair(); } });
+app.sc.every(4700, () => gv1.set(R.range(.3, .95)));
+app.sc.every(5900, () => gv2.set(R.range(.2, .8)));
+/* Instruments move every few seconds, not continuously: a moving needle repaints the stage. */
+app.sc.every(3100, () => { ga.set(R.range(.05, .95)); t1.drift(); hotLabel.label.textContent = FMT.pair(); });
+app.sc.every(4300, () => { gb.set(R.range(.05, .9)); t2.drift(); });
+
+/* Shared with modules */
+Object.assign(window.CONSOLE, { svg, defs, sys, rowY, ROW, RH, STYLES, HOT, paint, SYS_STYLE, shipName });
+/* Side pages are drawn by console-modules/pages.js, once the shared helpers exist */
+(window.CONSOLE_PAGES || {}).left?.(leftPage, app);
+(window.CONSOLE_PAGES || {}).right?.(rightPage, app);
+const q = new URLSearchParams(location.search);
+app.boot(q.get('module') || (modules[0] && modules[0].id));
+if (q.get('page')) setTimeout(() => app.page(['left', 'main', 'right'].indexOf(q.get('page'))), 3400);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,83 @@
+1. **Missing click/keyboard handler on clickable-looking readout** — `src/lcars/views/EngineeringView.vue` (lines 36–42, 263)
+   - Snippet: `<div class="core-read stg" data-o="2">` and `.core-read { position: absolute; left: 100px; top: 0; width: 100px; cursor: pointer; }`
+   - Why: `.core-read` has `cursor: pointer`, indicating interactivity, yet `@click="setNozzle"`, `@keydown.enter="setNozzle"`, `role="button"`, and `tabindex="0"` are only on `<svg class="core">` (lines 7–8). Tapping the nozzle temperature readout does nothing.
+   - Fix: Add `role="button" tabindex="0" @click="setNozzle" @keydown.enter="setNozzle"` to `.core-read` (or remove `cursor: pointer`).
+
+2. **Unhandled rejections and false success notice in `setNozzle` / `setBed`** — `src/lcars/views/EngineeringView.vue` (lines 161–187)
+   - Snippet:
+     ```ts
+     client.setTemperature(TemperatureType.Nozzle, v)
+     notice(`WARP CORE → ${v}°`, 'o')
+     ```
+     (same in `setBed`, lines 185–186)
+   - Why: Unlike `extrude`, `setSpeed`, `setFan`, and `toggleLight`, `client.setTemperature(...)` is not awaited or wrapped in `run(...)`. If the command fails/rejects, it causes an unhandled promise rejection, still displays the success notice, and never calls `refreshPrinter()`.
+   - Fix: Wrap with `await run(..., () => client.setTemperature(...), m => t('l_failed', { message: m }))` and call `refreshPrinter()`.
+
+3. **Independent 230 ms `setInterval` re-renders the whole view & repaints the core SVG at DPR 3** — `src/lcars/views/EngineeringView.vue` (lines 140–151, 153–159)
+   - Snippet:
+     ```ts
+     runTimer = window.setInterval(() => {
+       if (document.hidden) return
+       run3.value = run3.value >= litCells.value ? 1 : run3.value + 1
+     }, 230)
+     ```
+   - Why:
+     - *CPU/GPU*: Instead of using the shared 100 ms `lcars/ambient.ts` clock or direct DOM `fill` updates on the `<rect>` elements, mutating reactive `run3` every 230 ms re-renders the entire `EngineeringView` template (~4.3 Hz) and triggers SVG repaint of `.core` (96×268 CSS px = 288×804 physical px at DPR 3).
+     - *Correctness*: When `coreState === 'caution'` while the nozzle is cold (`litCells.value === 0`), `run3` starts at `-10` and steps `-10 → 1` across 11 wasted component re-renders even though no cells are lit.
+   - Fix: Guard `if (litCells.value <= 0)` and drive the 3-cell highlight via `ambient.ts` / direct `setAttribute('fill', ...)` on refs to the 22 `<rect>` nodes rather than re-rendering the entire view.
+
+4. **`.fan-v` overlaps `.fan-name` and steals taps from `.fan-n`** — `src/lcars/views/EngineeringView.vue` (lines 89–94, 284–288)
+   - Snippet:
+     ```css
+     .fan-n { position: absolute; left: 0; top: 0; width: 86px; height: 34px; cursor: pointer; }
+     .fan-v { position: absolute; left: 66px; top: 0; font-size: 12px; color: var(--c4); }
+     ```
+   - Why: `.fan-v` (`100` at 12px) sits at `left: 66px` directly over the right end of `.fan-n` / `.fan-name` (`PART COOLANT`, `CHAMBER VENT` at 10px, no `padding-right` or truncation), causing text collision and intercepting taps meant for `.fan-n` because `.fan-v` comes later in DOM order without `pointer-events: none`.
+   - Fix: Add `padding-right: 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;` to `.fan-name` and `pointer-events: none;` to `.fan-v` (or place `.fan-v` inside `.fan-n` right-aligned).
+
+5. **`.warp-note` overflows `.warp` and `.eng` container bounds** — `src/lcars/views/EngineeringView.vue` (lines 82, 250, 275, 280)
+   - Snippet:
+     ```css
+     .eng { position: relative; width: 532px; height: 268px; }
+     .warp { position: absolute; left: 204px; top: 92px; width: 180px; height: 176px; }
+     .warp-note { position: absolute; left: 14px; top: 170px; width: 170px; ... }
+     ```
+   - Why: `left: 14px` + `width: 170px` = `184px` exceeds `.warp`'s `180px` width, and `top: 170px` leaves only `6px` above the bottom of `.warp` (`176px`) and `.eng` (`92 + 176 = 268px`), so `t('l_speed_idle')` overflows below the view.
+   - Fix: Set `.warp-note` `width: 166px` and reduce `.warp-b` height/step slightly (e.g. `height: 32px`, step `35px`) so `.warp-note` sits higher inside `.warp`.
+
+6. **Redundant `fanPct(f.type)` evaluations in template** — `src/lcars/views/EngineeringView.vue` (lines 92–96, 222–225)
+   - Snippet: `fanPct(f.type)` called 5 times per fan in the `v-for` (lines 92, 94, 95, 96).
+   - Why: Evaluates `client.getFanSpeed(type)` 15 times on every 1 Hz MQTT update (and every 230 ms during `runTimer` ticks).
+   - Fix: Precompute `{ ...f, pct: fanPct(f.type) }` in a `computed` array and iterate over that.
+
+7. **XY/Z jog commands (`move` / `moveZ`) are not blocked while `busy` (printing), unlike `home()`** — `src/lcars/views/AlignView.vue` (lines 14–25, 47–50, 109, 115–128)
+   - Snippet: `home()` guards with `if (busy.value) { notice(printingNote, 'o'); return }` (lines 123–126), whereas `move()` (lines 115–119) sends `G91 G1` unconditionally.
+   - Why: Accidentally tapping any dial sector or Z button during `GcodeState.Running` or `GcodeState.Prepare` injects relative motion into an active print, risking toolhead/bed collision.
+   - Fix: Add the same `if (busy.value) { notice(printingNote, 'o'); return }` guard to `move()` (and optionally disable the dial/Z buttons when `busy`).
+
+8. **Duplicate VNode key risk in `codes` list** — `src/lcars/views/AlignView.vue` (lines 57, 111)
+   - Snippet:
+     ```ts
+     const codes = Array.from({ length: 3 }, () => `${filler()} ${filler()}`)
+     ```
+     `<div v-for="c in codes" :key="c">{{ c }}</div>`
+   - Why: Because `codes` holds randomly generated strings, two entries can match and produce duplicate `:key` values.
+   - Fix: Use `v-for="(c, i) in codes" :key="i"`.
+
+9. **Non-button `role="button"` controls ignore `Space` key** — `src/lcars/views/EngineeringView.vue` (lines 8, 54, 89) & `src/lcars/views/AlignView.vue` (lines 24, 34)
+   - Snippet: `role="button" tabindex="0" @click="..." @keydown.enter="..."`
+   - Why: Standard button keyboard interaction activates on both `Enter` and `Space`; these elements only listen for `Enter`.
+   - Fix: Add `@keydown.space.prevent="..."` alongside `@keydown.enter="..."` (or use `<button>` for the HTML `<div>` controls).
+
+10. **Target marker disappears for small targets, clips at cell 1, and lacks `max <= 0` guard** — `src/lcars/components/LSeg.vue` (lines 13–20, 50–51)
+    - Snippet:
+      ```ts
+      const lit = computed(() => Math.max(0, Math.min(props.n, Math.round(props.value / props.max * props.n))))
+      const targetCell = computed(() => (props.target > 0 ? Math.min(props.n, Math.round(props.target / props.max * props.n)) : 0))
+      ```
+      `:x="(targetCell - 1) * pitch - 1"`
+    - Why:
+      - When `props.target > 0` is small (e.g., `target = 2, max = 110, n = 22` → `Math.round(0.4) = 0`), `targetCell` becomes `0` and the target bar vanishes (unlike `EngineeringView.vue` line 138, which clamps with `Math.max(1, ...)`).
+      - When `targetCell === 1`, `:x` is `-1` with `width="2"`, clipping half of the marker outside `viewBox="0 0 w h"`.
+      - If `props.max <= 0`, `value / max` produces `NaN`/`Infinity`.
+    - Fix: Return `0` when `props.max <= 0`, clamp `targetCell` with `Math.max(1, ...)` when `props.target > 0`, and clamp `:x="Math.max(0, (targetCell - 1) * pitch - 1)"`.

@@ -1,0 +1,227 @@
+### 1. Touch audio unlock fails on Chrome 57 Android WebView and runs on every input forever
+**File:** `sfx.ts`
+```ts
+const onGesture = () => {
+  if (!sound.on) return
+  unlock()
+  warm()
+}
+window.addEventListener('pointerdown', onGesture, true)
+window.addEventListener('keydown', onGesture, true)
+```
+**Why:**
+- On Android 7 WebView (~Chrome 57) with `mediaPlaybackRequiresUserGesture`, `pointerdown`/`touchstart` does not grant Web Audio user activation (a touch down may become a scroll; `touchend` or `click` is required). If `lcars_sound=1` is persisted across a reload (including the 12-hour kiosk reload in `LcarsApp.vue`), `ctx.resume()` stays `suspended` indefinitely on a touch-only phone until Sound is toggled off/on in Settings.
+- `onGesture` never checks whether `ctx` is already running or warmed, so **every** tap/keypress allocates a 1-sample `AudioBuffer` + `AudioBufferSourceNode`, starts it, and runs `warm()` (15 `load()` calls).
+
+**Fix:** Also listen on `touchend` and `click` (capture). Guard `unlock()` behind `if (!ctx || ctx.state !== 'running')`, run `warm()` only once via a boolean flag, and skip/remove the unlock listeners once `ctx.state === 'running'`.
+
+---
+
+### 2. Klaxon race condition: async `load()` can start looping after `alertStop()`
+**File:** `sfx.ts`
+```ts
+klaxonTimer = window.setTimeout(() => {
+  if (!can() || klaxonSrc) return
+  load(CUES.klaxon.files[0]).then((buf) => {
+    if (!buf || !can() || klaxonSrc) return
+    klaxonSrc = start(buf, CUES.klaxon.vol as number, 1, true)
+    klaxonTimer = window.setTimeout(() => alertStop(false), Math.min(buf.duration * 3, 9) * 1000)
+  })
+}, 2300)
+```
+**Why:** If `alertStop()` is called while `load(CUES.klaxon.files[0])` is still fetching/decoding (e.g., the operator acknowledges the alert or the condition clears while the page is visible and unmuted), `klaxonSrc` is still `null` and `can()` is still `true`. When the promise resolves, the klaxon starts looping after the alert was already dismissed.
+
+**Fix:** Track a generation counter `let alertGen = 0`: increment it in `alertStart()` and `alertStop()`, capture `const gen = ++alertGen` in `alertStart()`, and check `gen !== alertGen` inside both the timeout and `.then()` callbacks before starting `klaxonSrc`.
+
+---
+
+### 3. Red alert klaxon replays on every navigation away from `/alerts` (including autopilot returns)
+**File:** `LcarsApp.vue`
+```ts
+const redAlert = computed(() => condition.value === 'red' && ui.ackedError !== device.value?.print_error && route.path !== '/alerts')
+...
+watch(redAlert, (on) => { if (on) alertStart(); else alertStop() })
+```
+**Why:** Tying the klaxon watcher to `route.path !== '/alerts'` means visiting `/alerts` stops the alert (even playing `alertOff` if the klaxon was running), and leaving `/alerts` without acknowledging flips `redAlert` back to `true`, blasting `alertOn` + up to 9 s of klaxon all over again. Worse, if the user leaves `/alerts` open, `autoTick()` redirects to `/home` after 2 minutes of idle and triggers the klaxon unattended.
+
+**Fix:** Drive `alertStart()`/`alertStop()` from a separate computed without the route check (`condition.value === 'red' && ui.ackedError !== device.value?.print_error`), so viewing `/alerts` does not reset and re-arm the klaxon.
+
+---
+
+### 4. CSS `.stg` cascade breaks `.flk1`/`.flk2` and restarts entrance reveal (vanishing up to 1.76 s) after `.vtk`/`.strobe`/`.sweep`
+**File:** `lcars.css`
+```css
+.flk1 { animation: flk1 .12s step-end 1; }
+.flk2 { animation: flk2 .18s step-end 1; }
+...
+.stg { animation: stgStamp .27s step-end backwards; }
+...
+.vtk { animation: vtk .24s step-end 1; }
+.strobe { animation: strobe .28s step-end 4; }
+.sweep { animation: sweep .42s step-end 1; }
+```
+**Why:**
+- `.flk1` and `.flk2` appear **before** `.stg` with identical specificity `(0,1,0)`, so `.stg` wins and `flick()` does nothing on any element carrying `.stg`.
+- `.vtk`, `.strobe`, and `.sweep` appear **after** `.stg` with identical specificity. Adding one replaces `animation`, and removing it after 260–1160 ms restores `.stg`'s `animation`, causing CSS to **restart `stgStamp`/`stgWipeX`/`stgWipeY` from 0%** — immediately hiding the element (`opacity: 0` or `scale(0)` via `backwards`) for its entire `animation-delay` (up to `1.76s`) on every value tick or strobe.
+
+**Fix:** Strip `.stg` once its entrance completes (e.g., a delegated `animationend` listener on `.lcars` when `e.animationName.startsWith('stg')`), or keep `.stg` on a non-interactive wrapper separate from elements using `flick()`/`v-tick`/`.strobe`/`.sweep`, and place `.flk1`/`.flk2` after `.stg`.
+
+---
+
+### 5. `transform-origin` percentages on `.stg.sx` / `.stg.sy` break SVG bars and leaders on Chrome 57
+**File:** `lcars.css`
+```css
+.stg.sx { animation-name: stgWipeX; transform-origin: 0 50%; }
+.stg.sy { animation-name: stgWipeY; transform-origin: 50% 0; }
+```
+**Why:** In Chrome 57 (which does not support `transform-box: fill-box`, added in Chrome 64), percentage `transform-origin` on SVG child elements (`<rect>`, `<line>`, `<path>`, `<g>`) resolves against the **SVG viewport**, not the element's bounding box. Scaling an SVG bar or leader with `scaleX`/`scaleY` pulls it toward the SVG canvas edge `(0, 50%)` or `(50%, 0)` instead of wiping in place.
+
+**Fix:** Only apply `.stg.sx`/`.stg.sy` to HTML elements. For SVG bars/leaders, either set explicit SVG-coordinate `transform-origin` (in px matching the element's `x`/`y`) or use the opacity stamp `.stg` instead of `scaleX`/`scaleY`.
+
+---
+
+### 6. Spurious `feed` / `fed` sounds on initial telemetry, disconnect, and device switches
+**File:** `LcarsApp.vue`
+```ts
+watch(() => `${device.value?.ams?.tray_now}|${device.value?.ams?.tray_tar}`, (v, prev) => {
+  const [now, tar] = v.split('|')
+  const [pNow, pTar] = (prev ?? '|').split('|')
+  if (!prev) return
+  if (now !== tar && pNow === pTar) play('feed')
+  else if (now === tar && pNow !== pTar) play('fed')
+})
+```
+**Why:** When `device.value` or `ams` is initially absent, the watched string is `"undefined|undefined"` — which is **truthy** (so `if (!prev) return` does not bail) and has `pNow === pTar` (`"undefined" === "undefined"`). When the first telemetry packet arrives with `tray_now !== tray_tar` (e.g., idle `tray_now: "0"` and `tray_tar: "255"` on Bambu AMS, or mid-swap), it fires `play('feed')` on telemetry arrival; on disconnect/device switch (`"0|255"` → `"undefined|undefined"`), it fires `play('fed')`.
+
+**Fix:** Watch `[device.value?.ams?.tray_now, device.value?.ams?.tray_tar]` directly, bail out if either current or previous values are `undefined`/`''`, and check for a real swap transition (e.g., `tar` is a valid slot, not `'255'`).
+
+---
+
+### 7. Heartbeat `.beat.flk1` animation (400 ms) is cut off at 140 ms by `flick()`
+**Files:** `LcarsApp.vue` & `ambient.ts`
+```css
+/* LcarsApp.vue */
+.beat.flk1 { animation: beat .4s step-end 1; }
+@keyframes beat { 0% { fill: var(--c5); opacity: 1 } 50% { opacity: .6 } 100% { opacity: .25 } }
+```
+```ts
+/* ambient.ts */
+flickTimers.set(el, window.setTimeout(() => el.classList.remove(cls), kind === 1 ? 140 : 200))
+```
+**Why:** `LcarsApp.vue` calls `flick(beat.value, 1)`, which removes `.flk1` after `140 ms`, aborting the 400 ms `beat` animation before it even reaches the `50%` keyframe at `200 ms`.
+
+**Fix:** Allow an optional duration parameter on `flick(el, kind, ms)` (passing `420` for `beat`), or remove the class on `animationend` with a safety timeout.
+
+---
+
+### 8. Uncached cues dropped by the 400 ms cutoff still burn their full `gap` throttle (up to 1 hour)
+**File:** `sfx.ts`
+```ts
+if (cue.gap && now - (lastAt.get(name) ?? 0) < cue.gap) return
+lastAt.set(name, now)
+...
+if (b instanceof AudioBuffer) start(b, vol, rate)
+// not decoded yet: play it when ready, unless it would land late
+else load(file).then((buf) => { if (buf && can() && Date.now() - now < 400) start(buf, vol, rate) })
+```
+**Why:** Event and voice cues (`printStart`, `printDone`, `caution`, `alertOn`, `library`, `voice:library`, `voice:diagnostic`, `voice:unable`) are not in `WARM`. On a Snapdragon 625, first-time `fetch` + MP3 `decodeAudioData` easily exceeds 400 ms, so the cue is silently dropped — yet `lastAt` was already stamped, locking out `voice:library` for 1 hour (`3600000 ms`), `voice:diagnostic` for 15 minutes, and `printDone`/`caution` for 5–6 s without ever playing.
+
+**Fix:** Only set `lastAt` when `start()` actually executes (or delete/restore it if dropped), raise/remove the 400 ms staleness cutoff for non-tactile event/voice cues, and add critical event cues (`alertOn`, `caution`, `printStart`, `printDone`) to `WARM` (loaded lazily after unlock, not all 15+ in parallel on first tap).
+
+---
+
+### 9. Overlapping / double sounds on a single user press
+**Files:** `LcarsApp.vue`, `components/LBtn.vue`, `ui.ts`
+```html
+<!-- LcarsApp.vue -->
+<LBtn ... sound="nav" @press="go(item)" />
+```
+```ts
+// LcarsApp.vue
+watch(activeKey, (k) => {
+  if (k !== 'files') return
+  play('library')
+  play('voice:library')
+})
+// LcarsApp.vue
+const touched = () => { lastInput = Date.now(); autoActive.value = false }
+watch(autoActive, (on, was) => { if (on) play('autoOn'); else if (was) play('handback') })
+```
+```ts
+// ui.ts
+export const confirmPanel = (...) => new Promise<boolean>((resolve) => {
+  ...
+  play('confirm')
+```
+**Why:**
+- Tapping the **Files** nav button plays `nav` on `LBtn.onClick`, then `router.replace('/files')` immediately fires `watch(activeKey)`, playing `library` and `voice:library` on top of `nav` (2–3 simultaneous cues on one press).
+- Tapping any button while autopilot is active triggers `@pointerdown.capture="touched"` → `handback`, immediately followed on `click` by the button's own `press`/`nav`/`toggleOn` sound.
+- `LBtn` defaults `sound: 'press'`, while `confirmPanel()` synchronously calls `play('confirm')`, overlapping two sounds whenever any default `LBtn` opens a confirmation dialog.
+
+**Fix:** Pass `:sound="item.key === 'files' ? '' : 'nav'"` on the nav button (or drop `library` when `nav` already plays); skip `handback` when the wake `pointerdown` lands on an interactive control (`(e.target as Element)?.closest('button,[role=switch]')`); and suppress `press` on confirm-triggering buttons (or pass `sound=""` / deduplicate UI cues within a ~50 ms window).
+
+---
+
+### 10. Muting (`setSound(false)`) neither stops active playback nor suspends `AudioContext`
+**File:** `sfx.ts`
+```ts
+export const setSound = (on: boolean) => {
+  sound.on = on
+  try { localStorage.setItem(KEY, on ? '1' : '0') } catch { /* private mode */ }
+  if (on) {
+    unlock()
+    warm()
+    window.setTimeout(() => play('set'), 80)
+  } else {
+    alertStop(false)
+  }
+}
+```
+**Why:** Switching sound off only stops the klaxon. Any other playing cue (e.g. a voice line or `printDone`) keeps playing after the user mutes the console, and `ctx` remains in `'running'` state indefinitely, keeping Android's audio pipeline active while muted.
+
+**Fix:** In the `else` branch, zero `master.gain.value` (restoring `0.35` when turning back on) and call `ctx?.suspend().catch(() => {})`. Also cancel the `80 ms` `set` timer if `setSound(false)` is called before it fires.
+
+---
+
+### 11. Shared `flickTimers` WeakMap corruption and forced layout thrashing in `vTick`
+**File:** `ambient.ts`
+```ts
+const flickTimers = new WeakMap<Element, number>()
+...
+export const vTick: Directive<HTMLElement | SVGElement, unknown> = {
+  updated(el, binding) {
+    if (binding.value === binding.oldValue || REDUCED) return
+    el.classList.remove('vtk')
+    void el.getBoundingClientRect()
+    el.classList.add('vtk')
+    window.clearTimeout(flickTimers.get(el))
+    flickTimers.set(el, window.setTimeout(() => el.classList.remove('vtk'), 260))
+  },
+}
+```
+**Why:**
+- `flick()` and `vTick` share `flickTimers`. Triggering both on the same element cancels the earlier cleanup timeout, leaving `.flk1`/`.flk2` or `.vtk` stuck on the element permanently. `vTick` also lacks a `beforeUnmount` hook to clear its timer.
+- Every `vTick.updated` executes `remove` → `getBoundingClientRect()` → `add` synchronously inside Vue's commit phase. When multiple `v-tick` readouts change in the same telemetry update, this causes N consecutive forced synchronous reflows (layout thrashing) on the Snapdragon 625.
+
+**Fix:** Use a separate `WeakMap` for `vTick` with a `beforeUnmount` cleanup. Batch `v-tick` restarts into a `Set<Element>` flushed once per frame (remove `.vtk` in one pass, then re-add `.vtk` in `requestAnimationFrame`) so zero synchronous reflows occur.
+
+---
+
+### 12. Leaked listeners/timers and uncancelled `sweep()` timeouts
+**Files:** `sfx.ts`, `LcarsApp.vue`, `ambient.ts`
+```ts
+// LcarsApp.vue
+const sweep = (el: Element | null) => {
+  if (!el) return
+  el.classList.remove('sweep')
+  void el.getBoundingClientRect()
+  el.classList.add('sweep')
+  window.setTimeout(() => el.classList.remove('sweep'), 460)
+}
+```
+**Why:**
+- `sweep()` never cancels a prior timeout on the same element; a quick `yellow → red` transition causes the first 460 ms timeout to strip `.sweep` mid-way through the second sweep.
+- `initSound()` attaches global `pointerdown`/`keydown`/`visibilitychange` listeners and starts a recursive `idleBlips` `setTimeout` with no cleanup or single-init guard; `LcarsApp.vue`'s `onBeforeUnmount` also never clears `pendingTimer` or calls `alertStop(false)`.
+- In `ambient.ts`, `tick()` prunes disconnected elements via `!e.el.isConnected` but does not clear `timer` if `entries.length` reaches `0`.
+
+**Fix:** Track `sweep` timeouts in a `WeakMap` (like `flick`) and clear them on re-trigger; return a teardown function from `initSound()` and invoke it alongside `clearTimeout(pendingTimer)` and `alertStop(false)` in `LcarsApp.vue`'s `onBeforeUnmount`; in `ambient.ts` `tick()`, clear `timer` when `!entries.length`.

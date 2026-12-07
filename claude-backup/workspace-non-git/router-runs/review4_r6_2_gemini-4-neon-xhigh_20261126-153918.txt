@@ -1,0 +1,188 @@
+### 1. High — Unclamped saved insets/offset can push the entire console off-screen
+**Files:** `frontend/src/lcars/stage.ts`, `frontend/src/lcars/align.ts`
+
+**Code:**
+```ts
+// align.ts
+export const alignCss = () => {
+  const k = dpr()
+  const i = align.insets
+  return { t: i.t / k, r: i.r / k, b: i.b / k, l: i.l / k, x: align.offset.x / k, y: align.offset.y / k }
+}
+```
+```ts
+// stage.ts
+const a = alignCss()
+const aw = Math.max(vw / 2, vw - a.l - a.r)
+const ah = Math.max(vh / 2, vh - a.t - a.b)
+...
+stage.area = { x: a.l, y: a.t, w: aw, h: ah }
+const x = a.l + (aw - w * s) / 2 + a.x + dx
+const y = a.t + (ah - STAGE_H * s) / 2 + a.y + dy
+```
+
+**Why it is wrong:**
+`clampInset` and `clampOffset` only run during `nudge()`. Neither `read()`, `alignCss()`, nor `stage.ts` clamps insets or offsets against the current viewport (`vw/4`, `vh/4`). `stage.ts` only lower-bounds `aw`/`ah` to `vw/2`/`vh/2`, leaving `a.l`, `a.t`, `a.x`, `a.y` unbounded. Because values are stored in real device pixels, any viewport shrink or DPR decrease violates the guarantee that alignment cannot push the console off-screen.
+
+**Failure scenario:**
+On a 1600×900 CSS viewport at DPR 1 (or 800×450 CSS at DPR 2), the user saves valid max values `insets.l = 400`, `offset.x = +400`. Later the window is resized to 800×450 (split-screen, smaller window, or moving from a 2× HiDPI monitor to a 1× monitor). `alignCss()` returns `l = 400, x = 400`; `stage.ts` computes `aw = 400`, `w = 640`, `s = 0.625`, `x = 400 + 0 + 400 = 800`. The entire console renders at `x ∈ [800, 1200]` — 100% outside the 800 px viewport, making Settings/Alignment unreachable until `localStorage` is cleared. Even with `offset.x = 0`, at `vw = 640` with `a.l = 400`, `stage.area` spans `[400, 720]`, pushing the right alignment border and its hit strip off-screen.
+
+**Minimal fix:**
+Clamp the CSS insets and offsets to the current viewport in `stage.ts` before computing `aw`/`ah`/`stage.area`/`x`/`y` (which also preserves the stored values if the viewport later returns to full size):
+```ts
+const a = alignCss()
+const l = Math.min(vw / 4, Math.max(0, a.l))
+const r = Math.min(vw / 4, Math.max(0, a.r))
+const t = Math.min(vh / 4, Math.max(0, a.t))
+const b = Math.min(vh / 4, Math.max(0, a.b))
+const ox = Math.max(-vw / 4, Math.min(vw / 4, a.x))
+const oy = Math.max(-vh / 4, Math.min(vh / 4, a.y))
+const aw = vw - l - r
+const ah = vh - t - b
+...
+stage.area = { x: l, y: t, w: aw, h: ah }
+const x = l + (aw - w * s) / 2 + ox + dx
+const y = t + (ah - STAGE_H * s) / 2 + oy + dy
+```
+
+---
+
+### 2. High — Hold-to-repeat timer leaks and gets stuck nudging indefinitely
+**File:** `frontend/src/lcars/components/LAlign.vue`
+
+**Code:**
+```html
+<button v-for="d in DIRS" :key="d.k" type="button" class="lb al-arrow" :class="[`al-${d.k}`, { off: !live(d) }]" :disabled="!live(d)" :aria-label="t(`x.al_d_${d.k}`)"
+  @pointerdown="hold(d, $event)" @pointerup="release" @pointercancel="release" @pointerleave="release" @keydown.enter.prevent="once(d)" @keydown.space.prevent="once(d)">
+```
+```ts
+const hold = (d: Dir, e: PointerEvent) => {
+  if (!live(d)) return
+  ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
+  release()
+  once(d)
+  holdTimer = window.setTimeout(() => {
+    repeatTimer = window.setInterval(() => nudge(d.dx, d.dy), 120)
+  }, 400)
+}
+```
+
+**Why it is wrong:**
+`release()` is only attached to button-local `pointerup`/`pointercancel`/`pointerleave` (not `lostpointercapture` or `window` `pointerup`/`pointercancel`/`blur`), `hold()` accepts non-primary mouse buttons (`e.button !== 0`), `pick()` and `typeStep()` do not call `release()`, and the `setInterval` callback never checks `live(d)`. In Chromium/Android WebView, disabling or hiding (`display: none`) a `<button>` drops pointer capture and suppresses `pointerup`/`pointercancel`/`pointerleave` on that button; a right-click context menu also swallows `pointerup`.
+
+**Failure scenario:**
+1. User holds `▲` (moving ALL or TOP) and taps `L` or `R` (or a left/right edge strip) with a second finger. `pick('l')` sets `:disabled="true"` on `▲`; releasing the first finger fires no `pointerup`, leaving `repeatTimer` running forever. As soon as the user switches back to `ALL`, `T`, or `B`, the console/edge immediately drifts upward every 120 ms on its own (and walks back up immediately after tapping Reset).
+2. Same leak if the user holds an arrow while tapping the step button (`10 PX`, hiding `.al-hud` via `v-show="!ui.keypad.show"`), right-clicks an arrow on desktop, or loses window focus while holding.
+
+**Minimal fix:**
+- In `hold()`: add `if (e.button !== 0) return`, guard the interval with `if (!live(d)) { release(); return }`, and attach `window` `pointerup`/`pointercancel`/`blur` listeners that `release()` removes.
+- Add `@lostpointercapture="release"` to the arrow `<button>`.
+- Call `release()` at the start of `pick()` and `typeStep()`.
+
+---
+
+### 3. Medium — Portrait mode ignores display alignment completely
+**File:** `frontend/src/lcars/stage.ts`
+
+**Code:**
+```ts
+if (portrait) {
+  stage.w = BASE_W
+  stage.wing = 0
+  const s = Math.min(vw / STAGE_H, vh / BASE_W)
+  stage.scale = s
+  const x = (vw + STAGE_H * s) / 2 + dx
+  const y = (vh - BASE_W * s) / 2 + dy
+  stage.area = { x: 0, y: 0, w: vw, h: vh }
+  style.value = { width: `${BASE_W}px`, transform: `translate(${x}px, ${y}px) rotate(90deg) scale(${s})` }
+}
+```
+
+**Why it is wrong:**
+`stage.ts` explicitly supports portrait screens (`vh > vw * 1.15`) by rotating the stage 90°, but the `portrait` branch skips `alignCss()` and hardcodes `stage.area = { x: 0, y: 0, w: vw, h: vh }`. Alignment insets and offsets have no visual effect in portrait.
+
+**Failure scenario:**
+On a portrait screen (e.g. LG G7 held vertically at 360×780 CSS px), saved alignment settings are silently ignored. Opening Display Alignment (`LAlign.vue`) shows live controls and changing numeric readouts and lets the user Save to `localStorage`, yet neither the console nor the boundary box moves.
+
+**Minimal fix:**
+Compute the clamped CSS insets/offsets `(l, r, t, b, ox, oy)` and `(aw, ah)` before `if (portrait)`, and apply them in the `portrait` branch:
+```ts
+if (portrait) {
+  stage.w = BASE_W
+  stage.wing = 0
+  const s = Math.min(aw / STAGE_H, ah / BASE_W)
+  stage.scale = s
+  stage.area = { x: l, y: t, w: aw, h: ah }
+  const x = l + (aw + STAGE_H * s) / 2 + ox + dx
+  const y = t + (ah - BASE_W * s) / 2 + oy + dy
+  style.value = { width: `${BASE_W}px`, transform: `translate(${x}px, ${y}px) rotate(90deg) scale(${s})` }
+}
+```
+
+---
+
+### 4. Medium — Edge touch strips (`.al-hit`) stay active above the screen while the step keypad is open
+**File:** `frontend/src/lcars/components/LAlign.vue`
+
+**Code:**
+```html
+<button
+  v-for="e in EDGES"
+  :key="`h${e}`"
+  type="button"
+  class="al-hit"
+  :style="hitStyle(e)"
+  :aria-label="t(`x.al_e_${e}`)"
+  :aria-pressed="align.edge === e"
+  @click="pick(e)"
+/>
+
+<div v-show="!ui.keypad.show" class="al-hud stg" data-q="1">
+```
+
+**Why it is wrong:**
+`.al-hud` is hidden with `v-show="!ui.keypad.show"` because `.al-root` is teleported to `body` at `z-index: 50` (above the transformed stage), so it must get out of the way when the step keypad opens. The four `.al-hit` buttons sit in the same `z-index: 50` container along the inner 36 px perimeter of `stage.area`, but are not hidden while `ui.keypad.show` is true.
+
+**Failure scenario:**
+On the LG G7 (`780×360` CSS px), after pulling top and bottom insets in (e.g. `t = 90`, `b = 90` CSS px, leaving `stage.area.h = 180 px`), the user taps the step button (`10 PX`) to open the keypad. The top and bottom `.al-hit` buttons (`36 px` each = `72 px`, 40% of `stage.area` height, plus `36 px` on each side) remain active at `z-index: 50` over the perimeter of the stage area, stealing taps meant for the keypad/backdrop and silently toggling `align.edge` behind the keypad.
+
+**Minimal fix:**
+Add `v-show="!ui.keypad.show"` to the `.al-hit` `<button>`.
+
+---
+
+### 5. Low — Offset readout (`.al-read`) overflows onto the `▶` button and intercepts taps
+**File:** `frontend/src/lcars/components/LAlign.vue`
+
+**Code:**
+```html
+<button v-for="d in DIRS" ... class="lb al-arrow" :class="[`al-${d.k}`, ...]">...</button>
+<div class="al-read num">{{ reading }}</div>
+```
+```ts
+const reading = computed(() => {
+  const e = align.edge
+  if (e) return `${align.insets[e]} PX`
+  const sg = (v: number) => (v > 0 ? `+${v}` : `${v}`)
+  return `X${sg(align.offset.x)} Y${sg(align.offset.y)}`
+})
+```
+```css
+.al-right { left: 90px; top: 33px; }
+.al-read { position: absolute; left: 45px; top: 33px; width: 42px; height: 30px; font-size: 10px; line-height: 30px; text-align: center; color: var(--o5); white-space: nowrap; }
+```
+
+**Why it is wrong:**
+`.al-read` has a 42 px width (`left: 45px` to `87px`) right next to `.al-right` (`left: 90px`), appears after the arrow buttons in DOM order, sets `white-space: nowrap`, and lacks `pointer-events: none`. In CSS, inline text wider than a centered container overflows to the right; in Chromium/Blink, overflowing visible text also hit-tests to `.al-read` instead of the button behind it. Because offsets are in real device pixels (default step `10`, up to `±780` on LG G7), strings like `X+120 Y-120` exceed 42 px and spill directly onto the `▶` button.
+
+**Failure scenario:**
+In default ALL mode, nudging to a 2–3 digit offset such as `X+120 Y+100` paints `Y+100` on top of the `▶` arrow button; tapping the left side of `▶` hits `.al-read` instead of nudging right.
+
+**Minimal fix:**
+Add `pointer-events: none` to `.al-read` and stack X/Y onto two lines in ALL mode:
+```ts
+return `X${sg(align.offset.x)}\nY${sg(align.offset.y)}`
+```
+```css
+.al-read { position: absolute; left: 45px; top: 33px; width: 42px; height: 30px; font-size: 10px; line-height: 13px; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--o5); white-space: pre-line; pointer-events: none; }
+```

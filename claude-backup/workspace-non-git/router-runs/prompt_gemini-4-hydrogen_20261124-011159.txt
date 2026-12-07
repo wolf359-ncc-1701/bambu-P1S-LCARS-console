@@ -1,0 +1,110 @@
+### 1. `src/lcars/views/LibraryView.vue` — Case-sensitive `.3mf` check skips `.3MF` previews
+- **Line 118:** `if (!f.name.endsWith('.3mf')) return`
+- **Why (c):** `printable` (line 86: `/\.(3mf|gcode)$/i`) and `commence()` (line 150: `/(\.gcode)?\.3mf$/i`) match case-insensitively, but `select()` uses case-sensitive `.endsWith('.3mf')`. Uppercase `.3MF` files appear in the list and can be printed, yet never scan for a thumbnail or plate index.
+- **Fix:** Change to `if (!/\.3mf$/i.test(f.name)) return`.
+
+### 2. `src/lcars/views/LibraryView.vue` — Stale async overwrite after `read3mf()` and overlapping FTP sessions
+- **Lines 127–131:**
+  ```ts
+  ftp = await openFtp()
+  const data = await ftp.downloadContent(f.path)
+  if (mine !== seq) return
+  const info = await read3mf(data)
+  Object.assign(detail, { thumb: info.thumbnail, plate: info.plate, state: info.thumbnail ? 'ok' : 'none' })
+  ```
+- **Why (c):** `mine !== seq` is checked before `await read3mf(data)`, not after. Tapping another record or leaving the view (`onBeforeUnmount` increments `seq++`) while `read3mf` is unpacking the archive lets the stale call overwrite `detail`. Rapid selection also opens concurrent `openFtp()` connections while earlier downloads are still in flight (most printer FTP servers reject or stall multiple concurrent sessions).
+- **Fix:** Re-check `if (mine !== seq) return` immediately after `await read3mf(data)`, and gate/serialize `openFtp()` downloads so an in-flight download finishes or is closed before starting the next.
+
+### 3. `src/lcars/views/LibraryView.vue` — Library stays stuck showing "empty" if LAN connects after mount
+- **Lines 13–16, 89–90, 173–176:**
+  ```ts
+  onMounted(() => {
+    stop = releaseChain(root.value, [40, 220, 280])
+    refresh()
+  })
+  ```
+  with `if (!lan.value) return` in `refresh()`, and `<div v-else-if="!files.length" class="msg zh">{{ t('l_lib_empty') }}</div>`.
+- **Why (c):** If `LibraryView` mounts while `lan` is still `false` (e.g., initial connection not yet up), `refresh()` returns early and `state` stays `'idle'`. When `lan` later becomes `true`, `v-if="!lan"` disappears and `v-else-if="!files.length"` shows the empty-library message without ever fetching files.
+- **Fix:** Watch `lan` to trigger the initial load:
+  ```ts
+  watch(lan, ok => { if (ok && state.value === 'idle') refresh() })
+  ```
+
+### 4. `src/lcars/views/LibraryView.vue` — Raw `.gcode` files use `.3mf` archive parameters in `commence()`
+- **Lines 86, 146–150:**
+  ```ts
+  const printable = (f: FTPFileInfo) => !f.isDirectory && /\.(3mf|gcode)$/i.test(f.name)
+  ...
+  param: `Metadata/plate_${detail.plate}.gcode`,
+  url: `file:///sdcard/${sdPath}`,
+  file: f.name,
+  subtask_name: f.name.replace(/(\.gcode)?\.3mf$/i, ''),
+  ```
+- **Why (c):** Standalone `.gcode` files pass `printable` and enable `COMMENCE REPLICATION`, but `commence()` unconditionally sends `Metadata/plate_1.gcode` (a `.3mf`-only internal path) and leaves `.gcode` unstripped in `subtask_name`.
+- **Fix:** Branch on `/\.3mf$/i.test(f.name)`—strip `.gcode` in `subtask_name` and send the appropriate gcode file parameter/command for `.gcode` files (or exclude `.gcode` in `printable` if raw `.gcode` printing is not supported).
+
+### 5. `src/lcars/views/OpsView.vue` — `linkStatus` freezes when disconnected or on auth failure
+- **Lines 157–165:**
+  ```ts
+  const linkStatus = computed(() => {
+    void device.value
+    if (client.lastError?.message === 'Connection refused: Not authorized') return t('connection_auth_failed')
+    const c = client.mqttClient
+    ...
+  ```
+- **Why (c):** `linkStatus` only tracks `device.value` (updated by ~1 Hz MQTT status pushes). `client.lastError`, `client.mqttClient`, `c.connected`, and `c.reconnecting` are non-reactive properties. When disconnected, reconnecting, or rejected on auth, no MQTT messages arrive, so `linkStatus` never updates on screen.
+- **Fix:** Read reactive `connected.value` plus a reactive connection-state / `lastError` ref from the printer store (or update a local ref via client lifecycle listeners while mounted).
+
+### 6. `src/lcars/views/OpsView.vue` — `exportInfo()` revokes Blob URL synchronously on an unattached `<a>`
+- **Lines 242–247:**
+  ```ts
+  const url = URL.createObjectURL(new Blob([JSON.stringify(getDeviceInfo(), null, 2)], { type: 'application/json;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `deviceInfo-${stamp}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+  ```
+- **Why (a, c):** Calling `URL.revokeObjectURL(url)` synchronously right after `a.click()`—and clicking a detached `<a>`—can abort or ignore the download in Chrome 57–70 Android WebView before the browser reads the Blob.
+- **Fix:** Append `a` to `document.body` before `a.click()`, remove it afterward, and defer revocation with `setTimeout(() => URL.revokeObjectURL(url), 1000)`.
+
+### 7. `src/lcars/views/OpsView.vue` — `checkUpdate()` falls back to `v0.0.0` if `APP_VERSION` lacks a `v` prefix
+- **Line 256:** `const cur = (version.match(/^(v\d+\.\d+\.\d+)/i) ?? [])[1] ?? 'v0.0.0'`
+- **Why (c):** If `APP_VERSION` is `'1.2.3'` without a leading `v`, the regex fails and `cur` becomes `'v0.0.0'`, making `semverGt(latest, cur)` return `true` for every release.
+- **Fix:** Match `^v?(\d+\.\d+\.\d+)` and prepend `v` (`const m = version.match(/^v?(\d+\.\d+\.\d+)/i); const cur = m ? `v${m[1]}` : 'v0.0.0'`).
+
+### 8. `src/lcars/views/OpsView.vue` — Software revision columns can overlap
+- **Lines 315–317:**
+  ```css
+  .td1 { position: absolute; left: 0; width: 150px; color: var(--g6); }
+  .td2 { position: absolute; left: 156px; font-size: 15px; }
+  .td3 { position: absolute; right: 0; font-size: 11px; }
+  ```
+- **Why (a):** `.td2` (`sw_ver`) and `.td3` (`sn`) have no `width`/`max-width` or `.ell` truncation, so long version strings and serial numbers overlap inside the 414px row.
+- **Fix:** Constrain `.td2` (e.g. `width: 110px;` + `.ell`) and `.td3` (`left: 272px; right: 0; text-align: right;` + `.ell`).
+
+### 9. `src/lcars/views/AlertsView.vue` — Alert list array re-allocated, sorted, and re-rendered at 1 Hz
+- **Lines 49–53 & 20:**
+  ```ts
+  const items = computed(() => [...(device.value?.hms ?? [])].sort((a, b) => hmsLevel(a) - hmsLevel(b)))
+  ```
+- **Why (b):** Every 1 Hz MQTT push replaces `device.value` (`shallowRef`), so `items` allocates and sorts a new array every second even when `hms` is unchanged or empty, triggering `watch(items, ...)` and re-running `hmsText()` in the template every second.
+- **Fix:** Memoize the sorted list by comparing the `hms` array's `attr`/`code` signature (or `device.value?.hms` reference) and returning the previous array when unchanged.
+
+### 10. `src/lcars/views/AlertsView.vue` — Async race & unhandled rejection in QR watcher
+- **Lines 58–63:**
+  ```ts
+  watch(sel, async (m) => {
+    await nextTick()
+    if (!m || !qr.value) return
+    const QRCode = (await import('qrcode')).default
+    QRCode.toCanvas(qr.value, hmsUrl(m), { width: 104, margin: 1, color: { dark: '#000', light: '#FAE3C7' } })
+  }, { immediate: true, flush: 'post' })
+  ```
+- **Why (c):** `await import('qrcode')` yields asynchronously; if `sel` changes, clears to `null`, or the view unmounts before the chunk resolves, the stale call draws the old alert's QR code over the canvas or passes `null` to `QRCode.toCanvas` (unhandled promise rejection). `await nextTick()` is also redundant with `flush: 'post'`.
+- **Fix:** Drop `await nextTick()`, re-check `if (sel.value !== m || !qr.value) return` after `await import('qrcode')`, and `try/catch` `await QRCode.toCanvas(...)`.
+
+### 11. `src/lcars/views/AlertsView.vue` — QR `<canvas>` upscaled 3× on DPR 3 screen
+- **Lines 26, 62, 87:** `<canvas ref="qr" class="qr" width="104" height="104"></canvas>` with `.qr { width: 104px; height: 104px; }`.
+- **Why (a):** On a `640×360 @ DPR 3` WebView, a 104×104 bitmap is stretched across 312×312 physical pixels with bilinear filtering, blurring QR module edges.
+- **Fix:** Add `image-rendering: pixelated;` (supported in Chrome 41+) to `.qr`, or pass `width: 104 * (window.devicePixelRatio || 1)` to `QRCode.toCanvas` while keeping `.qr { width: 104px; height: 104px; }`.

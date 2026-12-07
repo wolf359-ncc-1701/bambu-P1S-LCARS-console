@@ -1,0 +1,39 @@
+1. **[Bug] `chamber.ts` — `startChamber()` async race & client leak (`const mqtt = (await import('mqtt')).default`)**
+   - **Why:** `stopChamber()` runs before `await import('mqtt')`. If `startChamber()` is called again or `stopChamber()` runs during the await, the superseded call still connects, overwrites `client`, and leaks an `MqttClient` with its 5s reconnect loop. Also uses dynamic `import()` (**Chrome 63+**), which breaks Chrome 57 if not bundled away, despite the comment noting `mqtt.js` is already in the entry bundle.
+   - **Fix:** Replace `await import('mqtt')` with a static `import mqtt from 'mqtt'` and make `startChamber()` synchronous (or guard with a generation counter incremented in `stopChamber()`).
+
+2. **[Bug] `chamber.ts` — `runSchedule()` sends wrong commands due to stale state (`if (!chamber.auto) setChamberMode(true) ... heat(true)`)**
+   - **Why:** `setChamberMode(true)` only publishes MQTT; it does not update `chamber.auto`. Immediately calling `heat(true)` sees `!chamber.auto === true` and erroneously sends `relay open` right after switching to Auto. Worse, if `runSchedule()` fires before the first `PROWT` packet (`!chamber.hasData`), default `auto: true` and `stopped: false` skip both `oprate A` and `stop 0`. Sending `stemp` before `btemp` can also be rejected by firmware enforcing `startT < stopT` when raising temperature.
+   - **Fix:** Bail out of `runSchedule()` if `!chamber.hasData` (or send `oprate A` and `stop 0` unconditionally when firing a schedule without calling `heat(true)`), and order `btemp`/`stemp` based on whether `e.temp` is above or below `chamber.stopT`.
+
+3. **[Bug] `chamber.ts` (`chamber.online = msg?.isOnLine === true`) + `ChamberPanel.vue` (`const live = computed(() => ch.link === 'connected' && ch.hasData)`) — offline heater stays "live"**
+   - **Why:** `chamber.online` and `chamber.seen` are updated in `onMessage()` but never read anywhere. Once one `PROWT` packet arrives, `hasData` remains `true` until `stopChamber()`, so a powered-off heater still renders as online/live with stale readings.
+   - **Fix:** Gate `live`, `heaterSys`, `stateText` (`ChamberPanel.vue`), and `chStatus` (`OpsView.vue`) on `ch.online` (and mark offline if `returnisonline` is false or `seen` is stale).
+
+4. **[Layout] `views/eng/ChamberPanel.vue` — `.stat` & `.pill` collide with `.modes` (`.stat { left: 232px; width: 180px }`, `.pill { left: 120px; top: 2px; white-space: nowrap }`, `.modes { left: 404px; width: 128px }`)**
+   - **Why:** `.stat` extends to `x = 412px`, overlapping `.modes` (`x = 404px`) by 8px. Inside `.stat`, `.pill` starts at `x = 352px` with `16px` horizontal padding and `white-space: nowrap`, leaving only `52px` (`36px` text width) before `.modes`, so labels like `HEATING`/`OFFLINE`/`加热中` directly cover the Auto button (`.m1`). `.pill` (`y: 2..20`) also overlaps `.tnow` (`y: 16..54`, 36px font) if the temp reading exceeds `120px` wide.
+   - **Fix:** Narrow `.stat` to `width: 168px` (`x: 232..400`), place `.pill` right-aligned inside `.stat` (`right: 0; top: 0`) or below/above `.tnow` with a bounded width so it never crosses `x = 400px`.
+
+5. **[Perf / Leak] `chamber.ts` (`setChamberPoll`, `stopChamber`) + `ChamberPanel.vue` (`onMounted` / `onBeforeUnmount`) — leaked polling & schedule intervals**
+   - **Why:** `setChamberPoll()` unconditionally starts `pollTimer` even when `!client` or unconfigured—mounting and leaving `ChamberPanel` starts a permanent 10s interval. `stopChamber()` also never clears `schedTimer`, leaving its 15s interval running forever.
+   - **Fix:** In `schedulePoll()`, return early if `!client`; in `stopChamber()`, clear both `pollTimer` and `schedTimer` and reset both to `0`.
+
+6. **[Perf] `views/eng/ChamberPanel.vue` — camera/leader-line SVG bound through Vue reactivity (`const a = computed(() => anchors(cam.value, ...))`, `:d`, `:cx`, `:cy`, `:show="{ heater: true, walls: true }"`)**
+   - **Why:** If `useCamera` updates `cam` per-frame (e.g. touch drag/inertia), reading `cam.value` in `computed` and template bindings triggers full Vue re-renders of `ChamberPanel` (allocating a new `:show` object every frame) instead of staying outside Vue reactivity on Snapdragon 625.
+   - **Fix:** Hoist `SHOW = { heater: true, walls: true }` to a constant, and update the `<path>` `d` and `<circle>` `cx`/`cy` directly via template refs + `setAttribute` from a camera callback outside Vue reactivity.
+
+7. **[Bug] `chamber.ts` — expired one-shot timer fires arbitrarily late (`if (tm && now >= tm.at)`)**
+   - **Why:** Unlike schedule entries (which drop slots older than 10 minutes), `chamber.timer` has no staleness bound. If the console is off or disconnected overnight and reconnects later, yesterday's `'start'`/`'stop'` timer immediately fires.
+   - **Fix:** If `now - tm.at > 600000`, call `clearChamberTimer()` without calling `heat()`.
+
+8. **[Layout] `views/eng/ChamberPanel.vue` — `.pl-note` overflows bottom of 238px panel & `.tm-left` can collide with `.tm-x`**
+   - **Why:** `.pl-note` (`left: 166px; top: 100px; width: 134px; line-height: 13px`) inside `.body` (`top: 96px; height: 142px`, bottom at `238px`) has only `42px` (3 lines) of vertical room; local-note text wrapped to `134px` easily hits 4+ lines and clips/overflows. In timer mode, `.tm-left` (`font-size: 34px`) for 2-digit hours (`10:00:00`–`24:00:00`, max 1440 min) can exceed `160px` and collide with `.tm-x` (`left: 160px`).
+   - **Fix:** Move `.pl-note` to full width or reduce `.plan` spacing so it has ≥2 full-width lines within `142px`; shrink `.tm-left` font-size (e.g. `28px`) or narrow/shift `.tm-x` right (`left: 174px; width: 126px`).
+
+9. **[i18n] `chamber.ts` — hard-coded English error surfaced to UI (`throw new Error('heater link down')`)**
+   - **Why:** `ChamberPanel.vue` passes caught error messages into `t('x.failed', { message: m })`, displaying mixed-language `"… heater link down"` in Chinese mode.
+   - **Fix:** Throw a sentinel error code (or map offline state in `ChamberPanel.vue`) and translate it via an `x.` i18n key (e.g. `t('x.ch_offline')`).
+
+10. **[i18n] `views/OpsView.vue` — hard-coded English/mixed strings (`URL`, `LVL`/`RES`/`MTR`, `中文`/`ENGLISH`)**
+    - **Why:** `<span class="k">URL</span>`, SVG node labels `short: 'LVL' | 'RES' | 'MTR'`, and `LANGS` (`'中文'`, `'ENGLISH'`) bypass `x.` i18n keys, causing mixed-language UI. (Also note legacy keys like `auto_recovery_desc`, `connection_*`, `calibration_confirm_msg`, `checking_updates` live outside `x.`.)
+    - **Fix:** Move

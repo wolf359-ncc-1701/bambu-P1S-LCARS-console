@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LCARS Vanguard</title>
+<link href="fonts/fonts.css" rel="stylesheet">
+<style>
+  :root {
+    --b1:#1560F2; --b2:#190BE7; --b3:#0E3FB8; --v1:#502EF7; --v2:#954EF6;
+    --cy:#10B9F7; --cy2:#67CAF0; --cy3:#36FEFB; --cy4:#B2FFFE; --tl:#47E7C5; --tl2:#2E9593;
+    --dk:#000F1C; --dk2:#002241; --ln:#7FD1FF; --tx:#93E1FF;
+  }
+  html[data-alert] {
+    --b1:#C4161E; --b2:#7E0B1C; --b3:#5A0A18; --v1:#E7442A; --v2:#FF6753;
+    --cy:#FF7A45; --cy2:#FF977B; --cy3:#FFE1C4; --cy4:#FFEFDD; --tl:#FFB15C; --tl2:#8E3A22;
+    --dk:#140204; --dk2:#2A0508; --ln:#FF977B; --tx:#FFC9A8;
+  }
+  html, body { height: 100%; margin: 0; background: #000; overflow: hidden; }
+  .lcars-stage { display: block; font-family: Teko, "Arial Narrow", sans-serif; text-transform: uppercase; user-select: none; }
+  text { font-family: inherit; letter-spacing: .01em; }
+  .btn { cursor: pointer; outline: none; }
+  .btn:hover { filter: brightness(1.3); }
+  .btn:active { filter: brightness(.75); }
+  .btn:focus-visible rect { stroke: var(--cy4); stroke-width: 2; }
+  .hidden { display: none; }
+  .flick { animation: lcB2 .5s steps(1) 1; }
+  .lt { animation: lt var(--d, 2s) steps(1) infinite; }
+  @keyframes lt { 0%{opacity:1} 41%{opacity:.25} 63%{opacity:.08} 79%{opacity:1} }
+  .blink2 { animation: b2 .7s steps(1) infinite; }
+  @keyframes b2 { 0%{opacity:1} 70%{opacity:.25} 85%{opacity:.8} }
+  .blink3 { animation: b3 3.7s steps(1) infinite; }
+  @keyframes b3 { 0%{opacity:1} 12%{opacity:.3} 17%{opacity:1} 58%{opacity:.5} 66%{opacity:1} }
+  /* Rotation with holds: long, reversing, breathing in scale (140-200 s, random phase). */
+  .rh { transform-box: fill-box; transform-origin: center; animation: rotHold var(--d, 160s) ease-in-out infinite; animation-delay: var(--dl, 0s); }
+  .rhr { animation-direction: reverse; }
+  @keyframes rotHold { 0%,3% { transform: rotate(0) scale(1) } 35%,37% { transform: rotate(180deg) scale(1.08) } 60%,64% { transform: rotate(-120deg) scale(.92) } 100% { transform: rotate(360deg) scale(1) } }
+  .spin, .spinr { transform-box: fill-box; transform-origin: center; animation: spin var(--d, 97s) linear infinite; }
+  .spinr { animation-direction: reverse; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .slide { stroke-dasharray: 96 4 6 4; animation: slide var(--d, 19s) linear infinite; animation-delay: var(--ad, 0s); }
+  @keyframes slide { to { stroke-dashoffset: -440; } }
+  .glitch { animation: drift 8s linear infinite; animation-delay: var(--ad); }
+  @keyframes drift {
+    0%{transform:translateX(0);opacity:.6} 9%{transform:translateX(calc(var(--L)*.2));opacity:1}
+    15%{transform:translateX(calc(var(--L)*.13))} 30%{transform:translateX(calc(var(--L)*.7))}
+    41%{transform:translateX(calc(var(--L)*.3))} 50%{transform:translateX(calc(var(--L)*.1))}
+    68%{transform:translateX(calc(var(--L)*.45))} 88%{transform:translateX(calc(var(--L)*.6))}
+    100%{transform:translateX(var(--L));opacity:.35}
+  }
+  /* Chart ticks: two clocks, 3.1 s scale and 4.7 s fade, never in step. */
+  .tk1 { transform-box: fill-box; transform-origin: 50% 100%; animation: tkS 3.1s ease-in-out infinite alternate; animation-delay: var(--dl, 0s); }
+  @keyframes tkS { from { transform: scaleY(1) } to { transform: scaleY(2.1) } }
+  .tk2 { animation: tkF 4.7s steps(6) infinite alternate; animation-delay: var(--dl, 0s); }
+  @keyframes tkF { from { opacity: .2 } to { opacity: 1 } }
+  /* Panel arrival: overshoot over 1.2 s; a short stepped fade for the opacity. */
+  .lcars-stage .arr { transition: transform 1.2s cubic-bezier(.28,-.05,0,1.06), opacity .16s steps(2); }
+  .lcars-stage .ringv { transition: stroke-dashoffset 1.2s cubic-bezier(.28,-.05,0,1.06), stroke .4s ease; }
+  .lcars-stage .thumbv { transition: transform 1.2s cubic-bezier(.28,-.05,0,1.06); }
+  .lcars-stage .morph { transition: d .6s cubic-bezier(.28,-.05,0,1.06), fill .4s ease; }
+  .lcars-stage .gauge { transition: transform .9s cubic-bezier(.28,-.05,0,1.06), fill .4s ease; transform-box: fill-box; }
+  .lcars-stage .zoomg { transition: transform 1.6s cubic-bezier(.5,0,.3,1); }
+  .lcars-stage .spun { transition: transform 2.6s cubic-bezier(.5,0,.3,1); }
+  .pulseFrame { animation: alertPulse 1.9s steps(6) infinite; }
+  @keyframes alertPulse { 0%{opacity:1} 50%{opacity:.55} 100%{opacity:1} }
+  /* MSD: system state is an attribute on a group; its currentColor strokes follow. */
+  [data-part] { color: var(--cy); }
+  [data-sys=off] { opacity: .16; }
+  [data-sys=standby] { opacity: .5; }
+  [data-hot] { color: var(--tl) !important; }
+  [data-sys=caution] { color: #FAD146 !important; }
+  [data-sys=alert] { color: #E55882 !important; animation: sysBlink 1.4s steps(2) infinite; }
+  @keyframes sysBlink { 0%{opacity:1} 50%{opacity:.35} }
+  .halo { opacity: 0; }
+  html[data-alert] .halo { opacity: .7; }
+</style>
+</head>
+<body>
+<script src="lcars-kit.js"></script>
+<script src="lcars-ships.js"></script>
+<script src="lcars-core.js"></script>
+<script src="lcars-sounds.js"></script>
+<script>
+/* Replace CONFIG with real content. Names, nav, labels, gauges, legs and contacts
+   are real; codes in the small grid and cell readings come from the filler generator. */
+const CONFIG = {
+  name: 'Vanguard.VX',
+  ship: { prefix: 'U.S.S.', name: 'Corvane', registry: 'NCC-71840', class: 'Outrider Class' },
+  build: 'Station 4',
+  version: '2026.Nov.03',
+  views: ['Plan', 'Profile', 'Scan', 'Course'],
+  /* Each nav key is a ship system: it focuses the zoom inset on that system. */
+  nav: [['Fuel', 'fuel'], ['Coolant', 'coolant'], ['Reactor', 'reactor'], ['Drive Core', 'driveCore'], ['Pod Port', 'podP'], ['Pod Stbd', 'podS'], ['Main Drive', 'mainDrive'], ['Shields', 'shields'], ['Sensors', 'sensors'], ['Computer', 'computer']],
+  /* The dependency graph: reactants, core, trunk, pods, then the bus and what it feeds. */
+  systems: [
+    { id: 'fuel', name: 'Fuel', code: 'FU', level: .82 }, { id: 'coolant', name: 'Coolant', code: 'CO', level: .74 },
+    { id: 'reactor', name: 'Reactor', code: 'RX', level: .76, deps: ['fuel', 'coolant'] },
+    { id: 'driveCore', name: 'Drive Core', code: 'DC', level: .7, deps: ['reactor'] },
+    { id: 'podP', name: 'Pod Port', code: 'PP', level: .66, deps: ['driveCore'] }, { id: 'podS', name: 'Pod Stbd', code: 'PS', level: .62, deps: ['driveCore'] },
+    { id: 'mainDrive', name: 'Main Drive', code: 'MD', level: .58, deps: ['driveCore'] },
+    { id: 'bus', name: 'Power Bus', code: 'PB', level: .71, deps: ['reactor'] },
+    { id: 'shields', name: 'Shields', code: 'SH', level: .55, deps: ['bus'], normal: 'standby' },
+    { id: 'sensors', name: 'Sensors', code: 'SN', level: .8, deps: ['bus'] }, { id: 'lifeSupport', name: 'Life Support', code: 'LS', level: .9, deps: ['bus'] },
+    { id: 'computer', name: 'Computer', code: 'CP', level: .66, deps: ['bus'] },
+  ],
+  /* Profile leaders: label x, label y, target x, target y, name, system */
+  labelsProfile: [
+    [130, 146, 170, 282, 'Main Drive', 'mainDrive'], [300, 124, 340, 198, 'Pod Port', 'podP'], [480, 146, 520, 232, 'Pylon Port', 'podP'], [700, 124, 740, 300, 'Drive Core', 'driveCore'],
+    [900, 146, 940, 260, 'Reactor', 'reactor'], [1100, 124, 1140, 236, 'Computer', 'computer'], [1310, 146, 1350, 262, 'Life Support', 'lifeSupport'], [1500, 124, 1540, 272, 'Shields', 'shields'],
+    [330, 458, 370, 404, 'Pod Stbd', 'podS'], [540, 480, 580, 352, 'Pylon Stbd', 'podS'], [660, 458, 700, 336, 'Fuel Tanks', 'fuel'], [790, 480, 830, 338, 'Reserve Tank', 'fuel'],
+    [1060, 458, 1100, 352, 'Coolant Trunk', 'coolant'], [1260, 480, 1300, 303, 'Power Bus', 'bus'], [1450, 458, 1490, 333, 'Shield Grid', 'shields'], [1640, 480, 1680, 306, 'Bow Array', 'sensors'],
+  ],
+  labelsPlan: [
+    [300, 124, 320, 160, 'Pod Port', 'podP'], [430, 146, 470, 217, 'Pylon Port', 'podP'], [820, 124, 840, 204, 'Computer', 'computer'], [930, 146, 950, 245, 'Reactor', 'reactor'],
+    [1090, 124, 1110, 205, 'Life Support', 'lifeSupport'], [1290, 146, 1310, 233, 'Shields', 'shields'], [1490, 124, 1510, 260, 'Shield Emitter', 'shields'], [1680, 146, 1700, 285, 'Sensors', 'sensors'],
+    [300, 458, 320, 434, 'Pod Stbd', 'podS'], [430, 480, 470, 373, 'Pylon Stbd', 'podS'], [820, 458, 840, 386, 'Fuel Tanks', 'fuel'], [980, 480, 1020, 298, 'Drive Core', 'driveCore'],
+    [1090, 458, 1110, 370, 'Coolant', 'coolant'], [1290, 480, 1310, 357, 'Shield Grid', 'shields'], [1500, 458, 1520, 296, 'Power Bus', 'bus'], [1600, 480, 1650, 297, 'Bow Array', 'sensors'],
+  ],
+  rings: [['Load', 'driveCore'], ['Flux', 'bus'], ['Temp', 'coolant']],
+  buses: [['Pod P', 'podP'], ['Pod S', 'podS'], ['Shield', 'shields'], ['Comp', 'computer']],
+  levels: [['Plasma', 'driveCore'], ['Coolant', 'coolant'], ['Shield', 'shields']],
+  bank: ['fuel', 'coolant', 'reactor', 'driveCore', 'podP', 'podS', 'bus', 'shields', 'computer'],
+  status: [['Life Support', 'lifeSupport'], ['Computer', 'computer'], ['Sensors', 'sensors']],
+  contacts: [['Body 12', 'Class G', '4.2 AU'], ['Relay 04', 'Beacon', '0.8 AU'], ['Body 31', 'Class M', '6.7 AU'], ['Debris', 'Unknown', '1.3 AU'], ['Vessel', 'Friendly', '2.9 AU']],
+  waypoints: [['Origin', 'Depart 00:00'], ['Relay 04', '+ 01:40'], ['Survey 12', '+ 04:15'], ['Halcyon Gate', '+ 06:50'], ['Terminus', '+ 09:20']],
+  legs: [['Leg 1', '2.4 LY', 'Clear'], ['Leg 2', '3.8 LY', 'Dust'], ['Leg 3', '3.1 LY', 'Clear'], ['Leg 4', '2.6 LY', 'Clear']],
+  /* Zoom inset targets in hull-profile coordinates: x, y, scale */
+  focus: { fuel: [750, 334, .55], coolant: [1150, 342, .5], reactor: [960, 302, .62], driveCore: [560, 302, .42], podP: [470, 198, .42], podS: [470, 404, .42], mainDrive: [210, 300, .72], bus: [1330, 302, .42], shields: [1500, 300, .3], sensors: [1690, 301, .72], lifeSupport: [1350, 264, .55], computer: [1140, 238, .62] },
+  auto: { idle: 120, level: 'normal' },
+};
+const shipName = `${CONFIG.ship.prefix} ${CONFIG.ship.name} ${CONFIG.ship.registry}`;
+window.VG = { CONFIG, shipName, MODULES: [] };
+</script>
+<script>
+(function () {
+const { R, el, g, block, text, polar, audio, FMT } = LCARS;
+const { core } = LCARS;
+const VG = window.VG, CONFIG = VG.CONFIG, shipName = VG.shipName;
+const sound = (name, seq, len, vol) => audio.play(name, seq, len, vol);
+const P = (parent, d, fill, extra) => el('path', { d, fill, 'fill-rule': 'evenodd', ...(extra || {}) }, parent);
+const lbl = (parent, x, y, s, o = {}) => text(parent, x, y, s, { size: 20, weight: 500, fill: 'var(--tx)', ...o });
+const svg = LCARS.stage(1920, 1080);
+const defs = el('defs', null, svg);
+const A = () => VG.app;
+
+/* ---------- the ship's systems: one model, shared by the hull, the tiles and the nav ---------- */
+const sys = core.systems(CONFIG.systems.map((s) => ({ ...s })));
+sys.nodes.forEach((n) => { if (n.normal) n.own = n.normal; }); sys.refresh();
+const stateWord = { off: 'Off', standby: 'Standby', nominal: 'Nominal', caution: 'Caution', alert: 'Alert' };
+const stateCol = { off: 'var(--b3)', standby: 'var(--tl2)', nominal: 'var(--cy3)', caution: '#FAD146', alert: '#E55882' };
+const lvl = (id) => { const n = sys.get(id); return n.state === 'off' ? 0 : n.state === 'standby' ? .18 : n.level; };
+const partsOf = {};
+/* Every MSD (hull, plan, labels) registers its groups here, so one call can highlight a system everywhere. */
+function bind(map) { for (const k in map) (partsOf[k] ||= []).push(...map[k]); return core.bindMsd(sys, map); }
+function hot(id, ms = 1800) { const ps = partsOf[id] || []; ps.forEach((p) => p.setAttribute('data-hot', '')); A().sc.after(ms, () => ps.forEach((p) => p.removeAttribute('data-hot'))); }
+function settle() { sys.nodes.forEach((n) => { n.own = n.normal === 'standby' && A() && A().state.alert ? 'nominal' : (n.normal || 'nominal'); }); sys.refresh(); }
+
+function tri(parent, x, y) {
+  const G = g(parent);
+  for (let i = 0; i < 3; i++) {
+    const k = R.int(0, 3), col = k === 0 ? 'var(--v2)' : k === 1 ? 'var(--cy3)' : 'var(--cy)';
+    const c = el('circle', { cx: x + i * 12.5, cy: y, r: 3.8, fill: k === 3 ? 'none' : col, stroke: k === 3 ? 'var(--tl)' : 'none', 'stroke-width': 1.4, class: 'lt' }, G);
+    c.style.setProperty('--d', `${R.range(2.4, 9).toFixed(2)}s`); c.style.animationDelay = `${(-R.range(0, 9)).toFixed(2)}s`;
+  }
+  return G;
+}
+/* Ring gauge: number at the centre, name large enough to read at 720p. */
+function ring(parent, cx, cy, r, o = {}) {
+  const G = g(parent, { class: 'ring' }), w = o.w || 7;
+  if (o.disc) el('circle', { cx, cy, r: r + w, fill: '#000' }, G);
+  el('circle', { cx, cy, r, fill: 'none', stroke: o.track || 'var(--b3)', 'stroke-width': w }, G);
+  const v = el('circle', { cx, cy, r, fill: 'none', stroke: o.col || 'var(--cy3)', 'stroke-width': w, pathLength: 100, 'stroke-dasharray': '100 100', transform: `rotate(-90 ${cx} ${cy})`, class: 'ringv' }, G);
+  const fs = o.fs || r * .95;
+  const num = text(G, cx, cy + fs * (o.nameBelow ? .32 : .16), '', { anchor: 'middle', fill: 'var(--cy4)', size: fs, weight: 400 });
+  if (o.name && o.nameBelow) text(G, cx, cy + r + 27, o.name, { anchor: 'middle', fill: 'var(--tx)', size: 19, weight: 500 });
+  else if (o.name) text(G, cx, cy + r * .68, o.name, { anchor: 'middle', fill: 'var(--tl)', size: 19, weight: 500 });
+  G.set = (val) => { const p = Math.max(0, Math.min(100, val)); v.setAttribute('stroke-dashoffset', 100 - p); num.textContent = Math.round(p); };
+  G.tint = (c) => v.setAttribute('stroke', c);
+  G.set(o.value ?? 50);
+  return G;
+}
+/* Deck detail clipped to a shape: lines, tick rows, small fills, lit pairs. */
+function busy(G, x0, x1, y0, y1) {
+  for (let y = y0; y <= y1; y += R.int(8, 12)) {
+    let x = x0 + R.int(0, 30);
+    while (x < x1) {
+      const w = R.int(18, 100), kind = R.int(0, 9);
+      if (kind < 5) el('rect', { x, y, width: w, height: 1, fill: 'var(--cy2)', opacity: R.pick([.3, .45, .6]) }, G);
+      else if (kind < 7) for (let k = 0; k < w; k += 5) el('rect', { x: x + k, y: y - 2, width: 1, height: 4, fill: 'var(--cy)', opacity: .6 }, G);
+      else if (kind < 8) el('rect', { x, y: y - 3, width: w * .5, height: 6, fill: R.pick(['var(--b1)', 'var(--tl2)', 'var(--v1)']), opacity: .55 }, G);
+      else { el('rect', { x, y: y - 2, width: 10, height: 5, fill: R.pick(['var(--cy2)', 'var(--tl)', 'var(--cy4)']), opacity: .9 }, G); el('rect', { x: x + 14, y: y - 2, width: 4, height: 5, fill: 'var(--cy)', opacity: .7 }, G); }
+      x += w + R.int(4, 26);
+    }
+  }
+}
+/* Hairline tile with one cut corner and a caption. */
+function tile(parent, x, y, w, h, title, o = {}) {
+  const G = g(parent, { class: 'tile arr' });
+  const d = `M${x + 22} ${y}H${x + w}V${y + h - 22}L${x + w - 22} ${y + h}H${x + 41}L${x} ${y + h - 41}V${y + 22}Z`;
+  el('path', { d, fill: o.fill || 'var(--dk)', stroke: o.fill ? 'none' : 'var(--b1)', 'stroke-width': 2 }, G);
+  if (title) G.title = lbl(G, x + 26, y + 24, title, { fill: o.fill ? (o.ink || 'var(--dk)') : 'var(--cy2)', size: 20, weight: 500 });
+  return G;
+}
+/* Leader fan: each label is its own group (leader, dot, name, three state dots) so it can arrive
+   alone and be bound to a system. The leader runs straight, then breaks once at 45 degrees. */
+function fan(parent, list) {
+  return list.map(([lx, y, tx, ty, name, sid]) => {
+    const G = g(parent, { class: 'lab arr', style: 'color:var(--cy4)' }); G.sys = sid;
+    const down = ty > y, y0 = down ? y - 13 : y + 5;
+    const dx = Math.min(Math.abs(tx - lx), Math.abs(ty - y0) - 6), tx2 = lx + Math.sign(tx - lx) * dx;
+    const w = el('path', { d: `M${lx} ${y0}V${down ? ty - dx : ty + dx}L${tx2} ${ty}`, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, opacity: .8, class: 'slide' }, G);
+    w.style.setProperty('--d', `${R.range(17, 43).toFixed(1)}s`); w.style.setProperty('--ad', `${(-R.range(0, 40)).toFixed(1)}s`);
+    el('circle', { cx: tx2, cy: ty, r: 3.8, fill: 'currentColor' }, G);
+    lbl(G, lx + 7, y, name, { fill: 'currentColor', size: 19 });
+    tri(G, lx + 20 + name.length * 8.6, y - 6);
+    return G;
+  });
+}
+
+/* ========== stage layers ========== */
+const main = g(svg, { id: 'main', class: 'lc-world' });
+
+/* Header yoke: two heavy blocks joined by a thin bar. The notch morphs per module. */
+const header = g(main, { class: 'arr' });
+const headD = (L, Rr) => `M48 24H1872A24 24 0 0 1 1896 48V68A24 24 0 0 1 1872 92H${Rr}L${Rr - 46} 46H${L + 46}L${L} 92H48A24 24 0 0 1 24 68V48A24 24 0 0 1 48 24Z`;
+const headPath = P(header, headD(470, 1400), 'var(--b1)', { class: 'morph' }); headPath.style.d = `path("${headD(470, 1400)}")`;
+lbl(header, 50, 80, CONFIG.name, { fill: 'var(--cy4)', size: 64, weight: 500 });
+const stamp = lbl(header, 448, 78, `VX-${R.int(100, 999)}_1`, { anchor: 'end', fill: 'var(--dk)', size: 20, weight: 600 });
+const viewTitle = lbl(header, 526, 86, 'Hull Profile', { fill: 'var(--cy2)', size: 42, weight: 400 });
+const headLights = LCARS.lights(header, 560, 35, 40, { fill: 'var(--dk)', pitch: 15, r: 2.6, slow: true });
+const clockT = lbl(header, 1872, 80, '00:00:00', { anchor: 'end', fill: 'var(--cy4)', size: 54, weight: 400 });
+lbl(header, 1420, 62, `Reg: ${CONFIG.ship.registry}`, { fill: 'var(--dk)', size: 21, weight: 600 });
+lbl(header, 1420, 82, `SEQ ${R.int(10, 99)}.${R.int(100, 999)}`, { fill: 'var(--dk)', size: 18, weight: 500 });
+
+/* Alert banner sits in the header notch, well clear of the leader labels below it. */
+const alertBanner = g(main, { class: 'hidden' });
+text(alertBanner, 526, 84, 'Red Alert', { fill: 'var(--cy3)', size: 46, weight: 500 });
+text(alertBanner, 700, 84, 'Condition Active', { fill: 'var(--cy2)', size: 26, weight: 400 });
+
+/* ---------- hull band: a full-width stage for the main diagram ---------- */
+const band = g(main, { class: 'arr' });
+el('rect', { x: 24, y: 512, width: 1872, height: 2, fill: 'var(--b3)' }, band);
+const bandTicks = [];
+for (let i = 0; i < 187; i++) { const t = el('rect', { x: 24 + i * 10, y: 505, width: 1, height: i % 10 ? 4 : 7, fill: 'var(--b1)', opacity: .8 }, band); bandTicks.push(t); }
+/* Every tick has its own clock, a 3.1 s scale or a 4.7 s fade, at a random phase. */
+bandTicks.forEach((t, i) => { t.classList.add(i % 3 ? 'tk1' : 'tk2'); t.style.setProperty('--dl', `${(-R.range(0, 9)).toFixed(2)}s`); });
+el('path', { d: 'M24 104V496M1896 104V496', stroke: 'var(--b3)', 'stroke-width': 2 }, band);
+const brackets = [[24, 104, 1], [24, 496, -1], [1896, 104, 1], [1896, 496, -1]].map(([x, y, s]) => el('rect', { x: x < 100 ? x : x - 14, y: s > 0 ? y : y - 3, width: 14, height: 3, fill: 'var(--cy)' }, band));
+/* Modules draw into this layer, above the band frame. */
+const content = g(band, { id: 'content' });
+
+/* ---------- the vessel: one drawing, bound to the systems, shared by the views and the zoom inset ---------- */
+const HULL_D = 'M1790 300C1650 288 1450 262 1250 238C1180 230 1125 204 1040 197L925 192L862 208C780 224 690 240 590 250L335 258C290 260 250 270 215 284L190 300L215 318C260 332 300 340 340 342L590 350C700 362 800 392 940 404C1100 416 1240 384 1400 350C1560 322 1690 308 1790 300Z';
+const hullArt = el('g', { id: 'hullArt' }, defs);
+el('path', { d: HULL_D, class: 'halo', fill: 'none', stroke: '#FF1A00', 'stroke-width': 26, 'stroke-linejoin': 'round' }, hullArt);
+const prof = LCARS.ships.profile(hullArt, { seed: 74 });
+const hullMap = {};
+const hs = (w) => ({ fill: 'none', stroke: 'currentColor', 'stroke-width': w, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+{
+  const kids = [...prof.root.children];
+  /* The profile returns no parts, so its pieces are grouped by their position in the drawing,
+     and currentColor strokes are laid on top. If the drawing ever changes, the groups hold overlays only. */
+  const ok = kids.length === 118 && kids[75].tagName === 'radialGradient' && kids[78].tagName === 'line' && kids[117].tagName === 'circle';
+  const wrap = (a, b, id) => { const G = el('g', { 'data-part': id }); if (ok) { prof.root.insertBefore(G, kids[a]); for (let i = a; i <= b; i++) G.appendChild(kids[i]); } else prof.root.appendChild(G); return G; };
+  const podP = wrap(0, 34, 'podP'), podS = wrap(35, 69, 'podS'), reactor = wrap(76, 114, 'reactor'), drive = wrap(115, 116, 'mainDrive'), sens = wrap(117, 117, 'sensors');
+  const pod = (y, x1) => `M180 ${y - 20}H${x1 - 70}C${x1 - 30} ${y - 20} ${x1 - 10} ${y - 8} ${x1} ${y}C${x1 - 10} ${y + 8} ${x1 - 30} ${y + 20} ${x1 - 70} ${y + 20}H180Q165 ${y + 20} 165 ${y + 6}V${y - 6}Q165 ${y - 20} 180 ${y - 20}Z`;
+  el('path', { d: pod(198, 700), ...hs(3.6) }, podP); el('path', { d: 'M600 257L490 209H250', ...hs(2.6), 'stroke-dasharray': '14 6' }, podP);
+  el('path', { d: pod(404, 770), ...hs(3.6) }, podS); el('path', { d: 'M600 343L490 391H250', ...hs(2.6), 'stroke-dasharray': '14 6' }, podS);
+  el('circle', { cx: 960, cy: 302, r: 74, ...hs(5) }, reactor); el('circle', { cx: 960, cy: 302, r: 15, ...hs(3.5) }, reactor);
+  el('circle', { cx: 960, cy: 302, r: 64, ...hs(2), 'stroke-dasharray': '40 9 12 9', class: 'rh', style: '--d:161s' }, reactor);
+  el('path', { d: 'M222 288L150 268V332L222 312Z', ...hs(3.2) }, drive); el('path', { d: 'M136 276V324M128 284V316', ...hs(2) }, drive);
+  el('path', { d: 'M1700 301H1790M1700 283a18 18 0 0 1 0 36M1700 271a30 30 0 0 1 0 60', ...hs(2.2) }, sens);
+  const over = el('g', null, hullArt);
+  const mk = (id, col) => el('g', { 'data-part': id, style: col ? `color:${col}` : '' }, over);
+  /* Drive core: the spine from the reactor aft, with section joints. */
+  const dc = mk('driveCore'); el('path', { d: 'M886 302H236', ...hs(4) }, dc); el('path', { d: 'M880 292H240M880 312H240', ...hs(1), 'stroke-dasharray': '7 5', opacity: .8 }, dc);
+  [700, 560, 420, 300].forEach((x) => el('rect', { x: x - 5, y: 292, width: 10, height: 20, fill: '#000', stroke: 'currentColor', 'stroke-width': 2 }, dc));
+  /* Power bus: forward from the reactor, tapping the blocks it feeds. */
+  const bus = mk('bus', 'var(--cy3)'); el('path', { d: 'M1034 302H1690', ...hs(3), class: 'slide', style: '--d:31s' }, bus);
+  el('path', { d: 'M1140 302V252M1330 302V276M1500 302V288', ...hs(1.6) }, bus);
+  /* Computer: three blocks forward of the reactor. */
+  const cp = mk('computer', 'var(--cy2)');
+  [[1090, 226, 46, 22], [1142, 226, 46, 22], [1090, 256, 98, 12]].forEach(([x, y, w, h]) => { el('rect', { x, y, width: w, height: h, fill: 'var(--b3)', opacity: .6 }, cp); el('rect', { x, y, width: w, height: h, ...hs(1.8) }, cp); });
+  /* Life support: crew pods along the waist. */
+  const ls = mk('lifeSupport', 'var(--tl)');
+  for (let i = 0; i < 4; i++) { el('rect', { x: 1286 + i * 38, y: 258, width: 32, height: 16, rx: 3, fill: 'var(--tl2)', opacity: .45 }, ls); el('rect', { x: 1286 + i * 38, y: 258, width: 32, height: 16, rx: 3, ...hs(1.8) }, ls); }
+  /* Fuel: tanks in the waist, below the spine. */
+  const fu = mk('fuel', 'var(--cy2)');
+  [[660, 322, 56, 24], [722, 322, 56, 24], [784, 322, 44, 24]].forEach(([x, y, w, h]) => { el('rect', { x, y, width: w, height: h, rx: 6, fill: 'var(--b1)', opacity: .5 }, fu); el('rect', { x, y, width: w, height: h, rx: 6, ...hs(2.2) }, fu); });
+  /* Coolant: a trunk under the reactor, aft to forward. */
+  const co = mk('coolant', 'var(--cy)'); el('rect', { x: 1052, y: 334, width: 250, height: 16, rx: 8, ...hs(2.6) }, co); el('path', { d: 'M1064 342H1290', ...hs(1.4), 'stroke-dasharray': '12 6' }, co);
+  /* Shields: an envelope just off the hull. */
+  const sh = mk('shields', 'var(--tl)'); el('path', { d: HULL_D, transform: 'translate(990 300) scale(1.03 1.14) translate(-990 -300)', ...hs(2), 'stroke-dasharray': '16 8', 'vector-effect': 'non-scaling-stroke' }, sh);
+  Object.assign(hullMap, { podP: [podP], podS: [podS], reactor: [reactor], mainDrive: [drive], sensors: [sens], driveCore: [dc], bus: [bus], computer: [cp], lifeSupport: [ls], fuel: [fu], coolant: [co], shields: [sh] });
+}
+const hullBind = bind(hullMap);
+
+/* ---------- nav strip: one chamfered horizontal bar carries views and systems ---------- */
+const strip = g(main, { class: 'arr' });
+const stripFill = P(strip, 'M60 522H1860L1896 554V576H24V554Z', 'var(--b1)', { class: 'morph' });
+const VIEW_IDS = ['plan', 'profile', 'scan', 'course'];
+const viewBtns = CONFIG.views.map((v, i) => {
+  const x = 76 + i * 148;
+  const b = block(strip, x, 530, 140, 38, { fill: '#000', label: v, color: 'var(--cy2)', size: 28, align: 'start', inset: 14, weight: 500, btn: true, id: 'view:' + VIEW_IDS[i] });
+  b.dot = el('circle', { cx: x + 122, cy: 549, r: 5, fill: 'var(--cy3)', class: 'hidden blink2' }, b);
+  return b;
+});
+const navRows = CONFIG.nav.map(([n, sid], i) => {
+  const x = 700 + i * 115, base = i % 3 === 1 ? 'var(--b3)' : 'var(--b2)';
+  const bar = block(strip, x, 530, 109, 38, { fill: base, label: n, color: 'var(--cy2)', size: 20, align: 'start', inset: 9, weight: 500, btn: true, id: 'nav:' + sid });
+  bar.led = el('circle', { cx: x + 99, cy: 540, r: 3.4, fill: stateCol.nominal }, bar);
+  return { bar, base, sid };
+});
+
+/* ---------- command field: stepped blue mass holding the ring cluster ---------- */
+const field = g(main, { class: 'arr' });
+const fieldFill = P(field, 'M48 588H510V700L551 741H667V857L708 898H824V1056H48A24 24 0 0 1 24 1032V612A24 24 0 0 1 48 588Z', 'var(--b1)', { class: 'morph' });
+lbl(field, 48, 620, 'Command', { fill: 'var(--dk)', size: 28, weight: 600 });
+lbl(field, 48, 1040, `${CONFIG.ship.prefix} ${CONFIG.ship.name}`, { fill: 'var(--dk)', size: 24, weight: 600 });
+const CR = { x: 280, y: 822 };
+const cluster = g(field, { transform: `translate(${CR.x} ${CR.y}) scale(.94) translate(${-CR.x} ${-CR.y})` });
+el('circle', { cx: CR.x, cy: CR.y, r: 214, fill: '#000' }, cluster);
+el('circle', { cx: CR.x, cy: CR.y, r: 190, fill: 'none', stroke: 'var(--b3)', 'stroke-width': 16 }, cluster);
+const outArc = el('circle', { cx: CR.x, cy: CR.y, r: 190, fill: 'none', stroke: 'var(--cy3)', 'stroke-width': 16, pathLength: 100, 'stroke-dasharray': '100 100', transform: `rotate(-90 ${CR.x} ${CR.y})`, class: 'ringv' }, cluster);
+/* Rotation layers: the autopilot turns these as wholes (spun), while rotHold loops run inside. */
+const spunA = g(cluster, { class: 'spun', style: `transform-origin:${CR.x}px ${CR.y}px` });
+const spunB = g(cluster, { class: 'spun', style: `transform-origin:${CR.x}px ${CR.y}px` });
+el('circle', { cx: CR.x, cy: CR.y, r: 170, fill: 'none', stroke: 'var(--v2)', 'stroke-width': 2, 'stroke-dasharray': '34 6 12 9', class: 'rh rhr', style: '--d:183s;--dl:-41s' }, spunA);
+el('circle', { cx: CR.x, cy: CR.y, r: 152, fill: 'none', stroke: 'var(--b3)', 'stroke-width': 3, 'stroke-dasharray': '64 4', class: 'rh', style: '--d:147s;--dl:-90s' }, spunA);
+const fo = el('foreignObject', { x: CR.x - 130, y: CR.y - 130, width: 260, height: 260 }, cluster);
+const gc = document.createElement('canvas'); gc.width = 520; gc.height = 520; gc.style.cssText = 'width:260px;height:260px;display:block';
+fo.appendChild(gc);
+const gx = gc.getContext('2d');
+const PTS = []; { const N = 520, gold = Math.PI * (3 - Math.sqrt(5)); for (let i = 0; i < N; i++) { const y = 1 - (2 * i + 1) / N, r = Math.sqrt(1 - y * y), a = gold * i; PTS.push([Math.cos(a) * r, y, Math.sin(a) * r, R.range(.25, 1)]); } }
+let globeCol = '#67CAF0';
+function drawGlobe(t) {
+  gx.clearRect(0, 0, 520, 520);
+  gx.fillStyle = globeCol;
+  const a = t * .11, ca = Math.cos(a), sa = Math.sin(a);
+  for (const [x, y, z, b] of PTS) {
+    const X = x * ca + z * sa, Z = -x * sa + z * ca; if (Z < -.05) continue;
+    const size = 3 + Z * 13 * b, flick = .4 + .6 * Math.abs(Math.sin(t * .7 + b * 40));
+    gx.globalAlpha = Math.min(1, (.12 + Z * .7) * flick);
+    gx.fillRect(260 + X * 200 - size / 2, 260 + y * 200 - size / 2, size, size);
+  }
+  gx.globalAlpha = 1;
+}
+drawGlobe(0);
+const crown = g(spunB, { class: 'rh', style: '--d:171s;--dl:-23s' });
+for (let i = 0; i < 150; i++) { const a = (i / 150) * 6.283, l = R.chance(.14) ? 26 : R.range(6, 16), [x0, y0] = polar(CR.x, CR.y, 134, a), [x1, y1] = polar(CR.x, CR.y, 134 + l, a); el('line', { x1: x0, y1: y0, x2: x1, y2: y1, stroke: 'var(--cy2)', 'stroke-width': R.pick([1, 1, 1.6]), opacity: R.pick([.45, .7, 1]) }, crown); }
+el('circle', { cx: CR.x, cy: CR.y, r: 66, fill: '#000', opacity: .82 }, cluster);
+const outNum = text(cluster, CR.x, CR.y + 16, '', { anchor: 'middle', fill: 'var(--cy4)', size: 74, weight: 400 });
+lbl(cluster, CR.x, CR.y + 44, 'Output', { anchor: 'middle', fill: 'var(--tl)', size: 20 });
+const output = { set: (p) => { outArc.setAttribute('stroke-dashoffset', 100 - p); outNum.textContent = Math.round(p); } };
+output.set(0);
+const ringsB = [
+  ring(field, 588, 818, 54, { w: 8, disc: true, value: 0, name: CONFIG.rings[0][0], fs: 52, col: 'var(--cy3)' }),
+  ring(field, 588, 988, 58, { w: 8, disc: true, value: 0, name: CONFIG.rings[1][0], fs: 54, col: 'var(--v2)' }),
+  ring(field, 740, 988, 58, { w: 8, disc: true, value: 0, name: CONFIG.rings[2][0], fs: 54, col: 'var(--tl)' }),
+];
+
+/* ---------- telemetry staircase: rows step right as the command field widens ---------- */
+const stair = g(main);
+const t1 = tile(stair, 540, 590, 340, 145, 'Long Range Link');
+const waves = []; for (let i = 0; i < 6; i++) waves.push(el('polyline', { fill: 'none', stroke: i % 3 === 0 ? 'var(--cy)' : i % 3 === 1 ? 'var(--b1)' : 'var(--cy2)', 'stroke-width': 1.5, opacity: .6 + i * .06 }, t1));
+let waveAmp = 1, waveTarget = 1;
+function drawWaves(t) { waveAmp += (waveTarget - waveAmp) * .08; waves.forEach((w, i) => { let pts = ''; for (let k = 0; k <= 75; k++) { const x = 560 + k * 4, u = k / 75, env = Math.sin(u * Math.PI); const y = 674 + env * waveAmp * (Math.sin(u * (9 + i * 1.3) + t * (.42 + i * .07) + i) * (30 - i * 2) + Math.sin(u * 23 - t * .9 + i * 2) * 6); pts += `${x},${y.toFixed(1)} `; } w.setAttribute('points', pts); }); }
+drawWaves(0);
+const t2 = tile(stair, 892, 590, 340, 145, 'Zoom');
+el('rect', { x: 916, y: 622, width: 296, height: 88 }, el('clipPath', { id: 'zoomClip' }, defs));
+const zoomClip = g(t2, { 'clip-path': 'url(#zoomClip)' });
+el('rect', { x: 916, y: 622, width: 296, height: 88, fill: 'var(--dk2)', opacity: .5 }, zoomClip);
+const zoomG = g(zoomClip, { class: 'zoomg' });
+el('use', { href: '#hullArt' }, zoomG);
+const zoomPct = lbl(t2, 1212, 614, '62%', { anchor: 'end', fill: 'var(--tl)', size: 20 });
+const zoomName = lbl(t2, 1160, 614, '', { anchor: 'end', fill: 'var(--cy4)', size: 20 });
+const cross = g(t2);
+el('path', { d: 'M1064 648V684M1046 666H1082', stroke: 'var(--cy4)', 'stroke-width': 2, fill: 'none' }, cross);
+el('rect', { x: 1048, y: 650, width: 32, height: 32, fill: 'none', stroke: 'var(--cy4)', 'stroke-width': 1, class: 'blink2' }, cross);
+function setZoom(id) {
+  const f = CONFIG.focus[id]; if (!f) return;
+  const [tx, ty, s] = f;
+  zoomG.style.transform = `translate(1064px, 666px) scale(${s}) translate(${-tx}px, ${-ty}px)`;
+  zoomPct.textContent = `${Math.round(s * 100)}%`; zoomName.textContent = sys.get(id).name;
+}
+const t3 = tile(stair, 1244, 590, 256, 145, 'Field Map');
+el('rect', { x: 1270, y: 622, width: 210, height: 88 }, el('clipPath', { id: 'tileClip' }, defs));
+const persp = g(g(t3, { 'clip-path': 'url(#tileClip)' }));
+for (let i = -7; i <= 7; i++) for (let j = 0; j < 10; j++) { const k = (j + 1) / 10, X = 1370 + i * 21 * (.28 + k * .72), Y = 626 + k * 86, wid = 1 + k * 5, hh = 2 + k * 14; el('rect', { x: X - wid / 2, y: Y - hh, width: wid, height: hh, fill: i === 0 ? 'var(--cy4)' : j % 2 ? 'var(--cy)' : 'var(--cy2)', opacity: (.22 + R.range(0, .78)).toFixed(2) }, persp); }
+const tileBars = [...persp.children];
+const t4 = tile(stair, 1512, 590, 384, 145, 'Systems Bank', { fill: 'var(--b2)', ink: 'var(--cy3)' });
+const cells = CONFIG.bank.map((sid, i) => {
+  const x = 1534 + i * 37; el('rect', { x, y: 626, width: 30, height: 74, fill: 'var(--dk)', stroke: 'var(--cy2)', 'stroke-width': 1.5 }, t4);
+  const f = el('rect', { x: x + 3, y: 629, width: 24, height: 68, fill: 'var(--cy3)', class: 'gauge' }, t4); f.style.transformOrigin = '50% 100%';
+  lbl(t4, x + 15, 721, sys.get(sid).code, { anchor: 'middle', fill: 'var(--cy3)', size: 16, weight: 500 });
+  return { f, sid };
+});
+const t5 = tile(stair, 697, 747, 340, 145, null);
+const buses = CONFIG.buses.map(([n, sid], i) => { const r = ring(t5, 748 + i * 80, 802, 32, { w: 4, value: 0, name: n, nameBelow: true, fs: 36, col: 'var(--tl)' }); r.sid = sid; return r; });
+const t6 = tile(stair, 1049, 747, 300, 145, 'Levels');
+const levelUI = CONFIG.levels.map(([n, sid], i) => {
+  const y = 786 + i * 32; lbl(t6, 1072, y + 17, n, { fill: 'var(--cy2)', size: 20 });
+  el('rect', { x: 1146, y, width: 150, height: 20, rx: 10, fill: 'var(--b3)' }, t6);
+  const f = el('rect', { x: 1146, y, width: 150, height: 20, rx: 10, fill: 'var(--cy3)', class: 'gauge' }, t6); f.style.transformOrigin = '0 50%';
+  const num = lbl(t6, 1332, y + 17, '0', { anchor: 'end', fill: 'var(--cy4)', size: 20 });
+  return { f, num, sid };
+});
+const t7 = tile(stair, 1361, 747, 279, 145, 'Status');
+lbl(t7, 1394, 796, 'Contacts', { fill: 'var(--cy4)', size: 20 });
+const contactsVal = lbl(t7, 1622, 796, String(CONFIG.contacts.length), { anchor: 'end', fill: 'var(--tl)', size: 20, weight: 400 });
+const statusUI = CONFIG.status.map(([n, sid], i) => { const y = 821 + i * 25; lbl(t7, 1394, y, n, { fill: 'var(--cy4)', size: 20 }); return { v: lbl(t7, 1622, y, '', { anchor: 'end', fill: 'var(--tl)', size: 20, weight: 400 }), sid }; });
+const t8 = tile(stair, 1652, 747, 244, 145, null, { fill: 'var(--v1)' });
+const sysBtns = {};
+[['Audio = [Off]  M', 'audio'], ['Fullscreen  F', 'fs'], ['Auto = [Idle]  A', 'auto'], ['Red Alert  R', 'alert']].forEach(([l, id], i) => { sysBtns[id] = block(t8, 1668, 755 + i * 33, id === 'auto' ? 178 : 208, 28, { fill: id === 'alert' ? 'var(--cy3)' : 'var(--b2)', label: l, color: id === 'alert' ? 'var(--dk)' : 'var(--cy2)', size: 21, align: 'start', inset: 10, weight: 500, btn: true, id }); });
+sysBtns.autoSkip = block(t8, 1850, 821, 26, 28, { fill: 'var(--b3)', label: '>>', color: 'var(--cy3)', size: 18, align: 'middle', weight: 600, btn: true, id: 'autoSkip' });
+sysBtns.autoSkip.setAttribute('aria-label', 'Start autopilot now');
+const t9 = tile(stair, 854, 904, 296, 145, 'Trim');
+const sliders = ['Gain', 'Bias'].map((n, i) => { const y = 958 + i * 42; lbl(t9, 876, y + 7, n, { fill: 'var(--cy2)', size: 20 }); el('rect', { x: 930, y, width: 196, height: 3, fill: 'var(--b1)' }, t9); for (let k = 0; k <= 14; k++) el('rect', { x: 930 + k * 14, y: y + 3, width: 1, height: k % 2 ? 4 : 7, fill: 'var(--b1)' }, t9); return el('circle', { cx: 0, cy: y + 1.5, r: 9, fill: 'var(--cy3)', class: 'thumbv', style: 'transform:translateX(1000px)' }, t9); });
+const t10 = tile(stair, 1162, 904, 348, 145, 'Codes');
+const codes = [];
+for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) codes.push(block(t10, 1198 + c * 76, 938 + r * 33, 70, 27, { fill: r === 1 && c === 2 ? 'var(--v1)' : 'var(--b3)', label: `${R.int(10, 99)}-${R.int(100, 999)}`, color: 'var(--cy4)', size: 19, align: 'middle', inset: 2, weight: 400 }));
+const t11 = tile(stair, 1522, 904, 374, 145, null, { fill: 'var(--b1)' });
+lbl(t11, 1546, 936, CONFIG.ship.prefix, { fill: 'var(--dk)', size: 24, weight: 600 });
+lbl(t11, 1546, 978, CONFIG.ship.name, { fill: 'var(--cy4)', size: 54, weight: 500 });
+lbl(t11, 1546, 1004, `${CONFIG.ship.registry} • ${CONFIG.ship.class}`, { fill: 'var(--dk)', size: 22, weight: 600 });
+lbl(t11, 1546, 1030, `Built ${CONFIG.build} • ${CONFIG.version}`, { fill: 'var(--dk)', size: 20, weight: 600 });
+[[1790, 'var(--cy3)'], [1812, 'var(--cy4)'], [1834, 'var(--v2)']].forEach(([x, c]) => el('circle', { cx: x, cy: 945, r: 6, fill: c, class: 'blink3', style: `animation-delay:-${R.range(0, 3).toFixed(1)}s` }, t11));
+
+/* ---------- telemetry: every readout is a view of the systems model ---------- */
+function refreshTele() {
+  cells.forEach(({ f, sid }) => { const n = sys.get(sid); f.style.transform = `scaleY(${Math.max(.04, lvl(sid)).toFixed(3)})`; f.setAttribute('fill', stateCol[n.state]); });
+  levelUI.forEach(({ f, num, sid }) => { const n = sys.get(sid); f.style.transform = `scaleX(${Math.max(.03, lvl(sid)).toFixed(3)})`; f.setAttribute('fill', stateCol[n.state]); num.textContent = Math.round(lvl(sid) * 100); });
+  statusUI.forEach(({ v, sid }) => { const s = sys.get(sid).state; v.textContent = stateWord[s]; v.setAttribute('fill', stateCol[s]); });
+  buses.forEach((r) => { r.set(lvl(r.sid) * 100); r.tint(stateCol[sys.get(r.sid).state]); });
+  ringsB.forEach((r, i) => { r.set(lvl(CONFIG.rings[i][1]) * 100); });
+  output.set(lvl('reactor') * 100);
+  navRows.forEach(({ bar, sid }) => bar.led.setAttribute('fill', stateCol[sys.get(sid).state]));
+  waveTarget = .25 + .75 * lvl('sensors');
+  globeCol = sys.get('computer').state === 'off' ? '#2a4a7a' : '#67CAF0';
+}
+sys.on(() => refreshTele());
+refreshTele();
+
+/* ========== loader ========== */
+const loader = g(svg, { id: 'loader' });
+el('rect', { x: 0, y: 0, width: 1920, height: 1080, fill: '#000' }, loader);
+P(g(loader, { transform: 'translate(1920 0) scale(-1 1)' }), 'M488 244H830C845 244 846 252 860 252H1432A32 32 0 0 1 1464 284V330C1464 352 1454 367 1442 379L1400 424L1395 418L1436 374C1448 361 1458 350 1458 330V286A28 28 0 0 0 1430 258H870C850 258 842 287 806 287H512A28 28 0 0 0 484 315V562H456V276A32 32 0 0 1 488 244ZM456 575H484V664A29 29 0 0 0 513 693H1100C1140 693 1160 668 1190 642L1195 648C1165 674 1145 699 1102 699H494A38 38 0 0 1 456 661Z', 'var(--b1)');
+text(loader, 1120, 276, `Build > ${CONFIG.version}`, { fill: 'var(--tx)', size: 30, weight: 400, ls: '.04em' });
+text(loader, 800, 424, CONFIG.name, { fill: 'var(--cy2)', size: 106, weight: 600, ls: '.04em' });
+const loadLine = text(loader, 801, 522, 'Bringing Systems Online', { fill: '#208FE1', size: 62, weight: 300, ls: '.02em' });
+const counterT = text(loader, 800, 652, '5', { fill: 'var(--cy)', size: 40, weight: 500 });
+text(loader, 1010, 652, `${shipName} • Click to skip`, { fill: 'var(--tx)', size: 24, weight: 400, opacity: .85 });
+[[1050, 'var(--cy3)'], [1089, 'var(--v2)'], [1127, '#208FE1']].forEach(([x, c], i) => el('circle', { cx: x - 160, cy: 641, r: 9, fill: c, class: 'lt', style: `--d:${(1.1 + i * .23).toFixed(2)}s` }, loader));
+for (let i = 0; i < 32; i++) {
+  const third = i % 3 === 0, rev = i % 2 === 0;
+  el('rect', { x: rev ? 1410 : 770, y: 568 + R.int(-15, 15), width: third ? 40 : 14, height: third ? 1 : 2, fill: 'var(--cy)', class: 'glitch', style: `--L:${rev ? -640 : 640}px;--ad:${(-R.range(0, 8)).toFixed(2)}s` }, loader);
+}
+const LC = { x: 615, y: 540 };
+el('circle', { cx: LC.x, cy: LC.y, r: 158, fill: '#000' }, loader);
+el('circle', { cx: LC.x, cy: LC.y, r: 154, fill: 'none', stroke: 'var(--dk2)', 'stroke-width': 7, 'stroke-dasharray': '64 4' }, loader);
+const coreTicks = g(loader, { class: 'spin', style: '--d:17s' });
+for (let i = 0; i < 180; i++) { const a = (i / 180) * 6.283, l = R.pick([10, 18, 28, 42]), [x0, y0] = polar(LC.x, LC.y, 96, a), [x1, y1] = polar(LC.x, LC.y, 96 + l, a); el('line', { x1: x0, y1: y0, x2: x1, y2: y1, stroke: i % 11 ? 'var(--cy2)' : 'var(--cy3)', 'stroke-width': R.pick([1, 1.5, 4]), opacity: R.pick([.35, .6, .9]) }, coreTicks); }
+el('circle', { cx: LC.x, cy: LC.y, r: 142, fill: 'none', stroke: 'var(--b3)', 'stroke-width': 2, 'stroke-dasharray': '34 6 12 9', class: 'spinr', style: '--d:11s' }, loader);
+const coreRad = el('radialGradient', { id: 'coreR' }, defs);
+[[0, '#5bb0d2'], [.68, '#2a6f93'], [.86, '#0d2b44'], [1, '#00111f']].forEach(([o, c]) => el('stop', { offset: o, 'stop-color': c }, coreRad));
+el('circle', { cx: LC.x, cy: LC.y, r: 92, fill: 'url(#coreR)' }, loader);
+
+/* ========== shell behaviour ========== */
+let hotNav = -1, noticeTok = 0, currentTitle = 'Hull Profile';
+const TONES = { plan: [470, 1300, 'var(--cy)'], profile: [470, 1400, 'var(--cy3)'], scan: [470, 1210, 'var(--v2)'], course: [470, 1500, 'var(--tl)'] };
+function setHighlight(i) {
+  if (hotNav >= 0) { const o = navRows[hotNav]; o.bar.rect.setAttribute('fill', o.base); o.bar.label.setAttribute('fill', 'var(--cy2)'); }
+  hotNav = i; const n = navRows[i], teal = R.chance(.34);
+  n.bar.rect.setAttribute('fill', teal ? 'var(--tl)' : 'var(--v2)'); n.bar.label.setAttribute('fill', teal ? 'var(--dk)' : 'var(--cy4)');
+}
+/* A system gets the operator's attention: nav key, zoom inset and the parts themselves. */
+function focusSystem(id) { const i = navRows.findIndex((r) => r.sid === id); if (i >= 0) setHighlight(i); setZoom(id); hot(id); }
+function notice(txt, col = '#FAD146', ms = 9000) {
+  if (A().state.alert) return;
+  const tok = ++noticeTok; viewTitle.textContent = txt; viewTitle.setAttribute('fill', col); core.flick(viewTitle, 3);
+  A().sc.after(ms, () => { if (tok === noticeTok) { viewTitle.textContent = currentTitle; viewTitle.setAttribute('fill', 'var(--cy2)'); core.flick(viewTitle, 1); } });
+}
+const shell = {
+  module(m) {
+    settle(); noticeTok++;
+    const i = VIEW_IDS.indexOf(m.id), tone = TONES[m.id] || TONES.profile;
+    currentTitle = m.title; viewTitle.textContent = m.title; viewTitle.setAttribute('fill', 'var(--cy2)'); core.flick(viewTitle, 3);
+    headPath.style.d = `path("${headD(tone[0], tone[1])}")`;
+    brackets.forEach((b) => b.setAttribute('fill', tone[2]));
+    stamp.textContent = stamp.textContent.replace(/_\d+$/, (s) => '_' + ((+s.slice(1) % 9) + 1));
+    viewBtns.forEach((b, k) => { const on = k === i; b.rect.setAttribute('fill', on ? 'var(--cy3)' : '#000'); b.label.setAttribute('fill', on ? 'var(--dk)' : 'var(--cy2)'); b.dot.classList.toggle('hidden', !on); b.dot.setAttribute('fill', 'var(--dk)'); });
+    bandTicks.forEach((t, k) => t.setAttribute('fill', k % 10 ? 'var(--b1)' : tone[2]));
+    sound('press', [1240, 1660, 1400]);
+  },
+  alert(on) {
+    alertBanner.classList.toggle('hidden', !on);
+    viewTitle.classList.toggle('hidden', on);
+    [stripFill, fieldFill].forEach((n) => n.classList.toggle('pulseFrame', on));
+    sys.set('shields', on ? 'nominal' : 'standby');
+    sound('alert', on ? [660, 880, 660, 880] : [880, 520], .14, .06);
+  },
+};
+
+/* The common autopilot sub-actions: every module gets these on top of its own. */
+const CAUTION_POOL = ['podP', 'podS', 'mainDrive', 'coolant', 'sensors', 'computer', 'lifeSupport', 'bus'];
+let spin = 0;
+const common = [
+  { p: .5, run() { spin += (R.chance(.5) ? 1 : -1) * R.int(40, 130); spunA.style.transform = `rotate(${spin}deg)`; spunB.style.transform = `rotate(${-spin * 1.6}deg)`; } },
+  { p: .6, run() { setHighlight(R.int(0, navRows.length - 1)); core.flick(navRows[hotNav].bar, 1); } },
+  { p: .5, run() { focusSystem(R.pick(navRows).sid); } },
+  { p: .25, run() {
+    const id = R.pick(CAUTION_POOL.filter((s) => sys.get(s).state === 'nominal')); if (!id) return;
+    const alertish = R.chance(.2); sys.set(id, alertish ? 'alert' : 'caution'); focusSystem(id);
+    notice(`${alertish ? 'Fault' : 'Caution'}: ${sys.get(id).name}`, alertish ? '#E55882' : '#FAD146', 12000);
+    A().sc.after(R.range(15000, 32000), () => { const n = sys.get(id); if (n.own === 'caution' || n.own === 'alert') sys.set(id, 'nominal'); });
+  } },
+  { p: .3, run() { VG.contact(R.int(0, CONFIG.contacts.length - 1)); } },
+];
+/* Show a contact: the notice line carries it, and the scan module marks it on the sweep. */
+VG.contact = (i) => {
+  const c = CONFIG.contacts[i]; notice(`Contact: ${c[0]} • ${c[2]}`, 'var(--cy3)', 7000);
+  const m = A().mods.get('scan'); if (m && m.layer && m.select) m.select(i);
+  core.flick(contactsVal, 2);
+};
+
+Object.assign(VG, { svg, defs, content, main, header, band, strip, field, stair, tiles: [...stair.children], P, lbl, tri, ring, busy, tile, fan, sys, core, bind, hot, partsOf, settle, focusSystem, setHighlight, notice, setZoom, common, shell, sound, stateCol, hullBind, refreshTele, loader, loadLine, counterT, ringsB, buses, output, cluster, spunA, spunB, drawWaves, drawGlobe, sliders, codes, tileBars, cells, zoomPct, clockT, sysBtns, viewBtns, navRows, VIEW_IDS, cross, headLights });
+})();
+</script>
+<script src="vanguard-modules/plan.js"></script>
+<script src="vanguard-modules/profile.js"></script>
+<script src="vanguard-modules/scan.js"></script>
+<script src="vanguard-modules/course.js"></script>
+<script>
+(function () {
+const VG = window.VG, { CONFIG, sys, core, sound } = VG;
+const { R, audio, FMT } = LCARS;
+const modules = VG.VIEW_IDS.map((id) => VG.MODULES.find((m) => m.id === id));
+const app = core.app({ svg: VG.svg, world: VG.main, content: VG.content, pages: ['main'], modules, shell: VG.shell, auto: CONFIG.auto });
+/* Sampled console sounds from assets/sounds/ (synth chirps remain a fallback). */
+LCARS.sfx.attach(app, { base: 'sounds/', sys });
+VG.app = app;
+const q = new URLSearchParams(location.search);
+
+/* ---------- boot: the loader counts down, a hard cut, then the panels arrive on uneven delays ---------- */
+const arrivals = [[VG.header, 0, -46], [VG.band, 0, 0], [VG.strip, -220, 0], [VG.field, -140, 24], ...VG.tiles.map((t, i) => [t, i % 4 < 2 ? 70 : -30, 46])];
+const gaps = [0, 210, 130, 340, 90, 250, 60, 170, 300, 80, 190, 120, 260, 70, 150];
+core.prepare(arrivals.map((a) => a[0]), {});
+arrivals.forEach(([n, dx, dy]) => { n.style.transform = `translate(${dx}px, ${dy}px)`; });
+core.ambient.lights([...VG.headLights.children], [13, 42]);
+function arrive() { let t = 0; arrivals.forEach(([n], i) => { t += gaps[i % gaps.length]; app.sc.after(t, () => core.release(n)); }); return t; }
+let cutDone = false, countdown = null;
+function cut() {
+  if (cutDone) return; cutDone = true; clearInterval(countdown);
+  VG.loader.remove();
+  sys.all('off');
+  const total = arrive();
+  app.sc.after(Math.min(1300, total * .55), () => app.go(q.get('module') || 'profile', { boot: true }));
+  sound('power', [520, 780, 1040, 1320], .09, .05);
+}
+sys.all('off');
+if (LCARS.REDUCED || q.has('noboot')) cut();
+else {
+  let n = 5;
+  countdown = setInterval(() => { n -= 1; VG.counterT.textContent = n; if (n <= 0) cut(); else VG.loadLine.textContent = ['Reading Telemetry', 'Linking Panels', 'Waking Instruments', 'Bringing Systems Online'][(4 - n) % 4]; audio.chirp([900 + n * 90], .04, .02); }, 760);
+  VG.loader.addEventListener('pointerdown', cut);
+}
+
+/* ---------- controls ---------- */
+let audioOn = false;
+const setAudio = () => { audioOn = audio.toggle(); VG.sysBtns.audio.label.textContent = `Audio = [${audioOn ? 'On' : 'Off'}]  M`; };
+const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
+const curIdx = () => Math.max(0, VG.VIEW_IDS.indexOf(app.state.module));
+const view = (i) => app.go(VG.VIEW_IDS[(i + 4) % 4]);
+LCARS.wireButtons(VG.svg, (id) => {
+  if (!cutDone && id !== 'audio') return; /* nothing behind the loader takes presses until the cut */
+  sound('press');
+  if (!id) return;
+  if (id.startsWith('view:')) app.go(id.slice(5));
+  else if (id === 'audio') setAudio();
+  else if (id === 'fs') toggleFs();
+  else if (id === 'alert') app.alert(!app.state.alert);
+  else if (id === 'auto') app.auto.toggle();
+  else if (id === 'autoSkip') app.auto.skip();
+  else if (id.startsWith('nav:')) VG.focusSystem(id.slice(4));
+});
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key;
+  /* during the loader only mute and fullscreen work; views and alert wait for the cut */
+  if (!cutDone && !'mMfF'.includes(k)) return;
+  if (k === 'r' || k === 'R') app.alert(!app.state.alert);
+  else if (k === 'm' || k === 'M') setAudio();
+  else if (k === 'f' || k === 'F') toggleFs();
+  else if (k === 'a' || k === 'A') app.auto.toggle();
+  else if (k === 'ArrowRight' || k === 'ArrowDown') view(curIdx() + 1);
+  else if (k === 'ArrowLeft' || k === 'ArrowUp') view(curIdx() - 1);
+  else if (k >= '1' && k <= '4') app.go(VG.VIEW_IDS[+k - 1]);
+  else if (k === 'd') app.go(R.pick(VG.VIEW_IDS.filter((v) => v !== app.state.module)));
+  else if (k === 'D') app.go('profile');
+});
+app.auto.on((mode) => {
+  const b = VG.sysBtns.auto;
+  b.label.textContent = `Auto = [${mode === 'active' ? 'On' : mode === 'idle' ? 'Idle' : 'Off'}]  A`;
+  b.rect.setAttribute('fill', mode === 'active' ? 'var(--tl)' : 'var(--b2)'); b.label.setAttribute('fill', mode === 'active' ? 'var(--dk)' : 'var(--cy2)');
+});
+
+/* ---------- shell ambient: independent clocks, nothing in step ---------- */
+function tickClock() { const d = new Date(); VG.clockT.textContent = [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':'); }
+tickClock(); setInterval(tickClock, 1000);
+VG.setHighlight(4);
+app.sc.every(1900, () => { /* levels drift while a system is nominal */
+  sys.nodes.forEach((n) => { if (n.state === 'nominal') n.level = Math.max(.5, Math.min(.96, n.level + R.range(-.045, .045))); });
+  VG.refreshTele();
+  VG.cross.style.opacity = R.pick([1, .6, 1]);
+});
+app.sc.every(3100, () => VG.sliders.forEach((th) => { th.style.transform = `translateX(${R.int(940, 1116)}px)`; }));
+app.sc.every(1100, () => { for (let i = 0; i < 12; i++) R.pick(VG.tileBars).setAttribute('opacity', R.range(.15, 1).toFixed(2)); });
+app.sc.every(1370, () => { const c = R.pick(VG.codes); c.label.textContent = FMT.pair(); });
+if (!LCARS.REDUCED) { let last = 0; (function loop(ts) { requestAnimationFrame(loop); if (ts - last < 66 || document.hidden) return; last = ts; const t = ts / 1000; VG.drawWaves(t); VG.drawGlobe(t); })(0); }
+VG.sliders.forEach((th) => { th.style.transform = `translateX(${R.int(940, 1116)}px)`; });
+VG.setZoom('reactor');
+
+/* Public hook for real data and for tests */
+window.VANGUARD = { app, sys, setAlert: (on) => app.alert(on), setView: (i) => app.go(VG.VIEW_IDS[i]), setOutput: (v) => VG.output.set(v), setSystem: (id, s) => sys.set(id, s), focus: VG.focusSystem };
+})();
+</script>
+</body>
+</html>

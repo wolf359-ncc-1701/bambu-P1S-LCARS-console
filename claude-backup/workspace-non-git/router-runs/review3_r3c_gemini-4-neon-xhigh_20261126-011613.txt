@@ -1,0 +1,30 @@
+### Medium — `frontend/src/lcars/kiosk.ts`: Night-mode backlight cap is disabled whenever idle dimming is off
+
+**Code**
+```ts
+export type Light = 'full' | 'print' | 'standby' | 'ambient' | 'sleep' | 'night'
+const LEVEL: Record<Light, number> = { full: -1, print: .5, standby: .08, ambient: .035, sleep: .035, night: .18 }
+let sleeping = false
+export const setLight = (l: Light) => {
+  const b = bridge()
+  if (!dimPref.on) l = 'full'
+  if (l === kiosk.light) return
+```
+
+**Why it is wrong**
+`dimPref.on` controls the separate "Idle dimming" setting (`k_dim`), whereas `'night'` (`LEVEL.night = .18`) is for active use inside the night window ("the backlight never goes above a low level unless there is a red alert"). Because `setLight` unconditionally rewrites every level to `'full'` when `!dimPref.on`, turning off idle dimming also defeats night mode's backlight cap. Note that merely exempting `l !== 'night'` is insufficient: entering an idle/standby state (`'print'`, `'standby'`, `'ambient'`, `'sleep'`) during the night window with `!dimPref.on` would then jump brightness up from `0.18` to full (`-1`).
+
+**Failure scenario**
+A user turns off "Idle dimming" (to keep the screen bright during daytime prints) and enables "Night" mode (`23:00–07:00`). During the night window, `setLight('night')` (and any idle transition) is forced to `l = 'full'`, calling `b.setBrightness(-1)` and leaving the screen at full system brightness all night.
+
+**Minimal fix**
+Import `isNight` from `./night` and cap non-`'full'` levels at `'night'` during the night window when idle dimming is off (preserving explicit `'full'` for red alerts):
+```ts
+import { isNight } from './night'
+```
+```ts
+export const setLight = (l: Light) => {
+  const b = bridge()
+  if (!dimPref.on && l !== 'full') l = isNight() ? 'night' : 'full'
+  if (l === kiosk.light) return
+```

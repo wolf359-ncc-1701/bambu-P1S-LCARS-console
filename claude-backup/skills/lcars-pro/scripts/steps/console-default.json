@@ -1,0 +1,14 @@
+[
+  { "wait": 1500, "shot": "boot" },
+  { "wait": 3500 },
+  { "key": "Enter", "wait": 17000, "shot": "main" },
+  { "motion": "main-idle" },
+  { "wait": 3000, "shot": "later" },
+  { "key": "r", "wait": 2500, "shot": "alert" },
+  { "key": "r", "wait": 1500 },
+  { "key": "ArrowLeft", "wait": 2500, "shot": "left" },
+  { "key": "ArrowRight", "wait": 1500 },
+  { "key": "ArrowRight", "wait": 2500, "shot": "right" },
+  { "key": "ArrowLeft", "wait": 1500 },
+  { "key": "ArrowUp", "wait": 2500, "shot": "zoom" }
+]

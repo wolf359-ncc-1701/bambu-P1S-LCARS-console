@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LCARS Fixture</title>
+<link href="fonts/fonts.css" rel="stylesheet">
+<style>
+  :root {
+    --g0:#000; --g1:#1E2229; --g2:#2F3749; --g3:#52596E; --g4:#6D748C; --g5:#9EA5BA; --g6:#DFE1E8;
+    --c0:#002241; --c1:#1C3C55; --c2:#2A7193; --c3:#37A6D1; --c4:#67CAF0; --c5:#93E1FF;
+    --o1:#EF1D10; --o2:#E7442A; --o3:#FF6753; --o4:#FF977B; --o5:#FCC59D; --o6:#FAE3C7;
+    --title-t:#FF977B; --title:var(--title-t); --wall:#C9CDD6; --rail:#52596E; --quiet:#7a3a2c;
+  }
+  /* Red alert is state on the root; the environment follows through custom properties. */
+  :root[data-alert] { --title:#FF3B1F; --wall:#FF6753; --rail:#8E2413; --quiet:#A82C18; }
+  html, body { height: 100%; margin: 0; background: #000; overflow: hidden; }
+  .lcars-stage { display: block; font-family: Antonio, "Arial Narrow", Helvetica, sans-serif; text-transform: uppercase; user-select: none; }
+  text { font-family: inherit; }
+  .btn { cursor: pointer; outline: none; }
+  .btn:hover { filter: brightness(1.15); }
+  .btn:active { filter: brightness(.8); }
+  .btn:focus-visible .face { stroke: var(--c5); stroke-width: 4; }
+  .flick { animation: lcB2 .4s linear 1; }
+  .lt { animation: lt var(--d, 2s) steps(1) infinite; }
+  @keyframes lt { 0%{opacity:1} 34%{opacity:.35} 58%{opacity:.08} 76%{opacity:1} }
+  /* Per-frame motion must never ride the global .6s transitions. */
+  .lcars-stage .nt, .lcars-stage .nt * { transition: none !important; }
+  /* Doors are heavy objects: long ease, no bounce. Duration follows the actuator system. */
+  .lcars-stage .door { transition: transform var(--dt, 2s) cubic-bezier(.5,0,.33,1); }
+  .flow { stroke-dasharray: 5 15; animation: flow 1.6s linear infinite; }
+  @keyframes flow { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+  .destBlink { animation: destBlink .5s steps(2) infinite; }
+  @keyframes destBlink { 50% { opacity: .55; } }
+  .pulse { animation: pulse 3.3s steps(5) infinite alternate; }
+  @keyframes pulse { from{opacity:.55} to{opacity:1} }
+  .loaderBar { animation: loaderBar .9s ease-in-out infinite alternate; animation-delay: var(--ad); }
+  @keyframes loaderBar { from { opacity: .25 } to { opacity: 1 } }
+  .warnBlink { animation: lcBlinkLoop 1.2s steps(2) infinite; }
+  /* Lift systems: state is an attribute on the group, colour follows. */
+  .node { --nc: var(--c3); }
+  .node[data-sys=off] { --nc: var(--g2); opacity: .45; }
+  .node[data-sys=standby] { --nc: var(--g4); opacity: .75; }
+  .node[data-sys=nominal] { --nc: var(--c3); }
+  .node[data-sys=caution] { --nc: var(--o4); }
+  .node[data-sys=alert] { --nc: #FF3B1F; animation: lcBlinkLoop 1.4s steps(2) infinite; }
+  .node .nc { fill: var(--nc); }
+  .node .ncs { stroke: var(--nc); fill: none; }
+</style>
+</head>
+<body>
+<script src="lcars-kit.js"></script>
+<script src="lcars-core.js"></script>
+<script src="lcars-sounds.js"></script>
+<script>
+/* A fixture screen belongs to a physical thing and does one job. Replace CONFIG with the
+   real places: the shaft diagram, routes, directory and maintenance screens derive from it. */
+const CONFIG = {
+  ship: { prefix: 'U.S.S.', name: 'Hesper', registry: 'NCC-81632', class: 'Lantern Class' },
+  unit: 'Lift 04',
+  shaft: 'Shaft 04',
+  build: 'Build 2026.11-A',
+  start: 3,
+  /* Listed top to bottom. `junction` marks a transfer to another shaft. */
+  decks: [
+    { n: 1, name: 'Bridge', zone: 'Primary Hull Forward', places: [['Main Bridge', 'Frame 1 Fwd'], ['Ready Room', 'Frame 2 Stbd'], ['Briefing Room', 'Frame 2 Port'], ['Observation Lounge', 'Frame 3 Aft'], ['Captain\'s Yacht Dock', 'Frame 4 Dorsal']] },
+    { n: 4, name: 'Operations', zone: 'Primary Hull Core', places: [['Operations Centre', 'Frame 11 Fwd'], ['Transporter Room 1', 'Frame 12 Port'], ['Transporter Room 2', 'Frame 12 Stbd'], ['Security Office', 'Frame 14 Port'], ['Brig', 'Frame 14 Stbd'], ['Shuttle Control', 'Frame 16 Aft']] },
+    { n: 7, name: 'Science Labs', junction: 'H-1', zone: 'Primary Hull Ventral', places: [['Stellar Cartography', 'Frame 21 Fwd'], ['Astrometrics Lab', 'Frame 22 Port'], ['Biology Lab', 'Frame 23 Stbd'], ['Chemistry Lab', 'Frame 24 Stbd'], ['Sensor Array Control', 'Frame 26 Aft'], ['Transfer Hub H-1', 'Frame 25 Core']] },
+    { n: 12, name: 'Medical', zone: 'Primary Hull Aft', places: [['Sickbay', 'Frame 31 Fwd'], ['Surgical Suite', 'Frame 31 Port'], ['Pharmacy', 'Frame 32 Stbd'], ['Quarantine Ward', 'Frame 33 Port'], ['Counselling Office', 'Frame 34 Stbd']] },
+    { n: 18, name: 'Quarters', junction: 'H-2', zone: 'Secondary Hull Forward', places: [['Officer Quarters', 'Frame 41 Port'], ['Crew Quarters', 'Frame 42 Stbd'], ['Guest Suites', 'Frame 44 Fwd'], ['Gymnasium', 'Frame 46 Aft'], ['Holodeck 1', 'Frame 47 Aft'], ['Transfer Hub H-2', 'Frame 45 Core']] },
+    { n: 24, name: 'Mess Hall', zone: 'Secondary Hull Midship', places: [['Main Mess', 'Frame 51 Port'], ['Galley', 'Frame 52 Stbd'], ['Wardroom', 'Frame 53 Fwd'], ['Arboretum', 'Frame 54 Aft'], ['Chapel', 'Frame 55 Stbd']] },
+    { n: 31, name: 'Engineering', junction: 'H-3', zone: 'Secondary Hull Aft', places: [['Main Engineering', 'Frame 61 Core'], ['Warp Core Chamber', 'Frame 62 Core'], ['Impulse Control', 'Frame 63 Aft'], ['EPS Substation', 'Frame 64 Port'], ['Machine Shop', 'Frame 65 Stbd'], ['Transfer Hub H-3', 'Frame 66 Core']] },
+    { n: 36, name: 'Cargo Bay', zone: 'Secondary Hull Ventral', places: [['Cargo Bay 1', 'Frame 71 Fwd'], ['Cargo Bay 2', 'Frame 72 Aft'], ['Shuttlebay Access', 'Frame 73 Port'], ['Hazmat Storage', 'Frame 74 Stbd'], ['Docking Port Control', 'Frame 75 Aft']] },
+  ],
+  /* Neighbouring cars on the same network, shown as traffic in the shaft diagram. */
+  cars: [{ id: '02', deck: 7, lane: 0 }, { id: '03', deck: 24, lane: 1 }, { id: '05', deck: 31, lane: 0 }],
+  /* The lift's own machinery. Each system feeds from EPS. */
+  systems: [
+    { id: 'eps', label: 'EPS Tap', unit: 'GW' },
+    { id: 'drive', label: 'Car Drive', unit: '% torque' },
+    { id: 'dampers', label: 'Inertial Dampers', unit: '% field' },
+    { id: 'doorAct', label: 'Door Actuators', unit: 's cycle' },
+    { id: 'shaftLight', label: 'Shaft Lighting', unit: '% lux' },
+    { id: 'comms', label: 'Intercom Link', unit: 'dBm' },
+  ],
+  themes: {
+    standard: { slat: '#B37A2C', louvre: '#4CAFD0', title: '#FF977B' },
+    gold: { slat: '#B37A2C', louvre: '#C9913F', title: '#FCC59D' },
+    ice: { slat: '#2A7193', louvre: '#67CAF0', title: '#67CAF0' },
+    mono: { slat: '#6D748C', louvre: '#9EA5BA', title: '#DFE1E8' },
+  },
+  /* Standby behaviour. A lift panel is watched from across a room, so the wait is short. */
+  auto: { idle: 45, level: 'normal' },
+};
+window.FX = { CONFIG };
+</script>
+<script src="fixture-modules/select.js"></script>
+<script src="fixture-modules/transit.js"></script>
+<script src="fixture-modules/directory.js"></script>
+<script src="fixture-modules/maintenance.js"></script>
+<script>
+(function () {
+const { el, g, text, rrect, elbow, lights, audio, wireButtons, REDUCED, R } = LCARS;
+const core = LCARS.core;
+const F = window.FX;
+const svg = LCARS.stage(1920, 1080);
+const defs = el('defs', null, svg);
+const decks = CONFIG.decks, D0 = decks[0].n, D1 = decks[decks.length - 1].n;
+const pad = (n) => String(Math.round(n)).padStart(2, '0');
+const shipName = `${CONFIG.ship.prefix} ${CONFIG.ship.name} • ${CONFIG.ship.registry}`;
+
+function linear(id, stops, x2 = 0, y2 = 1) { const lg = el('linearGradient', { id, x1: 0, y1: 0, x2, y2 }, defs); stops.forEach(([o, c]) => el('stop', { offset: o, 'stop-color': c }, lg)); }
+linear('plateFace', [[0, '#47423C'], [1, '#908E8C']], 1, 1);
+linear('plateOut', [[0, '#6A665F'], [1, '#4A463F']]);
+linear('slate', [[0, '#60677C'], [1, '#474E62']]);
+linear('slateDark', [[0, '#3A4156'], [1, '#2F3749']]);
+linear('slateWarm', [[0, '#8A6248'], [1, '#5E402F']]);
+linear('slateWarmDark', [[0, '#563C2C'], [1, '#3A2A20']]);
+linear('bronze', [[0, '#8A857D'], [.5, '#5C5850'], [1, '#3C3833']]);
+const rg = el('radialGradient', { id: 'doorMetal', cx: .5, cy: .4, r: .85 }, defs);
+[[0, '#57534C'], [.6, '#4A4640'], [1, '#2A2826']].forEach(([o, c]) => el('stop', { offset: o, 'stop-color': c }, rg));
+const sh = el('filter', { id: 'plateShadow', x: '-10%', y: '-15%', width: '120%', height: '130%' }, defs);
+el('feDropShadow', { dx: 0, dy: 3, stdDeviation: 5, 'flood-color': '#000', 'flood-opacity': .55 }, sh);
+
+/* Everything except the boot doors lives in one world group, so the core owns it. */
+const world = g(svg, { class: 'lc-world' });
+
+/* ========== systems: the lift's machinery as a dependency graph ========== */
+const sys = core.systems(CONFIG.systems.map((s) => ({ id: s.id, deps: s.id === 'eps' ? [] : ['eps'] })));
+const SYSL = Object.fromEntries(CONFIG.systems.map((s) => [s.id, s]));
+const S = (id) => sys.get(id).state;
+
+/* What each fault means for the passenger. The panel never hides it. */
+function warnings() {
+  const out = [], T = {
+    eps: { caution: 'EPS tap fluctuating', alert: 'EPS feed lost, emergency power' },
+    drive: { caution: 'Drive torque low, reduced speed', alert: 'Drive fault, car locked' },
+    dampers: { caution: 'Damper field low, reduced speed', alert: 'Dampers critical, crawl speed' },
+    doorAct: { caution: 'Door actuator slow', alert: 'Door actuator fault, slow doors' },
+    shaftLight: { caution: 'Shaft lighting dim', alert: 'Shaft lighting on emergency' },
+    comms: { caution: 'Intercom degraded', alert: 'Intercom offline' },
+  };
+  sys.nodes.forEach((n) => {
+    if (n.state !== 'caution' && n.state !== 'alert') return;
+    const derived = n.state !== n.own && n.id !== 'eps';
+    out.push({ id: n.id, level: n.state, text: derived ? `${SYSL[n.id].label} limited by EPS` : T[n.id][n.state] });
+  });
+  return out.sort((a, b) => (a.level === 'alert' ? 0 : 1) - (b.level === 'alert' ? 0 : 1));
+}
+function speedFactor() {
+  let f = 1; const d = S('drive'), m = S('dampers');
+  if (d === 'caution') f = Math.min(f, .6);
+  if (m === 'caution') f = Math.min(f, .7);
+  if (m === 'alert') f = Math.min(f, .4);
+  return f;
+}
+function canMove() {
+  const e = S('eps'), d = S('drive');
+  if (e === 'off' || e === 'standby' || d === 'off' || d === 'standby') return { ok: false, why: 'Lift offline' };
+  if (d === 'alert') return { ok: false, why: 'Drive fault, car locked' };
+  return { ok: true };
+}
+const doorFactor = () => ({ nominal: 1, caution: 1.6, alert: 2.4 }[S('doorAct')] || 1);
+const lightGain = () => ({ nominal: 1, caution: .6, alert: .25, standby: .35, off: .08 }[S('shaftLight')] ?? 1);
+
+/* ========== lit wall: lights pass vertically, because the lift moves vertically ========== */
+const fo = el('foreignObject', { x: 0, y: 0, width: 1920, height: 1080 }, world);
+const wall = document.createElement('canvas'); wall.width = 1920; wall.height = 1080;
+wall.style.cssText = 'display:block;width:100%;height:100%';
+fo.appendChild(wall);
+const wc = wall.getContext('2d');
+let lastT = performance.now(), passPhase = 0, rafId = 0, wallKey = '';
+const SLAT = { x: 0, w: 84, h: 32, pitch: 48 }, LOUVRE = { x: 1852, w: 68, h: 18, pitch: 28 };
+let slatSprite, louvreSprite, theme = 'standard', alertOn = false;
+function sprite(w2, h2, draw) { const c = document.createElement('canvas'); c.width = w2; c.height = h2; draw(c.getContext('2d')); return c; }
+function applyTheme(name) {
+  theme = name; const t = CONFIG.themes[name];
+  const slat = alertOn ? '#8E2413' : t.slat, louvre = alertOn ? '#D8341C' : t.louvre;
+  slatSprite = sprite(SLAT.w, SLAT.h, (x) => {
+    const gr = x.createLinearGradient(0, 0, SLAT.w, 0); gr.addColorStop(0, slat + '30'); gr.addColorStop(.7, slat); gr.addColorStop(1, slat + 'cc');
+    x.fillStyle = gr; x.fillRect(0, 0, SLAT.w, SLAT.h);
+    x.strokeStyle = 'rgba(0,0,0,.2)';
+    for (let i = 0; i < SLAT.w; i += 8) for (let j = (i / 8) % 2 ? 0 : 4; j < SLAT.h; j += 8) { x.beginPath(); x.moveTo(i, j); x.lineTo(i + 4, j + 4); x.lineTo(i, j + 8); x.lineTo(i - 4, j + 4); x.closePath(); x.stroke(); }
+  });
+  louvreSprite = sprite(LOUVRE.w + 8, LOUVRE.h + 8, (x) => {
+    x.filter = 'blur(1.4px)'; x.fillStyle = louvre; x.fillRect(4, 4, LOUVRE.w, LOUVRE.h); x.filter = 'none';
+    x.globalCompositeOperation = 'source-atop'; x.fillStyle = 'rgba(0,12,20,.32)';
+    for (let i = 0; i < LOUVRE.h + 8; i += 3) x.fillRect(0, i, LOUVRE.w + 8, 1);
+  });
+  document.documentElement.style.setProperty('--title-t', t.title);
+  pump();
+}
+applyTheme('standard');
+const motion = { y: 0, speed: 0, target: 0, dir: 1 };
+const wallSt = { gain: 0, gainTo: 0 };   /* rib brightness: boot ramp, scaled by the lighting system */
+const streaks = Array.from({ length: 16 }, () => ({ x: R.pick([R.range(88, 100), R.range(1838, 1848)]), y: R.range(0, 1080), l: R.range(80, 320), v: R.range(.9, 1.7), c: R.pick(['#93E1FF', '#FAE3C7', '#FF977B']) }));
+function drawWall(ts) {
+  const t = ts / 1000, m = Math.min(1, Math.abs(motion.speed) / 26), pulse = alertOn ? .5 + .5 * Math.sin(t * Math.PI) : 0, k = wallSt.gain * lightGain();
+  wc.clearRect(0, 0, 1920, 1080);
+  if (k < .01) return;
+  let off = ((motion.y % SLAT.pitch) + SLAT.pitch) % SLAT.pitch;
+  for (let i = -1; i < 24; i++) { const y = i * SLAT.pitch + off; wc.globalAlpha = k * (alertOn ? .22 + .2 * pulse : .26 + .08 * Math.sin(y * .006 + t * .3) + m * .1); wc.drawImage(slatSprite, SLAT.x, y); }
+  off = ((motion.y * 1.6 % LOUVRE.pitch) + LOUVRE.pitch) % LOUVRE.pitch;
+  for (let i = -1; i < 40; i++) { const y = i * LOUVRE.pitch + off; const wave = .5 + .5 * Math.sin(y * .0075 - t * (.4 + m * 5) * motion.dir); wc.globalAlpha = k * (alertOn ? .2 + .25 * pulse : .12 + .3 * wave ** 1.6 + m * .15); wc.drawImage(louvreSprite, LOUVRE.x - 4, y - 4); }
+  wc.globalAlpha = 1;
+  if (m > .02) for (const s of streaks) {
+    s.y += motion.speed * s.v * 2; if (s.y > 1400) s.y = -340; if (s.y < -360) s.y = 1390;
+    const gr = wc.createLinearGradient(0, s.y, 0, s.y + s.l); gr.addColorStop(0, 'transparent'); gr.addColorStop(.5, s.c); gr.addColorStop(1, 'transparent');
+    wc.globalAlpha = m * .85 * k; wc.fillStyle = gr; wc.fillRect(s.x, s.y, 1.6, s.l);
+  }
+  wc.globalAlpha = 1;
+}
+
+/* ========== bezel: heavy control bay on the left, light shaft bracket on the right ========== */
+const frame = g(world, { id: 'frame' });
+const tlD = elbow({ x: 104, y: 28, w: 906, h: 250, bar: 40, stem: 28, R: 70, r: 34, corner: 'tl' });
+const blD = elbow({ x: 104, y: 772, w: 906, h: 250, bar: 30, stem: 28, R: 60, r: 30, corner: 'bl' });
+const Fp = {};   /* staged shell parts */
+Fp.tl = g(frame); el('path', { d: tlD, fill: 'url(#slate)' }, Fp.tl); const tlWarm = el('path', { d: tlD, fill: 'url(#slateWarm)', opacity: 0 }, Fp.tl);
+Fp.bl = g(frame); el('path', { d: blD, fill: 'url(#slateDark)' }, Fp.bl); const blWarm = el('path', { d: blD, fill: 'url(#slateWarmDark)', opacity: 0 }, Fp.bl);
+Fp.tr = g(frame); el('path', { d: elbow({ x: 1320, y: 28, w: 516, h: 150, bar: 20, stem: 26, R: 48, r: 24, corner: 'tr' }), fill: 'url(#slateDark)' }, Fp.tr);
+Fp.br = g(frame); el('path', { d: elbow({ x: 1320, y: 900, w: 516, h: 144, bar: 20, stem: 26, R: 48, r: 24, corner: 'br' }), fill: 'url(#slateDark)' }, Fp.br);
+Fp.barsL = g(frame); Fp.barsR = g(frame);
+const barsL = [[286, 150], [442, 58], [506, 202], [714, 50]].map(([y, h]) => el('rect', { x: 104, y, width: 28, height: h, fill: 'var(--g3)' }, Fp.barsL));
+const barsR = [[186, 240], [432, 70], [508, 386]].map(([y, h]) => el('rect', { x: 1810, y, width: 26, height: h, fill: 'var(--g2)' }, Fp.barsR));
+const BARS = {
+  select: { L: ['var(--g3)', 'var(--c2)', 'var(--g2)', 'var(--o4)'], R: ['var(--g2)', 'var(--c1)', 'var(--g2)'] },
+  transit: { L: ['var(--c3)', 'var(--c4)', 'var(--c2)', 'var(--o3)'], R: ['var(--c2)', 'var(--o4)', 'var(--c1)'] },
+  directory: { L: ['var(--o4)', 'var(--g3)', 'var(--c2)', 'var(--g2)'], R: ['var(--g3)', 'var(--c2)', 'var(--g2)'] },
+  service: { L: ['var(--g4)', 'var(--o3)', 'var(--g3)', 'var(--o2)'], R: ['var(--o4)', 'var(--g3)', 'var(--g2)'] },
+};
+Fp.text = g(frame);
+text(Fp.text, 180, 57, CONFIG.unit, { fill: '#000', size: 28, weight: 500, ls: '.04em' });
+/* Bezel buttons are small on purpose; the big targets are the deck plates. */
+function barBtn(x, wd, id, label) {
+  const G = g(Fp.text, { class: 'btn', 'data-id': id, role: 'button', tabindex: 0, 'aria-label': label });
+  G.face = el('rect', { x, y: 34, width: wd, height: 28, rx: 14, fill: '#000', class: 'face' }, G);
+  G.label = text(G, x + wd / 2, 56, label, { anchor: 'middle', fill: 'var(--g6)', size: 18, weight: 500, ls: '.03em' });
+  return G;
+}
+const navBtns = { select: barBtn(300, 100, 'm:select', 'Select'), directory: barBtn(408, 100, 'm:directory', 'Directory'), maintenance: barBtn(516, 100, 'm:maintenance', 'Service') };
+barBtn(660, 100, 'theme', 'Theme'); const audioBtn = barBtn(768, 100, 'audio', 'Audio Off'); barBtn(876, 100, 'fs', 'Full');
+Fp.foot = g(frame);
+text(Fp.foot, 180, 1012, `${CONFIG.shaft} • ${D1} Decks`, { fill: '#000', size: 18, weight: 500, ls: '.04em' });
+text(Fp.foot, 376, 1012, CONFIG.build, { fill: 'var(--g5)', size: 18, weight: 500, ls: '.04em' });
+const autoG = g(Fp.foot, { class: 'btn', 'data-id': 'auto', role: 'button', tabindex: 0, 'aria-label': 'Autopilot' });
+const autoFace = el('rect', { x: 524, y: 996, width: 120, height: 22, rx: 11, fill: '#000', class: 'face' }, autoG);
+const autoLab = text(autoG, 584, 1013, 'Auto•Idle', { anchor: 'middle', fill: 'var(--g6)', size: 16, weight: 500 });
+const autoSkip = g(Fp.foot, { class: 'btn', 'data-id': 'autoSkip', role: 'button', tabindex: 0, 'aria-label': 'Start autopilot now' });
+el('rect', { x: 652, y: 996, width: 22, height: 22, rx: 6, fill: '#000', class: 'face' }, autoSkip);
+el('path', { d: 'M658 1002L668 1007L658 1012Z', fill: 'var(--g5)' }, autoSkip);
+const statusChip = text(Fp.foot, 996, 1013, '', { anchor: 'end', fill: '#000', size: 18, weight: 600, ls: '.04em' });
+Fp.lights = lights(Fp.foot, 690, 1007, 4, { fill: 'var(--g6)', pitch: 12 });
+/* Right bracket: module title, ship, clock. */
+Fp.title = g(frame);
+const title = text(Fp.title, 1796, 88, '', { anchor: 'end', fill: 'var(--title)', size: 40, weight: 300, ls: '.03em' });
+text(Fp.title, 1340, 122, shipName, { fill: 'var(--g4)', size: 24, weight: 400, ls: '.04em' });
+const clockV = text(Fp.title, 1796, 124, '--:--:--', { anchor: 'end', fill: 'var(--g6)', size: 32, weight: 300 });
+
+/* ========== hero: the transit shaft, positioned by real deck numbers ========== */
+const SH = { x: 1140, w: 150, top: 40, bot: 1040, y0: 172, y1: 999 };
+const deckY = (n) => SH.y0 + ((n - D0) / (D1 - D0 || 1)) * (SH.y1 - SH.y0);
+const CX = SH.x + SH.w / 2;
+const shaftG = g(world, { id: 'shaft' });
+const shaftBody = g(shaftG);
+el('rect', { x: SH.x, y: SH.top, width: SH.w, height: SH.bot - SH.top, rx: 26, fill: '#060a10' }, shaftBody);
+const routeFill = el('rect', { x: CX - 17, y: 0, width: 34, height: 0, fill: 'var(--c3)', opacity: .75 }, shaftBody);
+const lit = g(shaftBody);   /* everything the lighting system dims */
+[CX - 44, CX + 44].forEach((x) => el('line', { x1: x, y1: SH.top + 16, x2: x, y2: SH.bot - 16, stroke: 'var(--c2)', 'stroke-width': 2 }, lit));
+for (let n = D0; n <= D1; n++) {
+  const y = deckY(n), major = decks.some((d) => d.n === n);
+  el('rect', { x: major ? SH.x + 8 : SH.x + 14, y: y - (major ? 1.5 : .75), width: major ? SH.w - 16 : 18, height: major ? 3 : 1.5, fill: major ? 'var(--wall)' : 'var(--g3)' }, lit);
+  if (!major) el('rect', { x: SH.x + SH.w - 32, y: y - .75, width: 18, height: 1.5, fill: 'var(--g3)' }, lit);
+}
+const passing = g(shaftBody); const passBars = [];
+for (let i = 0; i < 14; i++) passBars.push(el('rect', { x: CX - 40, y: 0, width: 80, height: 2, fill: 'var(--c5)', opacity: 0, class: 'nt' }, passing));
+el('rect', { x: SH.x, y: SH.top, width: SH.w, height: SH.bot - SH.top, rx: 26, fill: 'none', stroke: 'var(--wall)', 'stroke-width': 5 }, shaftBody);
+el('rect', { x: SH.x + 7, y: SH.top + 7, width: SH.w - 14, height: SH.bot - SH.top - 14, rx: 20, fill: 'none', stroke: 'var(--wall)', 'stroke-width': 1, opacity: .45 }, shaftBody);
+
+/* Deck rails: a number tab, a name above the rail, nothing else crosses them.
+   railsG is staged by the boot; railsIn is hidden by modules that need the room. */
+const railsG = g(shaftG, { id: 'rails' }), railsIn = g(railsG);
+const rails = [], TABX = 1304;
+decks.forEach((d) => {
+  const y = deckY(d.n), G = g(railsIn);
+  const line = el('line', { x1: SH.x + SH.w, y1: y, x2: 1796, y2: y, stroke: 'var(--rail)', 'stroke-width': 3 }, G);
+  const tab = el('path', { d: rrect(TABX, y - 40, 66, 34, 17, 0, 0, 17), fill: 'var(--g3)' }, G);
+  const num = text(G, TABX + 58, y - 13, pad(d.n), { anchor: 'end', fill: '#000', size: 27, weight: 600 });
+  const name = text(G, TABX + 78, y - 11, d.name, { fill: 'var(--g5)', size: 32, weight: 400, ls: '.02em' });
+  if (d.junction) {
+    el('circle', { cx: 1660, cy: y, r: 9, fill: '#000', stroke: 'var(--wall)', 'stroke-width': 3 }, G);
+    el('path', { d: `M1669 ${y - 6}H1796M1669 ${y + 6}H1796`, stroke: 'var(--wall)', 'stroke-width': 2, fill: 'none', opacity: .8 }, G);
+    text(G, 1796, y - 12, `Xfer ${d.junction}`, { anchor: 'end', fill: 'var(--c4)', size: 24, weight: 500 });
+  }
+  const lt = lights(G, TABX + 80, y + 15, 9, { fill: 'var(--g4)', r: 3, pitch: 11, slow: true });
+  rails.push({ G, line, tab, num, name, y, lt });
+});
+/* Stubs on both shaft walls, one per deck: quiet unless on the route or near the car. */
+const stubs = [];
+for (let n = D0; n <= D1; n++) {
+  const y = deckY(n), named = decks.some((d) => d.n === n);
+  stubs.push({ n, l: el('polyline', { points: named ? '' : `${SH.x - 3},${y} ${SH.x - 9},${y} ${SH.x - 14},${y + 5}`, fill: 'none', stroke: 'var(--quiet)', 'stroke-width': 1.6 }, shaftG), r: el('polyline', { points: `${SH.x + SH.w + 3},${y} ${SH.x + SH.w + 9},${y} ${SH.x + SH.w + 14},${y + 5}`, fill: 'none', stroke: 'var(--quiet)', 'stroke-width': 1.6 }, shaftG) });
+}
+const sideRoute = el('line', { x1: SH.x - 8, x2: SH.x - 8, y1: 0, y2: 0, stroke: 'transparent', 'stroke-width': 3 }, shaftG);
+const destMark = g(shaftG, { class: 'destBlink', style: 'display:none' });
+el('path', { d: 'M-16 -14L0 0L-16 14M-28 -14L-12 0L-28 14', fill: 'none', stroke: 'var(--o4)', 'stroke-width': 4 }, destMark);
+
+/* Other cars on the network travel in the outer lanes; calls from other decks show as pips. */
+const trafficG = g(shaftG), pipsG = g(shaftG);
+const LANEX = [SH.x + 15, SH.x + SH.w - 15];
+const others = CONFIG.cars.map((c) => {
+  const G = g(trafficG, { class: 'nt' });
+  const trail = el('rect', { x: -4, y: 0, width: 8, height: 0, rx: 4, fill: 'var(--c3)', opacity: .35 }, G);
+  const body = el('rect', { x: -6, y: -15, width: 12, height: 30, rx: 6, fill: 'var(--c4)' }, G);
+  return { ...c, G, trail, body, v: 0, vmax: R.range(5.5, 7.5), state: 'dwell', wait: R.range(2, 9), tgt: c.deck, call: null };
+});
+others.forEach((c) => c.G.setAttribute('transform', `translate(${LANEX[c.lane]} ${deckY(c.deck)})`));
+const calls = new Map();   /* deck -> { car, pip } */
+
+/* The car: a small version of the door material, with its harness of traces. */
+const car = g(shaftG, { id: 'car', class: 'nt' });
+[[[-38, -16], [-47, -7]], [[38, -16], [47, -7]], [[-38, 16], [-47, 7]], [[38, 16], [47, 7]]].forEach((p) => el('polyline', { points: p.map((q) => q.join(',')).join(' '), fill: 'none', stroke: 'var(--o3)', 'stroke-width': 2 }, car));
+el('rect', { x: -38, y: -29, width: 76, height: 58, rx: 12, fill: 'url(#bronze)', stroke: '#787775', 'stroke-width': 1.4 }, car);
+el('rect', { x: -31, y: -22, width: 62, height: 44, rx: 7, fill: '#000', stroke: '#32302C', 'stroke-width': 1.2 }, car);
+const carNum = text(car, 0, 14, '00', { anchor: 'middle', fill: 'var(--c5)', size: 40, weight: 400 });
+const carEdge = el('rect', { x: -41, y: -32, width: 82, height: 64, rx: 15, fill: 'none', stroke: 'var(--o4)', 'stroke-width': 2, opacity: 0 }, car);
+
+/* ========== content: modules draw here, under the doors ========== */
+const content = g(world, { id: 'content' });
+
+/* ========== doors ========== */
+function doors(parent, x, y, wd, h) {
+  const seam = x + wd / 2, L = g(parent, { class: 'door' }), Rg = g(parent, { class: 'door' });
+  const pane = (G, px, pw) => {
+    el('rect', { x: px, y, width: pw, height: h, fill: 'url(#doorMetal)' }, G);
+    for (let i = 0; i <= pw / 11; i++) el('rect', { x: px + i * 11, y, width: 1, height: h, fill: i % 3 ? '#000' : '#fff', opacity: .018 }, G);
+    [.12, .88].forEach((f) => { el('rect', { x: px, y: y + h * f, width: pw, height: 2, fill: '#000', opacity: .35 }, G); el('rect', { x: px, y: y + h * f + 2, width: pw, height: 1, fill: '#fff', opacity: .08 }, G); });
+    const cw = pw * .58, cx = px === x ? px + pw * .1 : px + pw * .32;
+    el('rect', { x: cx, y: y + h * .92, width: cw, height: h * .035, rx: h * .017, fill: '#000', opacity: .28, stroke: '#fff', 'stroke-opacity': .08 }, G);
+  };
+  pane(L, x, wd / 2); pane(Rg, seam, wd / 2);
+  el('rect', { x: seam - 2, y, width: 2, height: h, fill: '#000', opacity: .9 }, L);
+  el('rect', { x: seam, y, width: 2, height: h, fill: '#000', opacity: .9 }, Rg);
+  el('rect', { x: seam - 5, y, width: 3, height: h, fill: '#fff', opacity: .04 }, L);
+  const travel = wd / 2 + 8;
+  return { L, Rg, seam, open(on, secs) { if (secs) { L.style.setProperty('--dt', secs + 's'); Rg.style.setProperty('--dt', secs + 's'); } L.style.transform = on ? `translateX(${-travel}px)` : ''; Rg.style.transform = on ? `translateX(${travel}px)` : ''; } };
+}
+function plate(door, cy, wd, h, leftStr, rightStr, size) {
+  const s = door.seam, x0 = s - wd / 2, x1 = s + wd / 2, y0 = cy - h / 2, y1 = cy + h / 2, ch = 26, i = 10;
+  const LG = g(door.L, { filter: 'url(#plateShadow)' }), RG = g(door.Rg, { filter: 'url(#plateShadow)' });
+  const left = (n) => `M${s} ${y0 + n}H${x0 + ch + n * .6}L${x0 + n} ${y0 + ch + n * .6}V${y1 - ch - n * .6}L${x0 + ch + n * .6} ${y1 - n}H${s}Z`;
+  const right = (n) => `M${s} ${y0 + n}H${x1 - ch - n * .6}L${x1 - n} ${y0 + ch + n * .6}V${y1 - ch - n * .6}L${x1 - ch - n * .6} ${y1 - n}H${s}Z`;
+  el('path', { d: left(0), fill: 'url(#plateOut)', stroke: '#787775', 'stroke-width': 1 }, LG);
+  el('path', { d: right(0), fill: 'url(#plateOut)', stroke: '#787775', 'stroke-width': 1 }, RG);
+  el('path', { d: left(i), fill: 'url(#plateFace)', stroke: '#32302C', 'stroke-width': 1.2 }, LG);
+  el('path', { d: right(i), fill: 'url(#plateFace)', stroke: '#32302C', 'stroke-width': 1.2 }, RG);
+  const lt = text(LG, s - 24, cy + size * .36, leftStr, { anchor: 'end', fill: '#111', size, weight: 500, opacity: .88 });
+  const rt = text(RG, s + 24, cy + size * .36, rightStr, { fill: '#111', size, weight: 500, opacity: .88 });
+  return { lt, rt };
+}
+/* Bevel stack: same material as the doors, so a button is a physical thing. */
+function bevel(parent, x, y, w, h, o = {}) {
+  const G = g(parent, { class: 'btn', 'data-id': o.id, role: 'button', tabindex: 0, 'aria-label': o.aria || o.label || o.id });
+  el('rect', { x, y, width: w, height: h, rx: 14, fill: 'url(#plateOut)', stroke: '#787775', 'stroke-width': 1 }, G);
+  G.face = el('rect', { x: x + 7, y: y + 7, width: w - 14, height: h - 14, rx: 8, fill: 'var(--g5)', stroke: '#32302C', 'stroke-width': 1, class: 'face' }, G);
+  G.label = text(G, x + w / 2, y + h / 2 + (o.size || 40) * .36, o.label || '', { anchor: 'middle', fill: '#000', size: o.size || 40, weight: 500 });
+  return G;
+}
+
+/* Bay doors close across the controls only, so the shaft stays live during travel. */
+const bayClip = el('clipPath', { id: 'bayClip' }, defs);
+el('rect', { x: 132, y: 68, width: 878, height: 924 }, bayClip);
+const bayDoorG = g(world, { 'clip-path': 'url(#bayClip)' });
+const bayDoor = doors(bayDoorG, 132, 68, 878, 924);
+const tens = text(bayDoor.L, bayDoor.seam - 8, 590, '0', { anchor: 'end', fill: '#F2EFE9', size: 480, weight: 200 });
+const ones = text(bayDoor.Rg, bayDoor.seam + 8, 590, '0', { fill: '#F2EFE9', size: 480, weight: 200 });
+const bp = plate(bayDoor, 770, 780, 130, 'To deck 00', 'Engineering', 60);
+const chevL = el('path', { d: 'M0 0', fill: 'none', stroke: 'var(--c4)', 'stroke-width': 8 }, bayDoor.L);
+const chevR = el('path', { d: 'M0 0', fill: 'none', stroke: 'var(--c4)', 'stroke-width': 8 }, bayDoor.Rg);
+bayDoor.open(true);
+/* Anything a module wants in front of the closed doors (the transit read-outs) goes here. */
+const over = g(world, { id: 'over' });
+
+/* ---------- red alert: a roomy banner in place of the module title ---------- */
+const alertLayer = g(world, { id: 'alert', style: 'display:none' });
+el('rect', { x: 1320, y: 40, width: 476, height: 52, rx: 26, fill: '#E2240C', class: 'pulse' }, alertLayer);
+text(alertLayer, 1558, 82, 'Red Alert', { anchor: 'middle', fill: '#000', size: 42, weight: 600, ls: '.06em' });
+
+/* ========== boot doors: the loader is the object itself ========== */
+const bootG = g(svg, { id: 'boot' });
+const boot = doors(bootG, 0, 0, 1920, 1080);
+plate(boot, 430, 720, 170, CONFIG.unit.split(' ')[0], CONFIG.unit.split(' ')[1] || '', 110);
+const card = g(boot.Rg);
+el('rect', { x: 1400, y: 800, width: 400, height: 150, rx: 15, fill: '#fff', 'fill-opacity': .07, stroke: '#000', 'stroke-opacity': .18 }, card);
+const leds = [];
+[3, 3, 2, 2].forEach((n, r) => { for (let c = 0; c < n; c++) leds.push(el('rect', { x: 1418 + c * 10, y: 826 + r * 11, width: 7, height: 7, rx: 1.4, fill: '#7E7973', stroke: '#2A2826', 'stroke-width': .6 }, card)); });
+const bootTitle = text(card, 1464, 868, 'Standby', { fill: '#F0EEEA', size: 54, weight: 200 });
+const bootNote = text(card, 1782, 866, '// Loading', { anchor: 'end', fill: '#E6E2DC', size: 20, weight: 600 });
+el('circle', { cx: 1434, cy: 916, r: 12, fill: 'none', stroke: '#000', 'stroke-opacity': .3, 'stroke-width': 3 }, card);
+const ring = el('circle', { cx: 1434, cy: 916, r: 12, fill: 'none', stroke: '#E7442A', 'stroke-width': 3, 'stroke-linecap': 'round', pathLength: 100, 'stroke-dasharray': '8 100', transform: 'rotate(-90 1434 916)' }, card);
+const bootStep = text(card, 1464, 926, 'Loading', { fill: '#C9C5BF', size: 24, weight: 500 });
+const hints = g(boot.L);
+[['M', 'Audio'], ['F', 'Fullscreen'], ['R', 'Red alert'], ['1-8', 'Choose deck']].forEach(([k, v], i) => {
+  const x = 120 + i * 196;
+  el('rect', { x, y: 164, width: 180, height: 44, rx: 8, fill: '#fff', 'fill-opacity': .14 }, hints);
+  text(hints, x + 16, 195, k, { fill: '#17140f', size: 26, weight: 600 });
+  text(hints, x + 170, 194, v, { anchor: 'end', fill: '#2a2826', size: 22, weight: 500 });
+});
+
+/* ========== the lift: IDLE > CLOSING > TRAVEL > ARRIVING > OPENING > IDLE ========== */
+const lift = { state: 'BOOT', cur: CONFIG.start, pending: null, from: 0, to: 0, carDeck: decks[CONFIG.start].n, preview: null, muster: null, t: 0, dur: 0, dir: 1, speedF: 1, prio: false, passed: -1, k: 0, deckSpeed: 0, notice: null };
+let app = null;
+const setLift = (s) => { lift.state = s; app && app.emit('lift', s); };
+const note = (txt, ms = 2600) => { lift.notice = { text: txt, until: performance.now() + ms }; app && app.emit('lift', 'notice'); };
+function nearestJunction() {
+  let best = null, bd = 1e9;
+  decks.forEach((d, i) => { if (d.junction && i !== lift.cur && Math.abs(d.n - decks[lift.cur].n) < bd) { bd = Math.abs(d.n - decks[lift.cur].n); best = i; } });
+  return best;
+}
+const target = () => lift.pending ?? lift.muster ?? lift.preview;
+
+function paintShaft() {
+  const tg = target();
+  rails.forEach((r, i) => {
+    const here = i === lift.cur, dest = i === tg;
+    r.line.setAttribute('stroke', dest ? 'var(--o3)' : here ? 'var(--c3)' : 'var(--rail)');
+    r.tab.setAttribute('fill', dest ? 'var(--o4)' : here ? 'var(--c3)' : 'var(--g3)');
+    r.name.setAttribute('fill', dest ? 'var(--o5)' : here ? 'var(--c5)' : 'var(--g5)');
+  });
+  drawRoute();
+}
+function drawRoute() {
+  const tg = target(), yc = deckY(lift.carDeck);
+  const tn = tg != null && tg !== lift.cur ? decks[tg].n : null, lo = Math.min(lift.carDeck, tn ?? lift.carDeck), hi = Math.max(lift.carDeck, tn ?? lift.carDeck);
+  stubs.forEach((st) => {
+    const col = tn != null && st.n >= lo && st.n <= hi ? (alertOn ? '#FF3B1F' : 'var(--o3)') : Math.abs(st.n - lift.carDeck) <= 3 ? 'var(--c3)' : 'var(--quiet)';
+    if (st.col !== col) { st.col = col; st.l.setAttribute('stroke', col); st.r.setAttribute('stroke', col); }
+  });
+  if (tg == null || tg === lift.cur) { routeFill.setAttribute('height', 0); sideRoute.setAttribute('stroke', 'transparent'); destMark.style.display = 'none'; return; }
+  const yd = deckY(decks[tg].n), a = Math.min(yc, yd), b = Math.max(yc, yd);
+  routeFill.setAttribute('y', a); routeFill.setAttribute('height', b - a);
+  routeFill.setAttribute('fill', alertOn ? '#FF3B1F' : 'var(--c3)');
+  sideRoute.setAttribute('y1', a); sideRoute.setAttribute('y2', b); sideRoute.setAttribute('stroke', alertOn ? '#FF3B1F' : 'var(--o3)');
+  destMark.style.display = ''; destMark.setAttribute('transform', `translate(${SH.x + SH.w - 6} ${yd})`);
+}
+function setCar(n) { lift.carDeck = n; car.setAttribute('transform', `translate(${CX} ${deckY(n)})`); carNum.textContent = pad(n); }
+
+function deny(why) { audio.play('deny', [420, 300], .09); if (why) note(why); }
+function go(i, o = {}) {
+  if (lift.state !== 'IDLE' || i === lift.cur || !decks[i]) { audio.play('deny', [420, 300], .09); return false; }
+  const mv = canMove(); if (!mv.ok) { deny(mv.why); return false; }
+  lift.pending = i; lift.from = decks[lift.cur].n; lift.to = decks[i].n; lift.preview = null; lift.muster = null; lift.prio = !!o.priority;
+  lift.dir = lift.to > lift.from ? 1 : -1; motion.dir = lift.dir; lift.speedF = speedFactor() * (lift.prio ? 1.3 : 1);
+  const [a, b] = pad(lift.from).split(''); tens.textContent = a; ones.textContent = b;
+  bp.lt.textContent = `To deck ${pad(lift.to)}`; bp.rt.textContent = decks[i].name;
+  const yy = lift.dir > 0 ? [88, 128, 88] : [128, 88, 128], s = bayDoor.seam;
+  chevL.setAttribute('d', `M${s - 90} ${yy[0]}L${s - 8} ${yy[1]}`); chevR.setAttribute('d', `M${s + 8} ${yy[1]}L${s + 90} ${yy[2]}`);
+  const secs = 1.4 * doorFactor();
+  setLift('CLOSING'); paintShaft();
+  bayDoor.open(false, secs); audio.play('door', [520, 390, 300], .13, .05);
+  app.sc.after(REDUCED ? 200 : secs * 1000 + 100, () => {
+    lift.dur = REDUCED ? 800 : (3200 + Math.abs(lift.to - lift.from) * 120) / lift.speedF; lift.t = 0; lift.passed = -1;
+    app.go('transit');                     /* cut, behind the closed doors */
+    motion.target = (REDUCED ? 0 : 30) * lift.dir * Math.min(1, lift.speedF); carEdge.setAttribute('opacity', 1);
+    setLift('TRAVEL'); pump(); audio.play('depart', [880, 1180, 1480], .09);
+  });
+  return true;
+}
+function arrive() {
+  motion.target = 0; carEdge.setAttribute('opacity', 0);
+  setCar(lift.to); setLift('ARRIVING'); audio.play('arrive', [1320, 1760, 1320, 1760], .1);
+  app.sc.after(REDUCED ? 100 : 700, () => {
+    lift.cur = lift.pending; lift.pending = null; lift.prio = false;
+    if (alertOn) { lift.muster = nearestJunction(); if (lift.muster === lift.cur) lift.muster = null; }
+    setLift('OPENING');
+    const secs = 1.4 * doorFactor();
+    app.go('select');                      /* the screen restyles while the doors part */
+    bayDoor.open(true, secs); audio.play('door', [300, 390, 520], .13, .05);
+    paintShaft();
+    app.sc.after(REDUCED ? 200 : secs * 1000 + 100, () => { setLift('IDLE'); paintShaft(); });
+  });
+}
+
+/* ---------- traffic: other cars, and calls from other decks ---------- */
+function addPip(deck) {
+  if (calls.has(deck)) return null;
+  const y = deckY(deck), G = g(pipsG, { class: 'nt' });
+  el('circle', { cx: SH.x + SH.w + 22, cy: y, r: 7, fill: 'none', stroke: 'var(--o4)', 'stroke-width': 2 }, G);
+  const dot = el('circle', { cx: SH.x + SH.w + 22, cy: y, r: 3.5, fill: 'var(--o4)', class: 'destBlink' }, G);
+  const rec = { pip: G, dot }; calls.set(deck, rec); return rec;
+}
+function clearCall(deck) { const c = calls.get(deck); if (c) { c.pip.remove(); calls.delete(deck); } }
+function simCall(deck) {
+  if (alertOn) return false;
+  if (deck == null) {
+    const pool = (R.chance(.65) ? decks.map((d) => d.n) : Array.from({ length: D1 - D0 + 1 }, (_, i) => D0 + i)).filter((n) => !calls.has(n) && Math.abs(n - lift.carDeck) > 2);
+    deck = R.pick(pool);
+  }
+  const free = others.filter((c) => c.state === 'dwell' && c.call == null && Math.abs(c.deck - deck) > 1).sort((a, b) => Math.abs(a.deck - deck) - Math.abs(b.deck - deck))[0];
+  if (!free || !addPip(deck)) return false;
+  free.tgt = deck; free.call = deck; free.state = 'move'; free.wait = 0; calls.get(deck).car = free.id;
+  audio.play('call', [1180, 1560], .05, .03);
+  app && app.emit('lift', 'call');
+  return true;
+}
+function stepCars(dt) {
+  for (const c of others) {
+    if (c.state === 'dwell') {
+      c.wait -= dt;
+      if (c.wait <= 0 && !alertOn) {
+        const pool = decks.map((d) => d.n).concat(Array.from({ length: 8 }, () => R.int(D0, D1))).filter((n) => Math.abs(n - c.deck) >= 3 && !calls.has(n));
+        c.tgt = R.pick(pool); c.state = 'move';
+      }
+    } else {
+      const dist = c.tgt - c.deck, ad = Math.abs(dist);
+      c.v = Math.min(c.vmax * (alertOn ? .5 : 1), c.v + 6 * dt, Math.sqrt(2 * 6 * ad) + .5);
+      c.deck += Math.sign(dist) * Math.min(ad, c.v * dt);
+      if (Math.abs(c.tgt - c.deck) < .01) {
+        c.deck = c.tgt; c.state = 'dwell'; c.v = 0; c.wait = R.range(4, 15);
+        if (c.call != null) { const k = c.call; c.call = null; const rec = calls.get(k); if (rec) core.flick(rec.dot, 3); setTimeout(() => clearCall(k), 1500); }
+      }
+    }
+    c.G.setAttribute('transform', `translate(${LANEX[c.lane]} ${deckY(c.deck)})`);
+    const tl = Math.min(60, c.v * 7); c.trail.setAttribute('height', tl); c.trail.setAttribute('y', c.tgt > c.deck ? -tl - 8 : 8);
+    c.body.setAttribute('fill', alertOn ? '#FF3B1F' : c.state === 'move' ? 'var(--c5)' : 'var(--c3)');
+  }
+}
+/* Headway: the soonest any other car could be at this deck, derived from the same motion. */
+function nextCar() {
+  if (alertOn) return { id: '--', eta: Infinity, hold: true };
+  let best = null;
+  for (const c of others) {
+    const lead = c.state === 'dwell' ? Math.max(0, c.wait) : Math.abs(c.tgt - c.deck) / 4.5, from = c.state === 'dwell' ? c.deck : c.tgt;
+    const eta = lead + Math.abs(from - lift.carDeck) / 4.5 + 3;
+    if (!best || eta < best.eta) best = { id: c.id, eta };
+  }
+  return best;
+}
+
+/* ========== shell behaviour ========== */
+let bootOpened = false, ready = false; const readyQ = [];
+function whenReady(fn) { ready ? fn() : readyQ.push(fn); }
+let lastTouch = performance.now();
+['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach((t) => addEventListener(t, () => { lastTouch = performance.now(); }, { capture: true, passive: true }));
+
+const STEPS = [[10, 'EPS tap', 'eps'], [15, 'Wall lighting', 'shaftLight'], [25, 'Door seals', 'doorAct'], [43, 'Inertial dampers', 'dampers'], [53, 'Drive coupling', 'drive'], [63, 'Intercom link', 'comms'], [73, 'Deck index'], [84, 'Traffic control'], [90, 'Calibrating'], [100, 'Loading complete']];
+function openBoot() {
+  if (bootOpened) return; bootOpened = true;
+  STEPS.forEach(([, , id]) => { if (id && sys.get(id).own === 'off') sys.set(id, 'nominal'); });
+  audio.play('door', [300, 390, 520], .13, .05);
+  boot.open(true, 2);
+  /* Doors first; behind them the bezel arrives piece by piece, then the ribs, then the screen. */
+  app.sc.chain([
+    [260, () => { core.release(Fp.tl); core.release(Fp.tr); }],
+    [220, () => { core.release(Fp.bl); core.release(Fp.br); }],
+    [310, () => { core.release(Fp.barsL); }],
+    [150, () => { core.release(Fp.barsR); wallSt.gainTo = 1; pump(); }],
+    [330, () => { core.release(shaftG); core.release(Fp.title); }],
+    [260, () => { core.release(Fp.text); }],
+    [200, () => { core.release(Fp.foot); core.release(railsG); }],
+    [450, () => { ready = true; readyQ.splice(0).forEach((f) => f()); }],
+    [1100, () => { bootG.style.display = 'none'; if (lift.state === 'BOOT') { setLift('IDLE'); paintShaft(); } }],
+  ]);
+}
+const shell = {
+  boot(sc) {
+    sys.all('off');
+    core.prepare([Fp.tl], { dy: -110 }); core.prepare([Fp.tr], { dy: -60 });
+    core.prepare([Fp.bl, Fp.br], { dy: 110 });
+    core.prepare([Fp.barsL], { dx: -50 }); core.prepare([Fp.barsR], { dx: 50 });
+    core.prepare([shaftG, Fp.text, Fp.foot, railsG]); core.prepare([Fp.title], { dx: 30 });
+    bootG.addEventListener('click', openBoot);
+    addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') openBoot(); });
+    let i = 0;
+    const step = () => {
+      if (bootOpened) return;
+      if (i < STEPS.length) {
+        const [v, s, id] = STEPS[i++]; ring.setAttribute('stroke-dasharray', `${v} 100`); bootStep.textContent = s;
+        if (id) sys.set(id, 'nominal');
+        leds.forEach((l) => l.setAttribute('fill', R.chance(.5) ? '#C9C5BF' : '#7E7973'));
+        sc.after(REDUCED ? 10 : (i > 7 ? 250 : 150 + (i % 3) * 30), step);
+      } else {
+        ring.setAttribute('stroke', '#67CAF0'); bootTitle.textContent = 'Ready';
+        let n = REDUCED ? 0 : 2;
+        const count = () => { if (bootOpened) return; bootNote.textContent = `// Open in ${n}s`; if (n-- <= 0) { openBoot(); return; } sc.after(1000, count); };
+        count();
+      }
+    };
+    step();
+    core.ambient.lights([...Fp.lights.children], [13, 42]);
+    return 0;   /* the first module starts behind the doors and waits for `whenReady` */
+  },
+  module(m) {
+    title.textContent = m.title; core.flick(title, 3);
+    const b = BARS[m.bars] || BARS.select;
+    barsL.forEach((r, i) => r.setAttribute('fill', b.L[i])); barsR.forEach((r, i) => r.setAttribute('fill', b.R[i]));
+    const svc = m.frame === 'service';
+    tlWarm.setAttribute('opacity', svc ? 1 : 0); blWarm.setAttribute('opacity', svc ? 1 : 0);
+    railsIn.style.opacity = m.rails === false ? '0' : ''; railsIn.style.pointerEvents = m.rails === false ? 'none' : '';
+    Object.entries(navBtns).forEach(([id, bt]) => { const on = id === m.id; bt.face.setAttribute('fill', on ? 'var(--o4)' : '#000'); bt.label.setAttribute('fill', on ? '#000' : 'var(--g6)'); });
+  },
+  alert(on) {
+    alertOn = on; alertLayer.style.display = on ? '' : 'none'; title.style.display = on ? 'none' : '';
+    applyTheme(theme);
+    lift.muster = on ? nearestJunction() : null; if (lift.muster === lift.cur) lift.muster = null;
+    /* Priority routing: the autopilot takes the car to the nearest transfer on its own. */
+    if (on) app.sc.after(3200, () => { if (app.state.alert && app.auto.mode === 'active' && lift.state === 'IDLE' && lift.muster != null) go(lift.muster, { priority: true }); });
+    paintShaft(); updateStatus();
+    audio.play('alert', on ? [660, 880, 660, 880] : [880, 520], .14, .06);
+  },
+};
+function updateStatus() {
+  const w = warnings();
+  statusChip.textContent = alertOn ? 'Red alert • Priority routing' : w.length ? w[0].text : lift.state === 'BOOT' ? 'Starting' : 'All lift systems nominal';
+  statusChip.setAttribute('fill', alertOn || (w[0] && w[0].level === 'alert') ? '#5a0a00' : '#000');
+}
+sys.on(() => { updateStatus(); app && app.emit('sys'); pump(); });
+
+/* ========== application ========== */
+const modules = window.FIXTURE_MODULES || [];
+app = core.app({ svg, world, content, pages: ['main'], modules, shell, auto: CONFIG.auto });
+/* Sampled console sounds from assets/sounds/ (synth chirps remain a fallback). */
+LCARS.sfx.attach(app, { base: 'sounds/', sys });
+Object.assign(F, {
+  svg, defs, app, sys, SYSL, lift, decks, deckY, SH, CX, pad, over, rails, railsG, bayDoor, tens, ones, calls, others,
+  warnings, speedFactor, canMove, doorFactor, lightGain, target, paintShaft, nextCar, simCall, go, note, bevel, deny, nearestJunction,
+  ready: whenReady, clicks: [], shipName, motion, setTheme: applyTheme,
+  /* Autopilot visits: go to a screen, do something, come home unless a person took over. */
+  visit(id, ms, fn, delay = 900) {
+    if (lift.state !== 'IDLE' || app.state.module === id) return false;
+    app.go(id); if (fn) setTimeout(fn, delay);
+    setTimeout(() => { if (app.auto.mode === 'active' && app.state.module === id && lift.state === 'IDLE') app.go('select'); }, ms);
+    return true;
+  },
+});
+Object.defineProperties(F, { alertOn: { get: () => alertOn }, lastTouch: { get: () => lastTouch }, theme: { get: () => theme } });
+updateStatus();
+
+app.auto.on((mode) => { autoLab.textContent = mode === 'active' ? 'Auto•On' : mode === 'idle' ? 'Auto•Idle' : 'Auto•Off'; autoFace.setAttribute('fill', mode === 'active' ? 'var(--c2)' : '#000'); });
+const tickClock = () => { const d = new Date(); clockV.textContent = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+tickClock(); setInterval(() => { if (!document.hidden) tickClock(); }, 1000);
+
+/* ---------- input ---------- */
+const toggleFS = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}));
+const toggleAudio = () => { const on = audio.toggle(); audioBtn.label.textContent = on ? 'Audio On' : 'Audio Off'; if (on) audio.play('press'); };
+function nextTheme() { const n = Object.keys(CONFIG.themes), k = n[(n.indexOf(theme) + 1) % n.length]; applyTheme(k); audio.play('press'); }
+function show(id) { if (lift.state !== 'IDLE') { deny(); return; } app.go(id); }
+wireButtons(svg, (id) => {
+  if (!id || (!bootOpened && id !== 'audio')) return; audio.play('press');
+  if (id.startsWith('deck:')) go(+id.slice(5));
+  else if (id.startsWith('m:')) show(id.slice(2));
+  else if (id === 'audio') toggleAudio();
+  else if (id === 'fs') toggleFS();
+  else if (id === 'theme') nextTheme();
+  else if (id === 'auto') app.auto.toggle();
+  else if (id === 'autoSkip') app.auto.skip();
+  else F.clicks.forEach((f) => f(id));
+});
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  /* behind the closed doors only mute and fullscreen work */
+  if (!bootOpened && k !== 'm' && k !== 'f') return;
+  if (k === 'r') app.alert(!alertOn);
+  else if (k === 'm') toggleAudio();
+  else if (k === 'f') toggleFS();
+  else if (k === 't') nextTheme();
+  else if (k === 'd') show(app.state.module === 'directory' ? 'select' : 'directory');
+  else if (k === 's') show(app.state.module === 'maintenance' ? 'select' : 'maintenance');
+  else if (k === 'escape' || k === 'home') show('select');
+  else if (lift.state === 'IDLE' && (app.state.module === 'select' || app.state.module === 'directory')) {
+    if (k >= '1' && k <= '9') go(+k - 1);
+    else if (k === 'arrowup' && app.state.module === 'select') go(lift.cur - 1);
+    else if (k === 'arrowdown' && app.state.module === 'select') go(lift.cur + 1);
+  }
+});
+
+/* ---------- frame loop: the wall, the car, the traffic ---------- */
+function pump() { if (!rafId) { lastT = performance.now(); rafId = requestAnimationFrame(frameLoop); } }
+function frameLoop(ts) {
+  rafId = 0;
+  const dt = Math.min(50, ts - lastT); lastT = ts;
+  if (Math.abs(wallSt.gainTo - wallSt.gain) < .002) wallSt.gain = wallSt.gainTo;
+  else wallSt.gain += (wallSt.gainTo - wallSt.gain) * Math.min(1, dt / 900);
+  motion.speed += (motion.target - motion.speed) * Math.min(1, dt / 500);
+  motion.y += motion.speed * dt * .06;
+  const wk = `${wallSt.gain.toFixed(3)}|${theme}|${S('shaftLight')}|${alertOn}`;
+  if (!REDUCED || wk !== wallKey) { wallKey = wk; drawWall(REDUCED ? 0 : ts); }
+  const m = Math.abs(motion.speed) / 30;
+  if (!REDUCED) {
+    passPhase += motion.speed * dt * .18;
+    const span = SH.bot - SH.top - 40;
+    passBars.forEach((b, i) => { const y = SH.top + 20 + ((((i * span) / 14 + passPhase) % span) + span) % span; b.setAttribute('y', y); b.setAttribute('opacity', (m * .8).toFixed(2)); });
+  }
+  if (!document.hidden && !REDUCED) stepCars(dt / 1000);
+  if (lift.state === 'TRAVEL') {
+    lift.t += dt; const k = Math.min(1, lift.t / lift.dur), e = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    const now = lift.from + (lift.to - lift.from) * e;
+    lift.k = k; lift.deckSpeed = (Math.abs(lift.to - lift.from) / (lift.dur / 1000)) * (k < .5 ? 4 * k : 4 * (1 - k));
+    setCar(now); drawRoute();
+    const [a, b] = pad(now).split(''); tens.textContent = a; ones.textContent = b;
+    const pd = Math.round(now);
+    if (pd !== lift.passed) { lift.passed = pd; const ri = decks.findIndex((d) => d.n === pd); if (ri >= 0) { core.flick(rails[ri].name, 1); audio.play('tick', [1500], .03, .03); } }
+    if (k > .86) motion.target = 8 * lift.dir;
+    if (k >= 1) { lift.deckSpeed = 0; lift.k = 1; arrive(); }
+  }
+  if (!REDUCED || wallSt.gain !== wallSt.gainTo || lift.state === 'TRAVEL') pump();
+}
+setCar(decks[lift.cur].n);
+pump();
+
+/* Public hook for wiring to real lift or navigation state */
+window.FIXTURE = { go, setAlert: (on) => app.alert(on), applyTheme, simCall, get state() { return lift.state; }, get deck() { return decks[lift.cur]; }, app };
+
+const q = new URLSearchParams(location.search);
+if (q.get('theme') && CONFIG.themes[q.get('theme')]) applyTheme(q.get('theme'));
+app.boot(q.get('module') || 'select');
+})();
+</script>
+</body>
+</html>

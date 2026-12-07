@@ -1,0 +1,48 @@
+1. **[Runtime crash] `LcarsApp.vue` (`SECTIONS` / `section`)**
+   `if (route.meta.section) return SECTIONS[route.meta.section as string]`
+   **Why:** `SECTIONS` omits `'align'` (despite `x.sec_align` / `x.fn_align` in `i18n.ts`) and has no fallback for `route.meta.section`. Any route with `meta.section: 'align'` (or an unknown key) makes `section.value` `undefined`, throwing a `TypeError` on `section.key` / `section.code` and crashing the shell.
+   **Fix:** Add `align: { key: 'align', code: '...' }` to `SECTIONS` and fall back: `SECTIONS[route.meta.section as string] ?? SECTIONS[activeKey.value] ?? SECTIONS.home`.
+
+2. **[Runtime/UI bug] `AlertsView.vue` (`root` / `.stg`)**
+   `<div ref="root" class="al"><div class="list lscroll stg" data-o="1">...<div class="det stg" data-o="2">`
+   **Why:** `root` and `.stg` / `data-o` are wired for `releaseChain()`, but `releaseChain` is never imported, called in `onMounted`, or cleaned up in `onBeforeUnmount`. If `.stg` starts hidden awaiting release, the entire Alerts view stays blank.
+   **Fix:** Call `stop = releaseChain(root.value, [40, 220])` in `onMounted` and `stop()` in `onBeforeUnmount`.
+
+3. **[Chrome 57 incompatibility] `StoresView.vue` (`bank` SVG), `LibraryView.vue` (`ret` SVG), `LBoot.vue` (`boot-frame` SVG)**
+   e.g. `<path fill="var(--g3)" :d="top" />`, `<path stroke="var(--c3)" ... />`, `:stroke="s.key === selKey ? 'var(--ft)' : 'var(--g3)'"`, `:fill="s.color"` (`'var(--g2)'`), `:fill="s.ink"` (`'var(--g6)'`)
+   **Why:** Blink in Chrome 57 fails to parse `var()` inside SVG XML presentation attributes (`fill`, `stroke`). Strokes disappear and fills fall back to black, making the boot frame, thumbnail reticle, and silo borders/conduits/labels invisible on `#000`.
+   **Fix:** Apply `var()` colors via CSS classes (as in `LcarsApp.vue`) or inline `:style="{ fill: ..., stroke: ... }"` instead of SVG attributes.
+
+4. **[Logic bug] `StoresView.vue` (`load()`)**
+   `ext`: `{ ams_id: 255, slot_id: 0, target: 0, ... }` / AMS: `{ ams_id: amsId, slot_id: slot, target: slot, ... }`
+   **Why:** `target` is the global tray index (cf. `trayNow === 254` for external spool and `globalIndex = amsId * 4 + slot` for AMS). Passing `target: 0` loads AMS 0 slot 0 instead of the external spool (`254`), and `target: slot` on AMS B+ loads AMS A's slot instead of `amsId * 4 + slot`.
+   **Fix:** Send `slot_id: 254, target: 254` for `ext`, and `target: amsId * 4 + slot` for AMS slots.
+
+5. **[Runtime/Logic bug] `LcarsApp.vue` (`redAlert`) + `LRedAlert.vue` (`ack()`)**
+   `ui.ackedError !== device.value?.print_error` / `ui.ackedError = device.value?.print_error ?? 0`
+   **Why:** If `condition.value === 'red'` while `device.value?.print_error` is `undefined`, `0 !== undefined` is `true`; tapping Acknowledge sets `ui.ackedError = 0`, leaving `0 !== undefined` still `true`, so the Red Alert overlay can never be dismissed.
+   **Fix:** Normalize `const err = device.value?.print_error ?? 0` and check `err !== 0 && ui.ackedError !== err` (or track HMS-based red alert ack separately).
+
+6. **[Logic bug] `StoresView.vue` (`setUser()`)**
+   `const params: Record<string, unknown> = { ams_id: 0, ... }`
+   **Why:** Hardcodes `ams_id: 0`, so changing store settings while AMS B+ is selected always writes to AMS 0.
+   **Fix:** Use `ams_id: Number(unit.value?.id ?? 0)`.
+
+7. **[Layout/Stacking bug] `LKeypad.vue` (`.ovl`) vs `LRedAlert.vue` (`.ra`)**
+   `.ovl { position: absolute; left: 0; top: 0; width: 640px; height: 360px; ... }` (no `z-index`) vs `.ra { ... z-index: 5; }`
+   **Why:** If Red Alert activates while the keypad is open, `.ra` (`z-index: 5`) renders over `.ovl` (`z-index: auto`), trapping `ui.keypad.show = true` and blocking autopilot.
+   **Fix:** Set `z-index: 10` on `.ovl` (above `.ra`'s `5`, below `LBoot`'s `20`).
+
+8. **[Mixed language / i18n] `LRedAlert.vue` (SVG `<text>`)**
+   `<text ...>ALERT</text>` and `<text ...>CONDITION: RED</text>`
+   **Why:** Hardcoded English bypasses `t('x.red_alert')` and `t('x.condition_red')` already defined in `i18n.ts` (`红色警报` / `打印错误`), producing mixed language in Chinese mode.
+   **Fix:** Render `{{ t('x.red_alert') }}` and `{{ t('x.condition_red') }}` (and conditionally disable `transform="scale(1.45 1)"` for `zh`).
+
+9. **[Mixed language / i18n] `StoresView.vue` (`stopDry`) & `PatternView.vue` (`fail`, `reset`)**
+   `t('drying_stop_confirm')`, `t('save_failed', { message: m })`, `t('confirm_clear_filament')`
+   **Why:** These keys bypass the `x.` namespace and are absent from `i18n.ts`, risking raw English key strings or inconsistent non-LCARS copy.
+   **Fix:** Use `t('x.failed', { message: m })` in `PatternView.vue`, and add `x.dry_stop_confirm` and `x.purge_confirm` to `i18n.ts`.
+
+10. **[Mixed language / i18n] `LcarsApp.vue` (`SECTIONS` / `.title-code`)**
+    `code: 'RPL 401'`, `'ENG 247'`, `'MTR 314'`, `'MTR 318'`, `'LIB 470'`, `'OPS 501'`, `'ALR 911'`
+    **Why:** Hardcoded English system abbreviations appear next to Chinese subtitles (e.g. `打印机控制 ENG 

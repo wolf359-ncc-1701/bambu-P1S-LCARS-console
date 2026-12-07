@@ -1,0 +1,116 @@
+### 1. Medium — `backend/src/index.ts`: Camera upstream connect / TLS handshake has no timeout
+
+**Code:**
+```ts
+const openGroup = (key: string, host: string, port: number, auth: Buffer): CamGroup => {
+  const up = tls.connect({ host, port, rejectUnauthorized: false })
+  const g: CamGroup = { key, up, subs: new Set(), last: null }
+  camGroups.set(key, g)
+  const armStall = () => {
+    clearTimeout(g.stall)
+    g.stall = setTimeout(() => dropGroup(g, 'no frames'), 20000)
+  }
+  let buf: Buffer = Buffer.alloc(0)
+  up.on('secureConnect', () => {
+    console.info(`[camera] upstream ${host}:${port} connected`)
+    up.write(auth)
+    armStall()
+  })
+```
+
+**Why it is wrong:**
+`g` is inserted into `camGroups` immediately, but `armStall()` is only called inside `secureConnect`, and no socket/connect timeout is configured on `up`. If TCP connect or the TLS handshake stalls, `g.stall` is never armed.
+
+**Failure scenario:**
+The P1S port 6000 service accepts TCP and hangs during the TLS handshake (common when port 6000 is saturated/wedged), or the printer is offline with dropped SYN packets. Viewer 1 creates `g` in `camGroups`, `secureConnect` never fires, and `dropGroup` never runs from the 20 s watchdog. Every subsequent viewer—or a viewer reconnecting faster than the 5 s `idle` timer—joins the same wedged `g` via `camGroups.get(key)` and hangs indefinitely with no frames and no upstream retry.
+
+**Minimal fix:**
+Call `armStall()` immediately after defining it in `openGroup` so the 20 s watchdog also covers TCP connect and the TLS handshake:
+```ts
+  const armStall = () => {
+    clearTimeout(g.stall)
+    g.stall = setTimeout(() => dropGroup(g, 'no frames'), 20000)
+  }
+  armStall()
+```
+
+---
+
+### 2. Medium — `backend/src/index.ts`: Missing WebSocket `'error'` listener before first valid login message in `joinCamera`
+
+**Code:**
+```ts
+const joinCamera = (socket: WsClient, host: string, port: number, remote: string) => {
+  // the first message is the 80-byte login; viewers with the same login share a stream
+  socket.once('message', (raw: Buffer) => {
+    const auth = Buffer.from(raw)
+    if (auth.length !== 80) {
+      socket.close()
+      return
+    }
+    ...
+    socket.on('close', leave)
+    socket.on('error', leave)
+  })
+}
+```
+
+**Why it is wrong:**
+`joinCamera` only attaches `socket.on('error', ...)` inside `socket.once('message', ...)` and only after `auth.length === 80`. Unless an `'error'` listener was already attached in the omitted lines of `tlsProxy.on('connection')`, `ws` emits an unhandled `'error'` event on `socket` whenever a protocol error occurs prior to a valid 80-byte login (or while closing after an invalid-length message), which throws an uncaught exception and terminates the Node process.
+
+**Failure scenario:**
+A client connects to `/tls?host=<ip>&port=6000` and sends a malformed WebSocket frame (e.g., invalid opcode, non-zero RSV bits, invalid UTF-8, or oversized payload) before completing the 80-byte login—or sends a non-80-byte message followed by a malformed frame during the close handshake. `ws` emits `'error'` on `socket`, crashing the entire backend process and disconnecting all kiosk services.
+
+**Minimal fix:**
+Attach an `'error'` listener at the start of `joinCamera`:
+```ts
+const joinCamera = (socket: WsClient, host: string, port: number, remote: string) => {
+  socket.on('error', () => socket.terminate())
+  socket.once('message', (raw: Buffer) => {
+    ...
+```
+(Since `ws` always emits `'close'` after `'error'`/`terminate()`, `socket.on('close', leave)` will still clean up `g.subs`.)
+
+---
+
+### 3. Low — `backend/src/index.ts`: `POST /api/log` throws unhandled `TypeError`/`RangeError` on invalid entry fields
+
+**Code:**
+```ts
+  const lines = entries.map(e => JSON.stringify({
+    at: new Date(Number(e.at) || Date.now()).toISOString(),
+    from,
+    build: String(body.build ?? '').slice(0, 64),
+    url: String(body.url ?? '').slice(0, 200),
+    msg: String(e.msg ?? '').slice(0, 2000),
+  })).map(l => `${l}${EOL}`).join('')
+```
+
+**Why it is wrong:**
+1. Elements of `entries` are not checked to be non-null objects, so a `null` entry throws `TypeError` on `e.at`.
+2. `Number(e.at) || Date.now()` lets through any truthy number outside JS `Date`'s valid range (`|t| > 8.64e15`, such as `Infinity` or a microsecond/nanosecond timestamp), yielding `Invalid Date` whose `.toISOString()` throws `RangeError: Invalid time value`.
+3. Because this runs outside the `try/catch`, the exception aborts the request with HTTP 500 and drops every other valid entry in the batch.
+
+**Failure scenario:**
+A client posts a batch containing one `null` entry or one entry with an out-of-range timestamp (e.g., `at: 1700000000000000000`) alongside real error entries. `.toISOString()` throws `RangeError`, Express responds with 500, and none of the valid entries in the batch are persisted to `frontend.log`.
+
+**Minimal fix:**
+Filter non-object entries and fall back to `Date.now()` when `Date` is invalid:
+```ts
+  const lines = entries
+    .filter((e): e is { at?: unknown, msg?: unknown } => e !== null && typeof e === 'object')
+    .map(e => {
+      const d = new Date(Number(e.at) || Date.now())
+      return JSON.stringify({
+        at: Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString(),
+        from,
+        build: String(body.build ?? '').slice(0, 64),
+        url: String(body.url ?? '').slice(0, 200),
+        msg: String(e.msg ?? '').slice(0, 2000),
+      })
+    }).map(l => `${l}${EOL}`).join('')
+  if (!lines) {
+    res.status(204).end()
+    return
+  }
+```

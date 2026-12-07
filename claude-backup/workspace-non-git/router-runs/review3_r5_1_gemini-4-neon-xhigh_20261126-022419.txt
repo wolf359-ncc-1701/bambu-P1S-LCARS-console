@@ -1,0 +1,206 @@
+### 1. [High] `retryNow()` calls `mqttClient.reconnect()` during an in-flight connection attempt, leaking the previous stream and `connackTimer`
+
+**File:** `packages/printer-api/src/PrinterClient.ts`
+```ts
+  retryNow() {
+    if (!this.mqttClient || this.mqttClient.connected) return
+    this.clearRetry()
+    this.mqttClient.reconnect()
+    this.emit(PrinterEvent.MQTT_STATE_CHANGE, null)
+  }
+```
+**Why it is wrong:** `retryNow()` does not check whether a connection attempt is already in progress (`!this.retryTimer`). During the 20 s `connectTimeout` window, `this.mqttClient.connected` is `false`. In `mqtt.js` v5, `MqttClient.reconnect()` → `_reconnect()` only closes an existing connection when `this.connected` is `true`; otherwise it calls `_setupStream()` directly, overwriting `this.stream` and `this.connackTimer` without destroying/unbinding the in-flight stream or clearing the previous `connackTimer`.
+
+**Failure scenario:** Port 8883 stops answering (Bambu Studio holds the slots), so `connect()` hangs for up to 20 s. At 4 s the relink button appears; at 5 s (after Bambu Studio closes) the user taps relink. `retryNow()` calls `mqttClient.reconnect()`, opening a second WebSocket/TLS connection while the first stream and its `connackTimer` remain attached to the same `MqttClient`. The second attempt connects at 6 s, then at 20 s the orphaned `connackTimer` fires `_cleanUp(true)` (or the first stream closes and triggers `MqttClient`'s `close` listener), tearing down the live connection and rejecting in-flight publishes. Repeated taps also pile up concurrent TLS connections against the printer's few MQTT 8883 slots.
+
+**Minimal fix:** Extract an `openClient(options)` helper (used by `connect()` and `retryNow()`), and in `retryNow()` cleanly tear down the current `mqttClient` before opening a fresh one (preserving `device`, `everConnected`, `lastMessageAt`, and `connectOptions`):
+```ts
+  retryNow() {
+    if (!this.connectOptions || this.mqttClient?.connected) return
+    this.clearRetry()
+    this.lastError = null
+    if (this.mqttClient) {
+      this.mqttClient.removeAllListeners()
+      this.mqttClient.on('error', () => { /* closing */ })
+      this.mqttClient.end(true)
+      this.mqttClient = null
+    }
+    this.openClient(this.connectOptions)
+    this.emit(PrinterEvent.MQTT_STATE_CHANGE, null)
+  }
+```
+
+---
+
+### 2. [High] `onConnect()` races across broker switches and permanently kills reconnect/relink when `subscribeAsync` fails
+
+**File:** `packages/printer-api/src/PrinterClient.ts`
+```ts
+  private async onConnect() {
+    this.lastError = null
+    this.clearRetry()
+    this.failures = 0
+    this.everConnected = true
+    console.log('[PrintClient] connected')
+    const topic = this.reportTopic
+    if (!this.mqttClient || !topic) return
+    try {
+      console.log(`[PrintClient] subscribe topic: ${topic}`)
+      await this.mqttClient.subscribeAsync(topic)
+    } catch (err: any) {
+      console.error(`[PrintClient] subscribe failed: ${err.message}`)
+      this.stopConnection('subscribe failed')
+      return
+    }
+
+    this.updateAllData().catch((err: any) => {
+      console.warn(`[PrintClient] initial data sync failed: ${err.message}`)
+    }).then(() => {
+      this.emit(PrinterEvent.MQTT_STATE_CHANGE, null)
+    })
+  }
+```
+**Why it is wrong:**
+1. `onConnect()` never captures the `MqttClient` instance or verifies `this.mqttClient === client` after `await subscribeAsync(topic)`. If `connect({ keepState: true })` switches brokers while `subscribeAsync` is awaiting `SUBACK`, `oldClient.end(true)` rejects the pending `subscribeAsync` promise; on the next microtask, the stale `onConnect()`'s `catch` runs `this.stopConnection('subscribe failed')` (with `keepState = false`), destroying the **new** client and wiping the kept printer state. (If it resolves just after a switch, it invokes `updateAllData()` against the new client.)
+2. Even without a broker switch, calling `this.stopConnection('subscribe failed')` sets `this.mqttClient = null` and `this.connectOptions = null` and clears `retryTimer`, permanently disabling both automatic reconnects and `retryNow()`.
+
+**Failure scenario:**
+- **Broker switch race:** In `auto` mode over a 500 ms relayed link, LAN sends `CONNACK` at t = 24.9 s and `onConnect()` awaits `subscribeAsync`. At t = 25 s failover calls `connect(cloudOpts, { keepState: true })`. Ending the LAN client rejects `subscribeAsync`, and its `catch` calls `this.stopConnection('subscribe failed')`, killing the new cloud connection with no retry scheduled.
+- **Single-link drop:** The socket drops between `CONNACK` and `SUBACK` (or the broker rejects `SUBSCRIBE`); `subscribeAsync` rejects, `stopConnection()` nulls `this.mqttClient`, and the kiosk stays stuck offline forever even if the user taps relink.
+
+**Minimal fix:** Capture the client instance, ignore stale completions, and close/retry instead of calling `stopConnection()`:
+```ts
+  private async onConnect() {
+    const client = this.mqttClient
+    if (!client) return
+    this.lastError = null
+    this.clearRetry()
+    this.failures = 0
+    this.everConnected = true
+    console.log('[PrintClient] connected')
+    const topic = this.reportTopic
+    if (!topic) return
+    try {
+      console.log(`[PrintClient] subscribe topic: ${topic}`)
+      await client.subscribeAsync(topic)
+    } catch (err: any) {
+      if (this.mqttClient !== client) return
+      console.error(`[PrintClient] subscribe failed: ${err.message}`)
+      this.lastError = err
+      if (client.connected) client.end(true)
+      else this.scheduleRetry()
+      return
+    }
+    if (this.mqttClient !== client) return
+
+    this.updateAllData().catch((err: any) => {
+      console.warn(`[PrintClient] initial data sync failed: ${err.message}`)
+    }).then(() => {
+      if (this.mqttClient === client) this.emit(PrinterEvent.MQTT_STATE_CHANGE, null)
+    })
+  }
+```
+
+---
+
+### 3. [Medium] `probe()` force-closes without MQTT `DISCONNECT` and resolves `true` before its socket closes
+
+**File:** `packages/printer-api/src/PrinterClient.ts`
+```ts
+      const finish = (ok: boolean) => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        c.removeAllListeners()
+        c.on('error', () => { /* closing */ })
+        c.end(true)
+        resolve(ok)
+      }
+```
+**Why it is wrong:** On a successful probe (`ok === true`), `c.end(true)` skips sending an MQTT `DISCONNECT` packet and tears down the stream asynchronously, while `resolve(true)` fires immediately. On a P1S with very few MQTT 8883 slots (and especially over a 200–700 ms relayed link), the probe's session is still open on the printer when the caller immediately initiates the real LAN connection. Additionally, `mqtt.connect(...)` is not wrapped in `try/catch` (unlike `connect()`), so an invalid/empty URL rejects the `Promise<boolean>` instead of resolving `false`.
+
+**Failure scenario:** Bambu Studio disconnects, freeing 1 MQTT slot on the P1S. The 3-minute `probe()` logs into that slot, receives `CONNACK`, calls `c.end(true)` without sending `DISCONNECT`, and immediately resolves `true`. On the next microtask, `auto` mode drops the working cloud link and calls `connect(lanOpts)`. The new LAN login hits port 8883 while the un-`DISCONNECT`ed probe session still occupies the slot, failing the switch-back and leaving the kiosk offline until the 25 s failover timer trips back to cloud.
+
+**Minimal fix:** Wrap `mqtt.connect` in `try/catch` (resolving `false` on error) and on `ok === true` send a clean `DISCONNECT` and wait for close (bounded by a short fallback timer) before resolving:
+```ts
+      const finish = (ok: boolean) => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        c.removeAllListeners()
+        c.on('error', () => { /* closing */ })
+        if (!ok) {
+          c.end(true)
+          resolve(false)
+          return
+        }
+        let settled = false
+        const settle = () => {
+          if (settled) return
+          settled = true
+          clearTimeout(closeTimer)
+          resolve(true)
+        }
+        const closeTimer = setTimeout(() => { c.end(true); settle() }, 2000)
+        c.end(false, settle)
+      }
+```
+
+---
+
+### 4. [Medium] `stopConnection()` removes all listeners before `end(true)` without a no-op `'error'` handler
+
+**File:** `packages/printer-api/src/PrinterClient.ts`
+```ts
+    if (this.mqttClient) {
+      this.mqttClient.removeAllListeners()
+      this.mqttClient.end(true)
+    }
+```
+**Why it is wrong:** Unlike `probe()` right above it (which explicitly adds `c.on('error', () => { /* closing */ })`), `stopConnection()` strips all listeners and then calls `end(true)`. In `mqtt.js`, the underlying stream's `'error'` listener remains attached and forwards teardown errors via `mqttClient.emit('error', err)`. With no `'error'` listener registered, `EventEmitter` throws an uncaught exception. Furthermore, `connect()` calls `this.stopConnection(...)` outside its `try/catch` block.
+
+**Failure scenario:** In `auto` mode, LAN 8883 hangs through the 20 s `connectTimeout` + ~3 s backoff, so at t = 25 s the second attempt is mid-handshake. Failover calls `connect(cloudOpts, { keepState: true })` → `stopConnection()` strips listeners and aborts the connecting WebSocket with `end(true)`. The aborted WebSocket emits an error forwarded to `mqttClient`, throwing an unhandled error (and if emitted synchronously, aborting `connect()` before creating the cloud client).
+
+**Minimal fix:** Add a no-op `'error'` listener before `end(true)`, matching `probe()`:
+```ts
+    if (this.mqttClient) {
+      this.mqttClient.removeAllListeners()
+      this.mqttClient.on('error', () => { /* closing */ })
+      this.mqttClient.end(true)
+    }
+```
+
+---
+
+### 5. [Medium] Stale `lastError` is never cleared in `stopConnection()` or on retry, pinning backoff to 60 s after switching connections or on timeouts
+
+**File:** `packages/printer-api/src/PrinterClient.ts`
+```ts
+  private scheduleRetry() {
+    const c = this.mqttClient
+    if (!c || c.connected || this.retryTimer) return
+    // an authentication failure will not fix itself: wait the longest step
+    const auth = this.lastError?.message?.includes('Not authorized')
+    const steps = [3000, 6000, 12000, 24000, 45000, 60000]
+    const base = auth ? 60000 : steps[Math.min(this.failures, steps.length - 1)]
+    ...
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      this.retryAt = 0
+      if (this.mqttClient === c && !c.connected) c.reconnect()
+    }, delay)
+  }
+```
+```ts
+  private stopConnection(reason: string, keepState = false) {
+    this.clearRetry()
+    this.failures = 0
+    this.everConnected = false
+    this.lastMessageAt = 0
+    ...
+```
+**Why it is wrong:** `this.lastError` is only cleared in `onConnect()`. `stopConnection()` resets `failures`, `everConnected`, and `lastMessageAt`, but leaves `this.lastError` set; starting a retry in `scheduleRetry()` or `retryNow()` also leaves `this.lastError` set. Because `mqtt.js` v5 does not emit `'error'` on `connectTimeout` or keepalive timeout (only `'close'`), a prior error persists into subsequent retry decisions and UI display.
+
+**Failure scenario:** LAN fails with `Connection refused: Not authorized` (wrong/rotated access code), setting `this.lastError`. Either `auto` mode fails over to cloud or the user fixes the access code and reconnects via `connect()`. `this.lastError` still holds `Not authorized` for the new broker, and if the first attempt on the new broker hits the 20 s `connectTimeout` (no `'error'` event), `scheduleRetry()` evaluates `auth === true` and waits **60 s** instead of **3 s**.
+
+**Minimal fix:** Reset `this.lastError = null` in `stopConnection()`, in `retryNow()`, and right before `c.reconnect()` inside the `scheduleRetry()` timer callback (and optionally also match `'Bad username or password'` for MQTT 3.1.1 return code 4).

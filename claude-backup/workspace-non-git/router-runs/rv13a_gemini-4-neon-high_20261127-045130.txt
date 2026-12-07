@@ -1,0 +1,150 @@
+按严重度从高到低列出本次实现的真实问题。
+
+---
+
+### P0（致命 / 核心功能失效）
+
+#### 1. `v-if` / `v-else-if` 链被打断，无摄像头打印时 3D 全息视图完全消失
+- **文件与位置**：`lcars/views/HomeView.vue` 第 4–28 行
+- **问题**：`<LViewscreen v-if="showCam" />` 与 `<LHoloPrinter v-else-if="holo" />` 中间插入了独立的 `<LCodeElbow v-if="L.codeH >= 30" />`，导致 `LHoloPrinter` 的 `v-else-if="holo"` 实际挂载到了 `LCodeElbow` 的 `v-if` 上，而非 `LViewscreen`。
+- **触发条件 / 后果**：当 `showCam === false`（云模式或关闭摄像头）、`printing === true` 且 WebGL 可用（`holo === true`）时，`L.codeH` 为 `268 - 204 = 64 >= 30`，`LCodeElbow` 渲染，`LHoloPrinter` 的 `v-else-if` 为 `false`，降级 `<svg v-if="!showCam && !holo">` 也为 `false`。左栏上方 200px 整块变黑空白，没有任何打印机视图。
+- **具体改法**：拆开两个条件链，将 `LHoloPrinter` 改为显式 `v-if="!showCam && holo"`（或把 `LViewscreen`、`LHoloPrinter`、`svg` 紧邻组成完整的 `v-if / v-else-if / v-else`，`LCodeElbow` 单独放在后面用 `v-if="L.codeH >= 30"`）。
+
+#### 2. Chrome 57 不支持的 CSS 语法导致像素进度条失效、摄像头顶栏按钮粘连
+- **文件与位置**：
+  - `lcars/components/LPbar.vue` 第 43 行
+  - `lcars/components/LViewscreen.vue` 第 175 行（diff 中新增）
+- **问题**：
+  1. `LPbar.vue` 的 `.pb-cells` 使用了双位置色标语法 `repeating-linear-gradient(90deg, transparent 0 3px, #000 3px 4px)`，该语法从 **Chrome 71** 才支持。
+  2. `LViewscreen.vue` 的 `.vs-ks` 使用了 flexbox `gap: 8px`，该特性从 **Chrome 84** 才支持（`LStandby.vue` 的 `.sb-temps` 也有同样问题）。
+- **触发条件 / 后果**：在 LG G7 的老 Android WebView（Chrome 57）中：
+  1. `.pb-cells` 的整条 `background` 声明被丢弃，进度条退化为连续色带，完全失去「像素格」效果。
+  2. `.vs-ks` 的 `gap: 8px` 被忽略，顶栏的「灯」「抓拍」「状态徽章」0 间距紧贴；加上 `.vs-k::after` 左右各外扩 3px，两个按钮的触摸热区会互相重叠 6px。
+- **具体改法**：
+  1. `LPbar.vue` 改为单位置色标：`background: repeating-linear-gradient(90deg, transparent 0, transparent 3px, #000 3px, #000 4px);`。
+  2. `LViewscreen.vue` 删除 `gap: 8px`，改为 `.vs-ks > * + * { margin-left: 8px; }`。
+
+---
+
+### P1（高危 / 状态机、光标、渲染逻辑错误）
+
+#### 3. G-code 光标跳跃不刷新、断线/打印结束残留旧代码、暂停时继续跑飞
+- **文件与位置**：
+  - `lcars/components/LCodeElbow.vue` 第 62–75、117–125 行
+  - `lcars/views/HomeView.vue` 第 6 行；`lcars/components/LStandby.vue` 第 53 行
+- **问题**：
+  1. **跳跃不刷新**：`step()` 用 `before = cursor.line` 与 `tick()` 后的 `cursor.line` 对比来决定是否 `refreshRows`。但 `feed()` 中发生大跳跃（`cursor.jump(line)`）或切层时，`cursor.line` 在 `step()` 执行前就已经变了，导致 `before === cursor.line`，不会调用 `refreshRows`。
+  2. **结束/断线残留**：打印结束或断线时，`jobKey` 变为空并调用 `cursor.reset()`，同时 `running` 变为 `false` 停掉 `setInterval`，全程没人调用 `refreshRows(false)`。
+  3. **暂停继续推进**：`LCodeElbow` 判断运行只看 `!props.paused && printing.value`，而打印机处于 `GcodeState.Pause`（暂停）时 `printing.value` 仍为 `true`，`HomeView` 与 `LStandby` 也未把 `isPaused` 传给 `paused`。
+- **触发条件 / 后果**：
+  1. 进度跳行后若目标行是慢指令（如 `M109`/`G28`），界面会一直卡在旧行号直到该行执行完毕。
+  2. LAN 摄像头模式下打印结束或断线后，`LCodeElbow` 仍保持挂载（`L.codeH >= 30`），但屏幕永远冻结显示上个任务的最后几行 G-code，永远不会切回 `x.gc_idle` 提示。
+  3. 打印暂停时，光标在 `line` 模式下会继续往前跑数行；在 `layer` 模式下 `now - layerAt` 持续增长，光标直接跑完当前层，恢复后 `LayerClock` 还会把整个暂停时长计入单层耗时，污染中位数。
+- **具体改法**：
+  1. `step()` 改为比较 `cursor.line !== shownLine`。
+  2. 在 `watch(jobKey)` 和 `feed()` 的 `!ix || !p` 分支中立即调用 `refreshRows(false)`；`feed()` 导致 `cursor.line !== shownLine` 时同样刷新。
+  3. `LCodeElbow` 的 `running` 增加 `device.value?.gcode_state === GcodeState.Running` 条件；并在暂停/恢复时冻结或补偿 `LayerClock` 与 `layerAt` 的计时。
+
+#### 4. `LCodeElbow` 逐字 DOM 直改与 Vue 异步更新竞态，且第 0 行高亮错位
+- **文件与位置**：`lcars/components/LCodeElbow.vue` 第 14–18、88–123 行
+- **问题**：
+  1. **DOM 竞态**：`step()` 在行切换时调用 `refreshRows(true)` 更新 `rows.value` / `curChars.value`，紧接着**同步**调用 `paint()`。此时 Vue 尚未在微任务中更新 DOM，`chars.value` 仍指向旧行的 DOM 元素，`paint()` 改错了节点还把 `lit` 缓存成了新值 `k`。微任务更新后新行的 `<span>` 全是空 class。
+  2. **第 0 行错位**：模板用数组下标 `i === curRow`（`rowsN >= 3` 时恒为 `1`）判定当前行，但当 `cursor.line === 0` 时 `first = Math.max(0, 0 - 1) = 0`，此时 `i = 0` 是第 0 行、`i = 1` 是第 1 行。结果第 0 行显示为 `past`，第 1 行的行号 `2` 后面渲染的却是 `curChars`（第 0 行的文本），且 `0 -> 1` 行未滚动却触发了 `list.animate` 上移。
+- **触发条件 / 后果**：每次换行的首帧（80ms）新行未点亮；在慢指令行上若下一 tick 的 `k === lit`，`if (k === lit) return` 会跳过绘制，整行持续暗态直到进度跨过下一字符。文件首行会重复显示并错配行号。
+- **具体改法**：
+  1. 维护与 `rows` 同步的 `curLine = ref(-1)`，模板改为 `r.n === curLine` 和 `r.n < curLine`；记录 `shownFirst`，仅在 `first === shownFirst + 1` 时触发 `list.animate`。
+  2. 换行后将 `paint()` 放入 `nextTick()` 执行（且在 `nextTick` 内重置 `lit = -1` 再绘制），并在 `onMounted` 后也 `nextTick(paint)`。
+
+#### 5. `reactive(new GcodeCursor())` 导致每 80ms 触发 Vue 响应式重算
+- **文件与位置**：`lcars/components/LCodeElbow.vue` 第 53、133–137 行
+- **问题**：整个 `GcodeCursor` 实例被 `reactive()` 包裹，而 `head` computed 读取了 `cursor.line`（getter 内部读取 `this.v`）。`step()` 每 80ms 修改 `cursor.v`，导致 `cursor.v` 成为 `head` 的响应式依赖，每 80ms 触发依赖调度与重算（在 Vue 3.3 及以下还会每 80ms 触发整个组件重渲染），抵消了 `paint()` 绕过 Vue 直改 DOM 的性能设计。
+- **触发条件 / 后果**：打印中每 80ms 持续在主线程触发响应式通知与 computed 重算，加重老 WebView 负担。
+- **具体改法**：`cursor` 改为普通非响应式实例 `const cursor = new GcodeCursor()`，仅用两个轻量 `ref`（`cursorMode`、`shownLine`）在模式或整数行号真正变化时更新，供模板和 `head` 订阅。
+
+#### 6. `gcodeCursor.ts` 停顿屏障会被高 `rate` + 低 `weight` 击穿，且单次缺失行号会引起光标倒退
+- **文件与位置**：`lcars/gcodeCursor.ts` 第 58–134 行
+- **问题**：
+  1. **击穿停顿屏障**：`tick()` 中 `lps = Math.min(MAX_LPS, (this.rate / this.weight) * this.pace * stall)`。当 `rate` 较大（如曲线密段 30–60 lps）且当前行为注释/空行（`weight = 0.08`）或短移动（`0.4`）时，即使 `stall = 0.15`（或 `pace = 0.2`），`(rate / weight) * stall` 仍远大于 `MAX_LPS = 5.5`。每 80ms 步进 `5.5 * 0.08 = 0.44`，可直接从 `frac = 0.85` 跳到下一行 `0.29`，完全跨过 `if (this.frac >= 0.92) return` 屏障。
+  2. **模式抖动导致倒退**：`report()` 中只要有一次上报缺少 `mc_print_line_number` 或为 `0`（如部分帧或宏阶段），就会切到 `mode = 'layer'`（若 `v` 不在 `span` 内会直接倒退跳回 `span[0]`）；下一次行号恢复时，`this.mode !== 'line'` 会置 `this.lastLine = -1`，强制触发 `this.jump(line)`，若光标原本领先 `line` 就会**向后跳回**。此外 `reset()` 漏掉了 `lastAt`、`layerAt`、`layerMs`。
+- **触发条件 / 后果**：`line` 模式下超前时停不住，继续跑飞；`layer` 模式下会越过 `span[1]` 冲进下一层；偶发 `line = 0` 上报导致光标瞬间倒退。
+- **具体改法**：
+  1. 先对 `this.rate / this.weight` 限幅到 `MAX_LPS` 再乘 `stall`；并在满足停顿条件时直接钳位 `this.v = Math.min(cur + 0.92, this.v + lps * dt)`，`layer` 模式额外钳位到 `span[1] + 0.92`。
+  2. 当前任务一旦进入 `'line'` 模式，遇到非法的 `line <= 0` / `NaN` 应直接忽略（保持 `'line'` 模式等待下次有效行号），不要退回 `'layer'` 模式；`reset()` 补齐 `lastAt = 0; layerAt = 0; layerMs = 45000`。
+
+#### 7. `slots.ts` 与 `HomeView.vue` 五选三状态机漏洞：打印中喷嘴会被挤掉、仓温告警失效、迟滞状态残留
+- **文件与位置**：
+  - `lcars/slots.ts` 第 56–72、80–106 行
+  - `lcars/views/HomeView.vue` 第 250 行
+- **问题**：
+  1. **打印中喷嘴被挤出**：`slots.ts` 第 106 行仅在 `slots.length < 3` 时保底插入 `core`。当打印 ABS 等材料（`chamber` 为 `pinned`）同时热床 `elevated`、风扇刚变 `elevated`（或换料 `active` + `chamber` `pinned` + `coolant` `elevated`）时，`urgent.slice(0, 3)` 已满 3 项，**喷嘴（`core`）会被挤出视图**，违背“打印中喷嘴始终可见”的约定。
+  2. **仓温告警硬编码为 `false`**：`HomeView.vue` 第 250 行写死 `chamber: false`，即使 `heaterSys.value === 'alert'` 或 `sys.chamber === 'alert'` 也不会提升到 `alert` 阶。
+  3. **迟滞状态残留与同阶抖动**：`heatingNow` / `hotNow` 位于 `else if` 分支，若节点先进入 `alert` 或从降温切回加热，`this.heating[id]` / `this.hot[id]` 不会清零；之后恢复时会带着陈旧的 `was = true` 误触发 3 秒 `ACTIVE_HOLD` 或绕过 5°C 降温门槛。另外 `core`（720..750）与 `pad`（700..730）分数区间重叠，两者同时在位（非 `fresh`）时温控 ±0.5°C 抖动会让 0/1 号槽位来回互换。
+- **触发条件 / 后果**：打印耗材对仓温敏感且风扇调速时喷嘴消失 8 秒；仓温异常不报警；加热/热床槽位排序抖动。
+- **具体改法**：
+  1. `ctx.printing` 且 `core` 未入选时，若 `slots` 中存在非 `alert`/`active` 项，用 `core` 替换分数最低的那一项（或打印时将 `core` 最低等级设为 `pinned`）。
+  2. `HomeView.vue` 改为 `chamber: heaterSys.value === 'alert' || s.chamber === 'alert'`。
+  3. 每步先无条件更新 `heatingNow` 和 `hotNow` 状态（或进其他分支时显式清零）；给 `core` 和 `pad` 分离分值段（或给当前已占高位槽的项目增加防互换迟滞）。
+
+#### 8. 槽位卡片入场动画透明度被覆盖、滑动越界遮挡相邻区域、`rAF` 未清理
+- **文件与位置**：`lcars/views/HomeView.vue` 第 257–269、483–492 行
+- **问题**：
+  1. **CSS 优先级覆盖**：第 484 行 `.blk.enter { opacity: 0 }` 与第 490 行 `.blk[data-sys=off], .blk[data-sys=standby] { opacity: 1 }` 权重完全相同（均为 `0,2,0`），后者在后覆盖前者（第 492 行特意补了 `.blk.out[data-sys] { opacity: 0 }`，却漏了 `.blk.enter[data-sys]`）。
+  2. **越界遮挡**：`.blocks` 没有 `overflow: hidden`。退场卡片左移 `-16px`（与左栏间距仅 4px，越界盖住左栏 12px）；入场卡片右移 `+18px`（与右侧按钮间距仅 8px，越界盖住按钮 10px）。叠加问题 1 后，`off`/`standby` 卡片会以 **100% 不透明**状态直接压在右侧按钮上闪现再左移。
+  3. **`rAF` 竞态与未取消**：`pick()` 在 `watch(..., { immediate: true })`（组件挂载前）就触发嵌套 `requestAnimationFrame`，且未保存句柄、卸载时不取消；若某项在 2 帧内快速离场再入场，旧回调会提前把新入场的 `entering[id]` 置 `false`。
+- **触发条件 / 后果**：每次轮换到 `off`/`standby` 状态的项（如风扇 0/3、未连接仓温、待机喷嘴/热床）都会在右侧按钮上方不透明闪烁并穿模；退场卡片扫过左栏 G-code。
+- **具体改法**：
+  1. 增加 `.blk.enter[data-sys] { opacity: 0; }`。
+  2. 给 `.blocks` 加上 `overflow: hidden`（或把进出位移缩小到容器内边距允许范围内）。
+  3. 跳过首帧挂载前的 `entering` 标记（`if (before.length)` 才触发入场动画），按 `id` 保存 rAF 句柄并在重新入场及 `onBeforeUnmount` 时取消。
+
+---
+
+### P2（中危 / 布局重叠、窄屏截断、可读性与回归）
+
+#### 9. 空闲态两行提示与 `<LLights>` 重叠；无缩略图时 `facts` 与空 `.thumb` 边框重叠
+- **文件与位置**：`lcars/views/HomeView.vue` 第 77–80、159–173、439–440 行
+- **问题**：
+  1. **空闲态重叠**：`.idle .task-name` 占 30px，`.idle .task-state` 允许换行且 `max-height: 30px`（底部达 `y = 60px`），而 `R.lights` 固定在 `y = 44px`，当提示文本为两行时直接压在指示灯上。
+  2. **无缩略图重叠**：`<div class="thumb">` 及其 70×70 的 `<svg class="thumb-fr">` 始终渲染（只有内部 `<img>` 有 `v-if="cut"`），但 `R.facts` 用 `thumb = printing.value && !!cut.value` 计算宽度，当 `cut` 为空时 `facts` 宽度拉满到 `rx + rw`，底边线和文字直接穿过空的 `.thumb` 四角框。
+- **触发条件 / 后果**：空闲页提示较长时文字与灯珠重叠；打印开始封面图未加载完成或无封面时，右侧参数区与空缩略图框叠在一起。
+- **具体改法**：
+  1. 空闲态 `R.beam` 在 `y = 122`，`R.codes` 底部仅到 98，将 `lights / ready / codes` 下移到 `y = 64 / 80 / 102`。
+  2. 将 `v-if="cut"` 移到外层 `<div class="thumb">`（或者 `R.facts` 始终预留 78px）。
+
+#### 10. `wing = 0`（窄屏）下摄像头顶栏、读数数值、参数列宽度不足导致截断/溢出
+- **文件与位置**：
+  - `lcars/components/LViewscreen.vue` 第 172–179 行
+  - `lcars/views/HomeView.vue` 第 158–164、456–460、489 行
+- **问题**：
+  1. **摄像头顶栏**：`wing = 0` 时 `lw = 212px`。`.vs-ks` 内部「灯」(44px) +「抓拍」(56px) + 状态徽章(~62px) + 两个 8px 间距 ≈ `178px`，留给标题 `.vs-t` 仅约 **34px**（中文只够显示 2 个字，状态文本稍长还会把徽章挤出隐藏区）。
+  2. **读数卡片数值**：`wing = 0` 时 `bw = 160px`，`.blk-v` 为 `22px` 字号且 `max-width: calc(100% - 92px) = 68px`。像 `220/220°`、`A1 PLA-CF`、`EXT PETG` 都会超宽被无提示硬裁切。
+  3. **参数列**：`wing = 0` 且有缩略图时，`R.facts` 宽 `316 - 104 - 78 = 134px`，减去 `.fk` 的 `52px` 仅剩 `82px`，且 `.fact` / `.fv` 没有 `overflow: hidden`；较长的剩余时间（如 `12小时35分`）或 4 位数层号会向右溢出撞进 `.thumb`。
+- **触发条件 / 后果**：所有非宽屏设备（`wing = 0`）上必然触发标题严重截断、温度度数或耗材名被切掉、参数溢出遮挡缩略图。
+- **具体改法**：
+  1. `LViewscreen` 在窄宽（如 `w < 240`）下收紧 `.vs-k` / `.vs-k2` 的 `min-width` 与间距，或缩短标题。
+  2. `.blk` 改为 flex 布局让左右按实际内容分配空间（而非写死减 `92px`），窄宽下 `.blk-v` 适当降至 `19–20px`。
+  3. `.fact` 加 `overflow: hidden`，窄宽下收紧 `.fk` 宽度并给 `.fv` 加 `text-overflow: ellipsis`。
+
+#### 11. `LCodeElbow` 顶栏文字对比度极低，且在 `LStandby` 中存在同权重 `position` 覆盖风险
+- **文件与位置**：
+  - `lcars/components/LCodeElbow.vue` 第 154–157 行
+  - `lcars/components/LStandby.vue` 第 185 行（diff）
+- **问题**：
+  1. **可读性**：`.ce-h` 使用纯黑字 `color: #000` 叠在深灰 `var(--g2)` 上（附图 1 左下角「G-CODE • 行 233」已几乎难以辨认）；在待机页 `.ce.sb` 甚至改为更暗的 `--ce-frame: var(--g1)`，几乎是黑底黑字。
+  2. **同权重竞态**：`.ce` 定义了 `position: absolute`，`LStandby.vue` 用 `.sb-code` 定义 `position: relative` 覆盖它。两者 scoped 后权重同为 `(0,2,0)`，依赖 CSS 打包注入顺序；因 `HomeView` 会先引入 `LCodeElbow`，若构建产物顺序变化，`.ce` 的 `position: absolute` 会反压 `.sb-code`，导致待机页 G-code 脱离文档流重叠错位。
+- **触发条件 / 后果**：待机页与主页 G-code 标题几乎看不清；打包分块顺序变化时待机页布局崩坏。
+- **具体改法**：
+  1. `.ce-h` 改为浅色文字（如 `var(--g6)` 或 `var(--o4)`），或将肘形框提亮至 `var(--g4)` 再配 `#000`。
+  2. 将 `.ce` 默认改为 `position: relative`（`HomeView.vue` 的 `.code` 已有 `position: absolute; left: 0;`）。
+
+#### 12. 未连接仓温加热器时仍轮换展示空白「仓温 —」，及 `LViewscreen` 删除 `big` prop 的回归检查
+- **文件与位置**：
+  - `lcars/slots.ts` 第 77–79、110–117 行（附图 1 可见）
+  - `lcars/components/LViewscreen.vue` 第 60、206 行（diff）
+- **问题**：
+  1. 如附图 1 右下角第 3 槽所示，打印机未连接仓温加热器且无有效读数（显示 `仓温 —`）时，`chamber` 仍留在 `pool` 中（分值 20），每轮轮换都会挤掉有真实数据的「供料」或「风扇」占槽 6–7 秒。
+  2. `LViewscreen.vue` 的 diff 删除了 `big?: boolean` 及 `.big .vs-t` / `.big .vs-foot` 样式（未提供 `LCamFull.vue` 源码，需确认）。如果 `LCamFull.vue` 仍向 `LViewscreen` 传 `big`，该 prop 会静默降级为无效 DOM 属性且全屏态标题/底栏字号缩小。
+- **触发条件 / 后果**：无仓温传感器的机型（如 P1S 未接外置加热器）频繁展示无信息的「仓温 —」；放大摄像头视图可能丢失放大态样式。
+- **具体改法**：
+  1. 在 `SlotCtx` 中区分是否有有效仓温数据（如 `chamberAvailable: boolean`），无读数且无告警时从 `pool` 中剔除 `chamber`。
+  2. 检查 `LCamFull.vue` 是否仍传递 `big` prop，清理或恢复对应样式。

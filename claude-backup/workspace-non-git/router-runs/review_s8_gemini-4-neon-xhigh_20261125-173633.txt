@@ -1,0 +1,217 @@
+### 1. [High] Exported Activity accepts untrusted `webOrigin` Intent extra (OTA hijacking / arbitrary WebView JS execution)
+
+- **File:** `android/app/src/main/java/com/bambulab/p1screen/MainActivity.java`
+- **Code:**
+  ```java
+  // in onCreate():
+  applyWebOriginExtra(getIntent());
+
+  @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    applyWebOriginExtra(intent);
+  }
+
+  private void applyWebOriginExtra(Intent intent) {
+    if (intent == null || !intent.hasExtra("webOrigin")) return;
+    webUpdater.setOrigin(intent.getStringExtra("webOrigin"));
+  }
+  ```
+- **Why it is wrong:** `MainActivity` is the launcher Activity (exported, as confirmed by the `am start` comment) and unconditionally accepts `webOrigin` from any incoming `Intent`. Because both `version.json` (which supplies the SHA-256) and `web.zip` are fetched from that origin and served into a WebView with `@JavascriptInterface` (`NativeBridge`) and LAN proxy access, any local app can hijack web updates.
+- **Failure scenario:** Any unprivileged app on the phone launches `com.bambulab.p1screen/.MainActivity` with `putExtra("webOrigin", "http://attacker:port")`. `WebUpdater` downloads and installs the attacker's `web.zip` (matching the attacker's own `version.json` hash), giving attacker JavaScript full access to `NativeBridge` and `HttpProxyHandler`.
+- **Minimal fix:** Only allow the Intent extra in debuggable builds:
+  ```java
+  private void applyWebOriginExtra(Intent intent) {
+    if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+    if (intent == null || !intent.hasExtra("webOrigin")) return;
+    webUpdater.setOrigin(intent.getStringExtra("webOrigin"));
+  }
+  ```
+
+---
+
+### 2. [High] Rollback watchdog is only armed in `onPageFinished`, so broken updates that fail before `onload` never roll back
+
+- **File:** `android/app/src/main/java/com/bambulab/p1screen/MainActivity.java`
+- **Code:**
+  ```java
+  @Override
+  public void onPageFinished(WebView view, String url) {
+    view.postDelayed(() -> view.setVisibility(View.VISIBLE), 800);
+    // a freshly installed build must confirm its boot, or it is rolled back
+    webUpdater.onPageLoaded(() -> mainHandler.post(() -> {
+      if (webView != null) {
+        webView.clearCache(true);
+        webView.reload();
+      }
+    }));
+  }
+  ```
+- **Why it is wrong:** `WebViewClient.onPageFinished` fires only after HTML parsing, synchronous scripts, and all blocking subresources finish (`window.onload`). This is the only place `webUpdater.onPageLoaded(...)` and the `clearCache + reload` rollback action are wired (`Listener.onRollback` only calls `window.__P1ScreenOnWebUpdate()`, which does not exist when a page fails to boot).
+- **Failure scenario:** A broken `web.zip` contains a top-level infinite loop, references a hanging blocking script/stylesheet, or crashes the WebView renderer during initial script execution (`onRenderProcessGone` fires before `onPageFinished`). `onPageFinished` never runs, the 20 s rollback timer is never armed, and the console stays permanently blank/bricked on the broken build even across restarts.
+- **Minimal fix:** Arm `webUpdater.onPageLoaded(...)` in `onPageStarted(WebView view, String url, Bitmap favicon)` instead of `onPageFinished` so the 20 s boot window starts as soon as navigation begins.
+
+---
+
+### 3. [High] Unbounded memory/disk allocation in `appendLog()` before 64 KB check (DoS / OOM crash)
+
+- **File:** `android/app/src/main/java/com/bambulab/p1screen/WebService.java`
+- **Code:**
+  ```java
+  private Response appendLog(IHTTPSession session) {
+    try {
+      Map<String, String> files = new HashMap<>();
+      session.parseBody(files);
+      String body = files.get("postData");
+      if (body == null || body.isEmpty()) {
+        return NanoHTTPD.newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "");
+      }
+      if (body.length() > 64 * 1024) body = body.substring(0, 64 * 1024);
+  ```
+- **Why it is wrong:** `WebService` listens on all interfaces (`super(port)`, LAN-accessible). NanoHTTPD's `session.parseBody(files)` reads the entire `Content-Length` into a temporary file, mmaps it, allocates a full `byte[]`, and constructs a `String` of the entire payload *before* `body.length() > 64 * 1024` is checked. `OutOfMemoryError` is also an `Error`, not caught by `catch (Exception e)`.
+- **Failure scenario:** Any client on the LAN (or a runaway sender) sends `POST /api/log` with a large `Content-Length` (e.g., 200 MB). `parseBody()` exhausts app heap and crashes the Android process with `OutOfMemoryError` (or fills internal storage).
+- **Minimal fix:** Validate `content-length` before calling `parseBody(files)` and reject payloads `> 64 * 1024` bytes (closing the connection so unread body bytes cannot corrupt keep-alive framing):
+  ```java
+  String cl = session.getHeaders().get("content-length");
+  long len;
+  try {
+    len = cl == null ? 0 : Long.parseLong(cl.trim());
+  } catch (NumberFormatException e) {
+    return NanoHTTPD.newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain", "Bad Content-Length");
+  }
+  if (len <= 0) {
+    return NanoHTTPD.newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "");
+  }
+  if (len > 64 * 1024) {
+    Response r = NanoHTTPD.newFixedLengthResponse(Response.Status.PAYLOAD_TOO_LARGE, "text/plain", "Payload Too Large");
+    r.addHeader("Connection", "close");
+    return r;
+  }
+  ```
+
+---
+
+### 4. [Medium] Wake-up proximity sensor stays registered when the app is backgrounded
+
+- **File:** `android/app/src/main/java/com/bambulab/p1screen/MainActivity.java`
+- **Code:**
+  ```java
+  // in onCreate():
+  sensorManager.registerListener(proximityListener, proximity, SensorManager.SENSOR_DELAY_NORMAL);
+
+  // in onPause():
+  if (sleepAllowed && !isFinishing() && powerManager != null && !powerManager.isInteractive()) {
+    return;
+  }
+  dispatchAppLifecycleEvent(APP_LIFECYCLE_BACKGROUND);
+
+  // in onDestroy():
+  if (sensorManager != null) sensorManager.unregisterListener(proximityListener);
+  ```
+- **Why it is wrong:** When the user leaves the app (e.g. Home or switching to another app), `onPause()`/`onStop()` run but `onDestroy()` does not. The wake-up `TYPE_PROXIMITY` listener remains active while the app is in the background.
+- **Failure scenario:** (1) While using another app (e.g. Settings), pulling down the notification shade or passing a hand over the bezel triggers `onWave()`, calling `window.__P1ScreenOnWave()` in the backgrounded WebView. (2) After leaving the app to Home and locking the phone, any proximity wave wakes the screen via `wakeScreenNow()` even though the console is not active, and the wake-up sensor continuously wakes the SoC in the background.
+- **Minimal fix:** Track a `boolean proximityRegistered` flag; unregister `proximityListener` in `onPause()` after the idle-sleep early return (when genuinely backgrounding), and re-register it in `onResume()` (resetting `nearSince = 0`).
+
+---
+
+### 5. [Medium] `cpuLock` (`PARTIAL_WAKE_LOCK`) is not released on real backgrounding and can be acquired while backgrounded
+
+- **File:** `android/app/src/main/java/com/bambulab/p1screen/MainActivity.java`
+- **Code:**
+  ```java
+  @Override
+  protected void onPause() {
+    super.onPause();
+    if (sleepAllowed && !isFinishing() && powerManager != null && !powerManager.isInteractive()) {
+      return;
+    }
+    dispatchAppLifecycleEvent(APP_LIFECYCLE_BACKGROUND);
+  }
+
+  @JavascriptInterface
+  public void setSleepAllowed(boolean allowed) {
+    mainHandler.post(() -> {
+      if (!isFinishing() && !isDestroyed()) applySleepAllowed(allowed);
+    });
+  }
+  ```
+- **Why it is wrong:** `cpuLock` is acquired without a timeout in `applySleepAllowed(true)` and is only released in `applySleepAllowed(false)` or `onDestroy()`. When `onPause()` determines the app is genuinely backgrounding (not idle sleep), it neither releases `cpuLock` nor prevents an in-flight `setSleepAllowed(true)` runnable from acquiring `cpuLock` after `onPause()`.
+- **Failure scenario:** While idle (`sleepAllowed == true`, `cpuLock` held), the user switches to Home/Settings (or a queued `setSleepAllowed(true)` executes after `onPause()`, or the WebView renderer is unresponsive so JS cannot call back). `MainActivity` remains backgrounded while holding an untimed `PARTIAL_WAKE_LOCK`, preventing the device from sleeping until the process is killed.
+- **Minimal fix:** Track `private boolean inBackground = false;` (set `true` in `onPause()` after the idle-sleep check, `false` in `onResume()`). Release `cpuLock` when entering background in `onPause()`, skip acquiring `cpuLock` in `applySleepAllowed(true)` while `inBackground` is `true`, and re-acquire in `onResume()` if `sleepAllowed` is still `true`.
+
+---
+
+### 6. [Low] `appendLog()` truncates mid-JSON and interpolates raw body, corrupting NDJSON logs
+
+- **File:** `android/app/src/main/java/com/bambulab/p1screen/WebService.java`
+- **Code:**
+  ```java
+  if (body.length() > 64 * 1024) body = body.substring(0, 64 * 1024);
+  ...
+  String line = "{\"at\":" + System.currentTimeMillis() + ",\"batch\":" + body.replace('\n', ' ') + "}\n";
+  ```
+- **Why it is wrong:** `body` is embedded unvalidated as raw JSON after `"batch":`. Slicing with `substring(0, 64 * 1024)` cuts any >64 KB JSON payload mid-token/mid-string (and can split a UTF-16 surrogate pair), guaranteeing invalid JSON. Additionally, `\r` is not stripped and non-JSON payloads break the one-JSON-object-per-line format.
+- **Failure scenario:** A front-end error batch with long stack traces exceeds 64 KB (or a client sends CRLF/non-JSON text); `appendLog()` writes an unclosed/malformed JSON line into `frontend.log`, breaking JSONL parsers reading `/api/log`.
+- **Minimal fix:** Together with rejecting >64 KB bodies (bug #3), strip `\r` as well as `\n`, and validate `body` as JSON (e.g. `new org.json.JSONTokener(body).nextValue()`) or fall back to `org.json.JSONObject.quote(sanitized)` when invalid so every line is valid JSON.
+
+---
+
+### 7. [Low] Missing `FLAG_SHOW_WHEN_LOCKED` fallback for API < 27
+
+- **File:** `android/app/src/main/java/com/bambulab/p1screen/MainActivity.java`
+- **Code:**
+  ```java
+  // the console may switch the screen back on by itself (a job starts, an alert, a wave)
+  if (Build.VERSION.SDK_INT >= 27) {
+    setShowWhenLocked(true);
+  }
+  ```
+- **Why it is wrong:** The activity guards for pre-API-27 devices (and checks `SDK_INT >= 21` four lines later; LG G7 shipped with Android 8.0 / API 26), but provides no pre-API-27 fallback for `setShowWhenLocked(true)`.
+- **Failure scenario:** On API <= 26 with a lock screen enabled (even default swipe-to-unlock), when idle sleep turns the screen off and a hand wave or new print triggers `wakeScreenNow()`, the system lock screen covers the console instead of showing it.
+- **Minimal fix:**
+  ```java
+  if (Build.VERSION.SDK_INT >= 27) {
+    setShowWhenLocked(true);
+  } else {
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+  }
+  ```
+
+---
+
+### 8. [Low] TOCTOU race between `readLog()` and log rotation in `appendLog()`
+
+- **File:** `android/app/src/main/java/com/bambulab/p1screen/WebService.java`
+- **Code:**
+  ```java
+  // appendLog():
+  synchronized (this) {
+    if (logFile.length() > LOG_MAX_BYTES) {
+      File old = new File(logFile.getPath() + ".1");
+      old.delete();
+      logFile.renameTo(old);
+    }
+    try (OutputStream out = new FileOutputStream(logFile, true)) { ... }
+  }
+
+  // readLog():
+  if (!logFile.isFile()) {
+    return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "text/plain; charset=utf-8", "");
+  }
+  Response r = NanoHTTPD.newChunkedResponse(Response.Status.OK, "text/plain; charset=utf-8", new FileInputStream(logFile));
+  ```
+- **Why it is wrong:** `readLog()` checks `logFile.isFile()` and opens `new FileInputStream(logFile)` without holding `synchronized (this)`. During rotation, `frontend.log` temporarily does not exist between `logFile.renameTo(old)` and `new FileOutputStream(logFile, true)`.
+- **Failure scenario:** A `GET /api/log` request runs concurrently with 1 MB log rotation: `logFile.isFile()` succeeds, `appendLog()` renames `frontend.log` to `frontend.log.1`, and `new FileInputStream(logFile)` throws `FileNotFoundException`, returning HTTP 500 `"log read failed"`.
+- **Minimal fix:** Check `logFile.isFile()` and open `FileInputStream` inside `synchronized (this)`, then build and return the chunked `Response` outside the lock:
+  ```java
+  InputStream in;
+  synchronized (this) {
+    if (!logFile.isFile()) {
+      return NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "text/plain; charset=utf-8", "");
+    }
+    in = new FileInputStream(logFile);
+  }
+  Response r = NanoHTTPD.newChunkedResponse(Response.Status.OK, "text/plain; charset=utf-8", in);
+  r.addHeader("Cache-Control", "no-store");
+  return r;
+  ```

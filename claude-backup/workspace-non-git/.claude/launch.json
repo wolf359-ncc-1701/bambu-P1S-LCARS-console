@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "bambu-simulator",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["bambulab-p1screen/simulator/index.mjs"],
+      "port": 8990
+    },
+    {
+      "name": "p1screen",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["bambulab-p1screen/simulator/start-app.mjs"],
+      "port": 8888
+    }
+  ]
+}

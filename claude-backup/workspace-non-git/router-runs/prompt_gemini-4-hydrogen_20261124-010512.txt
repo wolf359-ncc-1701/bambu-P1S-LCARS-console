@@ -1,0 +1,99 @@
+### (a) Chrome 57–70 WebView Compatibility
+
+1. **`src/lcars/lcars.css:6–13` — Variable `font-weight: 100 700` range syntax**
+   - **Snippet:** `font-weight: 100 700;`
+   - **Why:** Variable font weight ranges and variable `.woff2` fonts were introduced in Chrome 62. On Chrome 57–61 WebViews, `font-weight: 100 700` is invalid (causing `@font-face` weight matching to fall back to `400` or fail and drop to `'Arial Narrow'`), which changes glyph metrics and causes faux-bolding or clipping inside fixed-width boxes (`.stem-name`, `.nav-b`).
+   - **Fix:** Split into static `@font-face` rules (and static `.woff2` files/subsets) for the weights actually used (`300`, `500`, `600`).
+
+2. **`src/lcars/lcars.css:158` — CSS custom property in `::-webkit-scrollbar-thumb`**
+   - **Snippet:** `.lscroll::-webkit-scrollbar-thumb { background: var(--g3); }`
+   - **Why:** In Blink/Chrome 57–64, `var()` fails to resolve inside `::-webkit-scrollbar*` pseudo-elements (Chromium bug 688753), leaving the scrollbar thumb transparent/invisible.
+   - **Fix:** Add a literal hex fallback before the custom property: `background: #52596E; background: var(--g3);`.
+
+3. **`src/lcars/stage.ts:27` & `src/lcars/lcars.css:33–44` — Conditional `transform: 'none'` changes `position: fixed` containing block**
+   - **Snippet:** `style.value = { transform: s === 1 && !x && !y ? 'none' : ... }`
+   - **Why:** At exact 640×360 landscape, `.lcars` has `transform: none`; at any other viewport size or in portrait (`rotate(90deg)`), `.lcars` has a transform and becomes the containing block for any `position: fixed` descendants (e.g., `LKeypad`, `LConfirm`, `LRedAlert`, `LBoot`), causing overlays to position/clip differently across screen sizes and orientations.
+   - **Fix:** Always apply a transform (e.g., `translate3d(0, 0, 0)`) on `.lcars` so it is consistently the containing block (and stays layer-promoted), or ensure all overlays inside `.lcars` use `position: absolute`.
+
+---
+
+### (b) CPU / GPU Cost on Snapdragon 625 / Adreno 506 (640×360 @ DPR 3)
+
+4. **`src/lcars/ambient.ts:32–33` — Non-composited `opacity` and SVG attribute writes every 100 ms**
+   - **Snippet:** `if (e.prop === 'opacity') e.el.style.opacity = e.states[e.i]; else e.el.setAttribute(e.prop, e.states[e.i])`
+   - **Why:** Changing `el.style.opacity` via JS does not auto-promote an element to a GPU compositor layer (unlike CSS animations). Each 100 ms light change dirties and CPU-rasterizes the enclosing 640×360 layer (`1920×1080` physical pixels at DPR 3) and re-uploads textures to the Adreno 506. Mutating SVG `fill` or `stroke-dashoffset` attributes similarly triggers CPU SVG repaints.
+   - **Fix:** Promote blinking light elements (or small light groups) with `will-change: opacity` / `transform: translateZ(0)`, and avoid SVG `fill`/`stroke-dashoffset` mutations on the 100 ms clock.
+
+5. **`src/lcars/ambient.ts:25–36, 44` & `src/lcars/LcarsApp.vue:232–233, 251–252` — Intervals keep waking JS while `document.hidden`**
+   - **Snippet:** `setInterval(tick, 100)`, `setInterval(() => { if (!document.hidden) tickClock() }, 1000)`, `setInterval(autoTick, 5000)`
+   - **Why:** Returning early inside the callback does not stop the 100 ms, 1 s, and 5 s timers from waking the JS thread when the screen is off or the WebView is backgrounded. Also, on resume, `clock` stays stale for up to 1 second until the next `clockTimer` tick.
+   - **Fix:** Listen to `document` `visibilitychange` to clear these timers when `document.hidden` becomes `true`, and restart them (immediately invoking `tickClock()` and `tick()`) when visible again.
+
+6. **`src/lcars/ambient.ts:66–77` — `vAmb` leaks detached `[data-amb]` nodes**
+   - **Snippet:** `mounted` / `beforeUnmount` querying `el.querySelectorAll('[data-amb]')`
+   - **Why:** If any `[data-amb]` child inside a `v-amb` container is conditionally removed (`v-if` / `v-for`) before the container unmounts, `beforeUnmount` only queries the remaining children. The removed element stays in `entries` forever, leaking detached DOM nodes and keeping the 100 ms `setInterval` running.
+   - **Fix:** Prune disconnected nodes in `tick()` (`if (!e.el.isConnected)`), or bind `v-amb` directly to the elements being cycled and implement `updated`.
+
+7. **`src/lcars/ambient.ts:85` — `flick()` forces synchronous layout**
+   - **Snippet:** `void (el as HTMLElement).offsetWidth`
+   - **Why:** Reading `offsetWidth` after `classList.remove(cls)` forces a synchronous document layout/reflow. When invoked during route switches (`LcarsApp.vue:202`), it forces layout right as the new view mounts.
+   - **Fix:** Remove `offsetWidth` and restart the class inside `requestAnimationFrame` after removing it.
+
+8. **`src/lcars/LcarsApp.vue:202` — Title watcher uses `flush: 'pre'` before DOM update**
+   - **Snippet:** `watch(() => section.value.title, () => flick(titleEl.value, 2))`
+   - **Why:** With default `flush: 'pre'`, `flick()` runs and forces layout *before* Vue updates `{{ section.title }}` in the DOM, causing a second layout/paint immediately afterward when Vue patches the text.
+   - **Fix:** Pass `{ flush: 'post' }` to `watch`.
+
+9. **`src/lcars/LcarsApp.vue:175–188` — `deviceName` and `linkLine` re-run `getCurrentDevice()` at 1 Hz**
+   - **Snippet:** `void device.value; const dev = getCurrentDevice()`
+   - **Why:** Reading `device.value` forces `deviceName` and `linkLine` to re-evaluate on every 1 Hz MQTT `shallowRef` update, calling `getCurrentDevice()` twice per second (which typically reads/parses `localStorage`). Conversely, switching to an offline device when `device.value` stays `null` will not trigger re-evaluation.
+   - **Fix:** Hold the active device metadata in a reactive ref/store updated only when the selected device or connection state changes, rather than depending on the 1 Hz `device` `shallowRef`.
+
+10. **`src/lcars/LcarsApp.vue:11, 262` — Full-stage `<svg class="frame">` lacks `pointer-events: none`**
+    - **Snippet:** `<svg class="frame" width="640" height="360" ...>`
+    - **Why:** The static decorative SVG spans the entire 640×360 stage and participates in SVG path hit-testing on taps outside foreground controls.
+    - **Fix:** Add `pointer-events: none;` to `.frame`.
+
+11. **`src/lcars/LcarsApp.vue:51` — `:key="ui.noticeSeq"` destroys/recreates `.notice` DOM node**
+    - **Snippet:** `<div class="notice ell" :class="`nt-${ui.noticeTone}`" :key="ui.noticeSeq">`
+    - **Why:** `.notice` has no CSS entrance animation, so keying it by `ui.noticeSeq` causes unnecessary DOM teardown and recreation whenever a notice is emitted.
+    - **Fix:** Remove `:key="ui.noticeSeq"`.
+
+---
+
+### (c) Correctness Bugs
+
+12. **`src/lcars/LcarsApp.vue:79, 147–148` — `:key="routeKey"` uses `route.path` instead of shared tab/section key**
+    - **Snippet:** `const routeKey = computed(() => route.path)`
+    - **Why:** Directly contradicts the comment (`// the outer nav tabs do not remount sub-pages that share a key`). Keying `<component :is="Component" :key="routeKey" />` by `route.path` forces full unmount/remount on every sub-route change even when the same component/tab is shared (re-running `.stg` animations and resetting local state).
+    - **Fix:** Key by `(route.meta.key as string) || activeKey.value` (or omit `:key` when `RouterView` already keys by route component).
+
+13. **`src/lcars/LcarsApp.vue:143–146` — `section` computed can return `undefined`**
+    - **Snippet:** `if (route.meta.section) return SECTIONS[route.meta.section as string]`
+    - **Why:** If `route.meta.section` is set to a key absent from `SECTIONS`, `section.value` becomes `undefined` (no fallback), throwing a `TypeError` at `section.title` (line 56) and `section.value.title` (line 202) and crashing the shell.
+    - **Fix:** `return (route.meta.section && SECTIONS[route.meta.section as string]) || SECTIONS[activeKey.value] || SECTIONS.home`.
+
+14. **`src/lcars/LcarsApp.vue:215` — Unguarded `localStorage.getItem` during setup**
+    - **Snippet:** `const autoOn = ref(localStorage.getItem(AUTO_KEY) !== '0')`
+    - **Why:** Line 226 wraps `localStorage.setItem` in `try/catch` for restricted WebViews, but line 215 calls `localStorage.getItem` unguarded at `<script setup>` top-level. If WebView DOM storage is disabled or throws `SecurityError`, the entire app fails to mount.
+    - **Fix:** Wrap `localStorage.getItem(AUTO_KEY)` in `try/catch`, defaulting to `true`.
+
+15. **`src/lcars/LcarsApp.vue:235–244` — `autoTick` sets `autoActive = true` when blocked, and reloads during red alerts**
+    - **Snippet:** `autoActive.value = true; if (ui.keypad.show || ui.confirm.show) return`
+    - **Why:** `autoActive.value = true` flips the header button to `AUTO•ON` even when a modal (`ui.keypad.show`/`ui.confirm.show`) or `/setting/device` prevents autopilot from returning to `/home`. Also, `window.location.reload()` (line 236) does not check `redAlert`, reloading the page while an active alert overlay is shown.
+    - **Fix:** Move `autoActive.value = true` after the modal and `/setting/device` guards, and include `!redAlert.value` in the reload condition.
+
+16. **`src/lcars/ambient.ts:80–88` — `flick()` overlapping timer race and `SVGElement` failure**
+    - **Snippet:** `void (el as HTMLElement).offsetWidth; el.classList.add(cls); window.setTimeout(() => el.classList.remove(cls), ...)`
+    - **Why:** Calling `flick()` again before 420 ms / 720 ms does not cancel the previous `setTimeout`, so the first timer removes `.flk1`/`.flk2` mid-animation during the second call. Also, `SVGElement` lacks `offsetWidth` (`undefined`), so restarting an SVG flicker does not work.
+    - **Fix:** Track the timeout ID per element in a `WeakMap<Element, number>` and `clearTimeout` before scheduling a new one; use `requestAnimationFrame` (or `getBoundingClientRect()` if synchronous) to restart the class.
+
+17. **`src/lcars/stage.ts:31–43` — Uncancelled `rAF` on unmount and `orientationchange` race**
+    - **Snippet:** `window.addEventListener('orientationchange', onResize)` and `onBeforeUnmount`
+    - **Why:** `onBeforeUnmount` does not cancel a pending `raf` (`cancelAnimationFrame(raf)`), allowing `fit()` to run after unmount. Furthermore, on Chrome 57–70 Android WebViews, `orientationchange` often fires before `window.innerWidth`/`innerHeight` update, so a single `rAF` can measure stale dimensions.
+    - **Fix:** Cancel pending `raf` in `onBeforeUnmount`, and on `orientationchange` schedule a secondary `fit()` check (~150 ms) in addition to `resize`.
+
+18. **`src/lcars/ambient.ts:38–45` — `ambientAdd` breaks on empty `states`/`durs`**
+    - **Snippet:** `e.next = Date.now() + Math.random() * durs[e.i]`
+    - **Why:** If `states` is empty or `durs.length < states.length`, `durs[e.i]` is `undefined`, turning `e.next` and `(e.i + 1) % states.length` into `NaN` and writing `"undefined"` into styles/attributes every 100 ms.
+    - **Fix:** Guard `if (!states.length || durs.length < states.length) return`.

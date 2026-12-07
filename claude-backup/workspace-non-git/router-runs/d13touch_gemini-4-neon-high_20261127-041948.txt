@@ -1,0 +1,241 @@
+这套方案基于你的硬件换算（**舞台 `1 px ≈ 0.18 mm`**，LG G7 站立手指操作，含戴手套/手沾耗材碎屑场景）、你提供的 Apple HIG 基准、WCAG 2.2（SC 2.5.8 目标最小 24 CSS px / 2.5.5 推荐 44 CSS px），以及对现有代码（`lcars/lcars.css`、`LBtn.vue`、`LSlider.vue`、`LToggle.vue`、`ThermalPanel.vue`）和两张实拍/截图的实测分析制定。
+
+---
+
+## 一、本控制台触控尺寸标准
+
+### 1. 标准数值与依据
+
+| 维度 | 标准值（舞台 px） | 物理尺寸 | 依据与适用范围 |
+| :--- | :--- | :--- | :--- |
+| **可点区域推荐值** | **≥ 38 × 38 px** | ≥ 6.8 × 6.8 mm | 对齐 HIG 44 pt（38 px），作为绝大多数按钮、页签、滑条纵轴的验收目标。 |
+| **高危/高频主操作** | **高 ≥ 40 px**（或 ≥ 42 × 42 px） | ≥ 7.2 mm | 站立+戴手套下的冗余：主导航、暂停/中止、挤出/回抽、急停/确认弹窗主按钮。 |
+| **可点区域常规底线** | **短边 ≥ 34 px，且长边 ≥ 60 px** | 短边 ≥ 6.1 mm | 仅用于高度受限的宽条控件（如设置开关行、文件行、侧边子页签）；并优先通过吸收间隙把热区补到 38 px。 |
+| **豁免极限底线** | **短边 ≥ 24 px**（目标尽量 ≥ 28 px） | ≥ 4.3 mm | 对齐 HIG 最小 28 pt（24 px）与 WCAG 2.2 AA 底线。**仅限**被外框结构锁死且低风险的顶栏状态胶囊，禁止用于操作类按钮。 |
+| **视觉尺寸最小值** | **≥ 24 × 24 px**（宽胶囊高可至 18–22 px） | ≥ 4.3 mm | 允许视觉小于可点区域（对照 HIG 图片按钮“图像与按钮边界留白”原则），但视觉过小会丧失“可点感”。单边外扩热区建议 **≤ 8 px**（贴非交互空白边最多 **12 px**），防止点在远离视觉块的空白处误触发。 |
+| **文字最小字号** | 主标签 **≥ 13 px**（推荐 14–15 px）<br>次级按钮 **≥ 12 px**<br>说明/表头 **≥ 11 px**<br>装饰码 **≥ 10 px** | 2.34 mm<br>2.16 mm<br>1.98 mm<br>1.80 mm | 对齐 HIG 正文 17 pt（14.7 px）、最小 11 pt（9.5 px），并与 `lcars/lcars.css` 既有的 `13px+` 标签字体 / `≤12px` 正文字体切换边界一致。禁止用 10 px 承载必读操作词。 |
+
+### 2. 如何在 LCARS 3–4 px 紧密间隙下同时满足“间距”要求
+
+HIG 要求有边框控件留 12 pt（10 px）、无边框留 24 pt（21 px），其人因本质不是“要留白”，而是保证**相邻控件的中心距（Pitch）大于指腹落点离散度（约 7–9 mm = 39–50 px）**，同时避免手指点在缝隙里无响应。LCARS 风格不能拆散 3–4 px 黑缝，因此改用以下三条规则等价替代：
+
+1. **中心距优先（Pitch Rule）**：紧密排布（3–4 px 视觉间隙）的按钮组，沿排列方向的**中心距必须 ≥ 38 px**（同质低危列表项底线 ≥ 36 px）。当按钮本身高 35 px + 3 px 缝时，中心距已达 38 px，无需扩大视觉留白。
+2. **缝隙平分归属（Gutter Absorption）**：允许相邻按钮各自向外扩展**不超过间隙一半**（如 4 px 缝各扩 2 px，3 px 缝各扩 1.5 px）的不可见可点区域，消除“点到黑缝没反应”的死区，但**严格禁止两个可点区域发生像素重叠**。
+3. **高危操作物理隔离（Risk Isolation）**：凡相邻控件的后果不可逆或方向相反（如 `暂停` / `中止`、`回抽` / `挤出`、`ABS 260` / `关闭`、`方向扇区` / `中心回原点`）：
+   - 视觉间隙加宽至 **≥ 6–8 px**，或中间留出 **≥ 4 px 非交互死区**（不吸收缝隙）；
+   - 破坏性操作（中止、回原点）保留二次确认或不可在打印中直接触发。
+
+### 3. 可直接写入 `lcars/lcars.css` 顶部的规范注释
+
+```css
+/* ========== TOUCH TARGET & TYPE STANDARD (LG G7 landscape, 1 stage px ≈ 0.18 mm) ==========
+   1. Hit area:
+      - Standard target: >= 38x38 px (≈ 6.8 mm, Apple HIG 44 pt).
+      - Primary / high-risk actions: height >= 40 px.
+      - Wide compact rows (width >= 60 px): visual >= 34 px, hit >= 38 px via gutter slop.
+      - Structural chrome exemption (top bar pills only): min side >= 24 px (HIG 28 pt floor).
+   2. Visual vs. hit area:
+      - Visual box may be smaller than hit box (min visual 24x24 px for normal buttons).
+      - Outward hit slop <= 8 px per side (<= 12 px only into non-interactive dead space).
+      - Visual centre and hit centre offset <= 4 px (<= 8 px for edge-clamped chrome).
+   3. LCARS 3-4 px gutter & anti-overlap rules:
+      - Hit boxes of different interactive controls MUST NEVER overlap (0 px overlap).
+      - Packed controls (3-4 px visual gap) must keep centre-to-centre pitch >= 38 px
+        (>= 36 px for low-risk lists), splitting the gutter <= gap/2 per side.
+      - Opposing or destructive neighbours (Abort, Home, Off vs High-Temp) must NOT expand
+        toward each other; keep >= 4 px non-interactive dead zone between their hit boxes.
+   4. Typography:
+      - Primary button / readout >= 13 px (14-15 px default, HIG 17 pt ≈ 14.7 px).
+      - Compact button >= 12 px (body font); captions/headers >= 11 px;
+        decorative LCARS codes (.lb-s, MSD labels) >= 10 px (HIG 11 pt ≈ 9.5 px floor).
+   ========================================================================================== */
+```
+
+---
+
+## 二、通用实现手段（结合现有代码避坑）
+
+先指出 `lcars/lcars.css` 里的**三个现存陷阱**，避免直接套用网上常见的 `::after` 扩展方案导致返工：
+1. **伪元素已被占满**：`lcars/lcars.css` 中 `.hit-a::before / .hit-b::before` 已用于按下闪白（L207），`.t-on::after` 已用于激活态 2 px 边框（L147）。给 `.lb` 加 `::after` 会直接破坏激活态边框。
+2. **`overflow: hidden` 会裁切外扩热区**：`lcars/lcars.css` 对 `.lb, .pill, .tg-cap` 设置了 `overflow: hidden`（L103、L206）。任何超出元素 border-box 的伪元素或子元素都会被裁切，导致外扩区域**点不到**。
+3. **老 WebView（Chrome 57+）限制**：不能用 `inset`，必须写全 `top / right / bottom / left`；每个 `.lb` 都有 `isolation: isolate`（L205），各自形成独立层叠上下文，DOM 在后的元素若热区重叠会无声吞掉前者的点击。
+
+### 手段 1：块按钮/胶囊的不可见外扩热区（推荐用于 `LBtn.vue` 与 `.pill`）
+
+- **做法**：不要抢占 `::after`。
+  - 在 `LBtn.vue` 中增加可选 prop（如 `hit?: string` 或 CSS 变量 `--ht / --hr / --hb / --hl`，默认 `0px`），仅当需要外扩时渲染一个 `<span class="lb-hit" aria-hidden="true"></span>`（或对无 `.t-on` 的独立小胶囊使用专用外层 `.hit-wrap`）。
+  - 对带 `.has-hit` 的 `.lb` 改为 `overflow: visible`：实测 `lcars/lcars.css` 中 `.hit-a::before` 与 `.t-on::after` 均绑定在 `left/top/right/bottom: 0` 且 `border-radius: inherit`，**本身并不依赖父级 `overflow: hidden`**；真正需要裁切的文字省略交给 `.lb-t`（加上 `overflow: hidden; text-overflow: ellipsis; max-width: ...`）即可。
+  - `.lb-hit` 样式（Chrome 57 兼容）：
+    ```css
+    .lb.has-hit { overflow: visible; }
+    .lb-hit {
+      position: absolute;
+      top: calc(var(--ht, 0px) * -1);
+      right: calc(var(--hr, 0px) * -1);
+      bottom: calc(var(--hb, 0px) * -1);
+      left: calc(var(--hl, 0px) * -1);
+      background: transparent;
+    }
+    ```
+- **适用条件**：视觉受版式限制、周围有非交互空白或 3–4 px 缝隙的小按钮/胶囊（顶栏、摄像头控制、底部页签、紧凑分段键）。
+- **必须注意的坑**：
+  1. 检查外壳全局 `pointerdown` 闪白逻辑（`LBtn.vue` 注释提及“the shell does that for every control”）：点击落在 `.lb-hit` 上时 `e.target` 是 `.lb-hit` 而非 `.lb`，确保外壳用 `e.target.closest('.lb, .pill, .tg-cap, [data-hit]')` 匹配。
+  2. 父容器若为 `.lscroll`（`overflow-x: hidden; overflow-y: auto`）或 `.lcars` 舞台边缘，超出父容器边界的外扩热区会被裁切，验收时要以真实命中为准。
+  3. 同一行/列紧密排布的控件，用四向变量分别控制（例如贴近高危按钮的一侧设为 `0px`，贴空白的一侧设为 `8px`），严禁统一 `all: -6px` 造成重叠。
+
+### 手段 2：滑条扩大垂直与端点拖动热区（用于 `LSlider.vue`）
+
+- **现状问题**：`lcars/components/LSlider.vue` 的 `.sl` 高度直接等于视觉高度 `h`（22–26 px），且 `down()` 读取 `el.value.getBoundingClientRect()` 计算拖动比例。
+- **做法**：
+  1. 在 `.sl` 上增加透明上下内边距（或固定最小热区高 `38px`，用 flex/绝对定位把 `<svg>` 垂直居中），视觉轨道保持 `24–26px` 不变。
+  2. **关键改造**：给 `<svg>` 绑定 `ref="track"`，在 `LSlider.vue` 的 `down()` 里改用 `track.value.getBoundingClientRect()` 计算 `box`（而不是 `el.value`）。这样不仅垂直方向可直接扩大到 `38–40px`，左右两端也可以各扩 `6px` 透明热区——因为 `fromEvent` 已有 `Math.max(0, Math.min(1, k))` 钳位，手指点在轨道左/右外侧 6 px 内就能轻松拖到精确 `0%` 或 `100%`，显著降低戴手套调至关闭/满速的难度。
+- **坑**：`.sl-tip` 的 `top: -26px` 是相对 `.sl` 定位的，`.sl` 增高后需同步微调 `top`（或改为相对 `<svg>` 定位），避免遮挡上方数值读数。
+
+### 手段 3：开关整行可点与高度补齐（用于 `LToggle.vue`）
+
+- **现状核查**：`lcars/components/LToggle.vue` 已经是整行（`.tg`）绑定 `@click="press"`，且 `lcars/lcars.css` 里只有 `.tg-cap` 设了 `overflow: hidden`，`.tg` 本身没有。
+- **做法**：
+  - 在可滚动页面（设置页、文件页），直接将 `.tg` / `.tg-bar` / `.tg-cap` 视觉高度由 `34px` 升至 **`38px`**（`.tg-cap` 圆角 `0 19px 19px 0`、`line-height: 38px`）。
+  - 在固定高度挤不下的场合，保持视觉 `34px`，给 `.tg` 加 `::after`（`.tg` 自身未用 `::before/::after`，闪白在 `.tg-cap` 上）上下各扩 `2px` 吃掉行距的一半，热区达到 `38px`。
+- **坑**：注意 `.tg` 在 `LToggle.vue` 中用了 `position: absolute` 布局子元素，若改高需同步更新 `.tg`、`.tg-bar`、`.tg-cap` 三处高度及 `.tg-l`/`.tg-s` 垂直居中。
+
+### 手段 4：SVG 交互图形的热区分离（用于运动页十字盘、AMS 料槽）
+
+- **做法**：不要直接把事件绑在细描边或小图标路径上。在 SVG 顶层为每个交互区放置独立的透明命中图形（`fill="transparent" stroke="none" pointer-events="all" data-hit="1"`），保证：
+  - 十字盘四个扇区的径向厚度 ≥ `38 px`，中心“回原点”圆直径 ≥ `40 px`，扇区与中心圆之间留出 **4–6 px 环形非交互死区**。
+  - AMS 每个料槽用覆盖整张料槽卡片的 `<rect>` 承接点击，而不是仅料卷图形。
+- **坑**：SVG 元素默认按几何路径而非外接矩形命中（`pointer-events` 受 `fill="none"` 影响）；若未设 `fill="transparent"`，空心图形只有描边能点中。
+
+---
+
+## 三、逐项整改表（按 误触风险 × 使用频率 排序）
+
+优先级定义：
+- **P0（优先改）**：极小尺寸或高频+高危相邻（热端温度、运动回原点、主页摄像头快捷操作），站立操作几乎必然误触。
+- **P1（重点改）**：高频功能区短边明显不足（22–30 px），有明确空间可整改。
+- **P2（常规补齐）**：短边 34–36 px 已接近达标，小幅调整即可全线达标。
+- **P3（受限豁免/微调）**：受外框物理高度锁死，说明限制与替代方案。
+
+| 优先级 | 页面与控件（现状） | 改后视觉尺寸 | 改后可点区域 | 布局调整 / 实现手段 |
+| :--- | :--- | :--- | :--- | :--- |
+| **P0** | **主页：摄像头 `灯` `21×14`、`抓拍/实时` `31×14`** | `灯` `44×24`<br>`抓拍/实时` `56×24` | `灯` `52×38`<br>`抓拍/实时` `64×38` | 看附图 1，`打印仓摄像头` 标题与右侧胶囊之间有大片空黑区域，且标题行与下方画面之间约有 20 px 留空。拉宽胶囊并拉开两胶囊间隙至 `8 px`，向下/上扩展不可见热区至 `38 px`（下方最多可覆盖画面非交互黑边 4–6 px），彻底消灭 3.8×2.5 mm 的“针尖按钮”。 |
+| **P0** | **工程页-温度：预设按钮 ×8（`55×22`，2×2 排布，纵中心距 25 px）** | **`47–62×38`**（1×4 横排双行字） | **`≥ 50×38`**（横中心距 ≥ 51 px） | 看附图 2 与 `ThermalPanel.vue`：`25/0°` 读数与右侧 `core-p`（`left: 418px`）之间有超过 80–150 px 的空黑带！把 2×2 改为 **1×4 单行块按钮**（上行 `PLA`/下行 `220`，`关闭` 居中，640 px 舞台宽 `47×38`、780 px 舞台随 `xh` 扩至 `~60×38`）。既彻底消除“点 PLA 误触下方 ABS/关闭”的纵轴高危误触，又把按钮直接做到 38 px 高；且 `关闭` 按钮左侧留 6 px 死区与高温预设隔离。 |
+| **P0** | **工程页-温度：`−` / `+`（`30×30`）、`123`（`44×30`）** | `−/+` **`38×36`**<br>`123` **`48×36`** | `−/+` **`40×38`**<br>`123` **`50×38`** | `ThermalPanel.vue` 精确算过像素账：挤出机按钮上移至 `top: 2px; height: 38px` 释放 6 px；滑条宽由 `216+xh` 缩 24 px 至 `192+xh`（LG G7 仍有 `262 px`，每 5° 步进 > 4.3 px）；右侧 3 键改为 `left: 400 / 442 / 484`，宽 `38 / 38 / 48`、间隙 `4 px`（`484+48=532` 刚好对齐），上下各扩 1 px 热区即达 38 px。 |
+| **P0** | **工程页-运动：十字扇区 ×4（`58×29`）、中心 `回原点`（`30×30`）** | 扇区径向厚 **`≥ 38`**<br>中心圆 **`Ø40`** | 扇区 **`≥ 68×38`**<br>中心圆 **`Ø40`**（中间 5 px 环形死区） | 误触风险最高项（误点回原点会触发 G28 归零）。压缩运动页顶部标题/视图切换冗余留白，增大十字盘外半径约 16–20 px；SVG 内用透明热区层在中心圆与 4 扇区之间保留 **5 px 非交互环形死区**；且打印中禁用中心回原点（或需二次确认）。 |
+| **P1** | **工程页底部页签 ×6（`106×26`，照明 `125×26`）** | **`106×32`**（照明 `125×32`） | **`108×40`**（下沿延至舞台底边 `y=360`） | 附图 2 显示底部页签下方还有约 10–12 px 的装饰条。页签视觉增高 6 px（微调外框上下边线 3–4 px 即可消化），同时将不可见热区向下延伸直达屏幕底边（利用菲茨定律的“无限屏幕边缘”效应），手感直接拉满，相邻页签左右各吃 1.5 px 缝隙。 |
+| **P1** | **工程页-温度：温度滑条 ×2（`286×26`）** | `262×26`（轨道不变） | **`274×38`**（上下各 +6，左右各 +6） | 采用手段 2 改造 `LSlider.vue`；结合上方 `ThermalPanel.vue` 纵向重排（`core-s` 占 `102..140`，`pad-s` 占 `200..238`），与上方预设行保持 ≥ 6 px 安全距，不越界不重叠。 |
+| **P1** | **工程页-风扇：滑条 ×3（`290×24`）、开关 ×3（`82×28`）** | 滑条 `290×24`<br>开关 **`84×36`** | 滑条 **`302×38`**<br>开关 **`86×38`** | 风扇面板 238 px 高仅放 3 组风扇（每组近 79 px 空间），纵向完全宽裕。开关直接增高到 36 px（上下扩 1 px 达 38），滑条复用 `LSlider.vue` 的 `38 px` 热区方案。 |
+| **P1** | **工程页-运动：视图切换 ×3（`88×24`）** | **`88×30`** | **`90×38`** | 视觉增高 6 px，上下吃周围空白各 4 px 达 38 px；相邻间隙 4 px 各吃 1 px。 |
+| **P1** | **文件页：刷新（`84×22`）** | **`88×30`** | **`94×38`** | 位于列表顶部工具条，视觉增高至 30 px，向周边空白外扩热区至 `94×38`（注意不要向下侵入第一条文件行）。 |
+| **P1** | **设置页：分段按钮（`103×24`）、服务器切换（`98×26`）、输入框（`200×26`）、语言按钮 ×4（`80×30`）、抓拍间隔滑条（`120×22`）** | 分段/服务器/输入 **`34–36` 高**<br>语言 **`80×36`**<br>滑条轨道 `24` 高 | **全部 `≥ 38` 高** | 设置页位于可滚动容器（`.lscroll`）内，**没有 238 px 固定高度包袱**，无需强行压扁控件。直接抬高控件视觉高度到 34–36 px，滑条复用 `LSlider.vue` 垂直热区，每行间距保持 ≥ 6 px，轻松全部达标。 |
+| **P2** | **主页：`跳过对象`（`187×34`）** | **`187×36`**（或保持 `34`） | **`187×38`**（**仅向下**扩展至底边） | 宽度充裕，但正上方就是高危的 `中止` 按钮（见附图 1）。若调高度，从 `暂停`/`中止` 各让 1 px 给 `跳过对象` 升到 36 px，**绝对不要向上扩展热区靠近 `中止`**，只向下延伸至屏幕底边；与 `中止` 之间保持 ≥ 4 px 死区。 |
+| **P2** | **工程页-运动：Z 按钮 ×4（`112×34`）、回原点（`112×36`）** | Z 按钮 `112×34–36`<br>回原点 `112×36–38` | **`112×38`** | 宽 112 px 已很易点，Z 按钮行间吃一半缝隙（±2 px）即达 38 px；`回原点` 与 Z 按钮之间留 ≥ 6 px 死区不互相扩展。 |
+| **P2** | **文件页：文件行 ×5（`377×36`）、开关（`285×34`）** | 文件行 **`377×38–40`**<br>开关 **`285×38`** | 文件行 **`377×38–40`**<br>开关 **`285×38`** | 列表可滚动，行高微增 2–4 px 即可；开关升级 `LToggle.vue` 默认高至 38 px。 |
+| **P2** | **设置页：左侧 7 个子页签（`108×35`）、夜间时间（`66×34`）、各开关（`34` 高）** | 子页签保持 `108×35`<br>夜间时间 **`72×38`**<br>开关 **`38` 高** | **全部 `≥ 38` 高** | 左侧 7 个子页签纵向总高刚好吃满侧栏（`7×35 + 6×3 = 263 px`），无需改视觉，上下各吸收 1.5 px 缝隙即成 `108×38`（中心距 38 px，零重叠零死区）；右侧滚区内的时间键与开关直接升到 38 px。 |
+| **P2** | **未测 SVG：AMS 页料槽** | 视原图不变 | **每槽整体卡片区域（≥ `90×90`）** | 验收前补测：确保整块料槽卡片为透明热区 `<rect>`，而非只给料卷小图标绑事件；若内部有子按钮，确保子按钮 ≥ `38×38` 且阻止冒泡。 |
+| **P3（豁免）** | **顶栏：`cond` 状态胶囊（`124×18`）、`auto` 自动模式（`57×18`）** | 保持 **`124×18`** / **`57×18`**（LCARS 顶栏不可破） | `cond` **`132×36`**<br>`auto` **`65×36`**（向下覆盖非交互副标题区） | **不能增大视觉高度的理由**：顶栏 18 px 是整套 LCARS 肘形外框的锚点（见附图 1/2），拉高会挤压全站所有页面高度。<br>**整改与替代**：观察截图，两枚胶囊正下方是纯只读副标题行（`肥工舰队重工壹号 · 云端 · 97%`），没有任何可点控件！利用手段 1 向上扩展至舞台顶边（+4 px）、**向下延伸 14 px 覆盖只读副标题区**、左右各扩 4 px（两胶囊间距远大于 8 px），即可在不破坏视觉的前提下获得 `36 px` 有效热高。若未来副标题变为可点，则退回豁免底线 `26 px`（+4 上 / +4 下），并保证故障详情与自动模式在设置页/首页均有全尺寸入口。 |
+
+---
+
+## 四、自动化验收方法
+
+由于存在 **CSS 舞台整体缩放**（`.lcars` 用 `transform: scale(...)` 适配屏幕）、**`overflow: hidden` 裁切**、**透明热区子元素**以及 **层叠覆盖抢占点击**，单靠读取按钮自身的 `getBoundingClientRect()` 会产生严重假阳性（比如热区其实被 `overflow: hidden` 裁掉了，或者被旁边按钮盖住了）。
+
+建议在开发模式挂一个控制台审计脚本（或在 Playwright 截图测试中跑一遍每个页面/子页签），基于 **`document.elementFromPoint` / `document.elementsFromPoint`** 做真实命中采样验收。
+
+### 1. 验收脚本检查的 5 项核心指标
+
+1. **真实有效可点尺寸（Effective Hit Box）**：在舞台坐标系下以 `2 px` 步长采样，换算为视口坐标调用 `elementFromPoint(vx, vy)`，统计**真正命中该控件或其子元素**的像素包围盒宽高及命中率（避免 L 形遮挡骗过包围盒）。
+   - 常规控件：`hitW >= 38 && hitH >= 38`（或宽条规则：`min >= 34 && max >= 60`）
+   - 顶栏豁免项：`hitW >= 24 && hitH >= 24`（目标 ≥ 34）
+2. **热区零重叠（Zero Overlap）**：对每个采样点调用 `elementsFromPoint(vx, vy)`，过滤出所有交互控件根节点（去重）。若某一点同时命中 **≥ 2 个不同的交互控件**，直接报 **ERROR（热区重叠）**。
+3. **中心距检查（Pitch Check）**：对所有视觉宽或高 `< 38 px` 的控件，计算其与同类最近邻的中心距，验证同轴中心距 ≥ `36 px`（推荐 `≥ 38 px`）。
+4. **视觉偏移检查**：对比视觉元素中心与有效热区中心，偏移 `> 4 px`（豁免顶栏 `> 8 px`）报 **WARN**。
+5. **字号底线检查**：遍历可见文本节点，按 `getComputedStyle(el).fontSize` 检查：主按钮/读数 `< 13 px`、说明 `< 11 px`、任何文字 `< 10 px` 报 **WARN/ERROR**。
+
+### 2. 可直接放进 DevTools / 自动化测试的审计脚本骨架
+
+```js
+// 在浏览器控制台或 Playwright page.evaluate 中执行，检查当前可见页
+(() => {
+  const stage = document.querySelector('.lcars');
+  const sr = stage.getBoundingClientRect();
+  const sw = stage.offsetWidth;   // 640-780
+  const sh = stage.offsetHeight;  // 360
+  const scaleX = sr.width / sw;
+  const scaleY = sr.height / sh;
+
+  // 1. 收集当前页面所有可见交互控件（含 SVG 交互层）
+  const SEL = 'button:not([disabled]), [role=button], [role=slider], [role=switch], [role=tab], input, select, [data-hit], svg [data-hit]';
+  const isVisible = el => {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.pointerEvents !== 'none' && Number(cs.opacity) > 0;
+  };
+  const controls = [...stage.querySelectorAll(SEL)].filter(el => isVisible(el) && !el.closest('[aria-hidden="true"]'));
+  const ownerOf = node => {
+    while (node && node !== stage) {
+      if (controls.includes(node)) return node;
+      node = node.parentElement;
+    }
+    return null;
+  };
+
+  // 2. 2px 网格采样（舞台坐标 -> 视口坐标）
+  const STEP = 2;
+  const stats = new Map(controls.map(el => [el, { minX: 1e9, maxX: -1, minY: 1e9, maxY: -1, hits: 0 }]));
+  const overlaps = [];
+
+  for (let y = 1; y < sh; y += STEP) {
+    for (let x = 1; x < sw; x += STEP) {
+      const vx = sr.left + x * scaleX;
+      const vy = sr.top + y * scaleY;
+      // 检查是否被多个交互控件同时覆盖（零重叠核心检查）
+      const stack = document.elementsFromPoint(vx, vy);
+      const owners = [...new Set(stack.map(ownerOf).filter(Boolean))];
+      if (owners.length > 1) {
+        overlaps.push({ x, y, controls: owners.map(e => e.getAttribute('aria-label') || e.className) });
+      }
+      // 统计最顶层真实归属（有效热区）
+      const topOwner = ownerOf(document.elementFromPoint(vx, vy));
+      if (topOwner) {
+        const s = stats.get(topOwner);
+        if (x < s.minX) s.minX = x;
+        if (x > s.maxX) s.maxX = x;
+        if (y < s.minY) s.minY = y;
+        if (y > s.maxY) s.maxY = y;
+        s.hits++;
+      }
+    }
+  }
+
+  // 3. 输出报告（含视觉尺寸 vs 真实热区尺寸）
+  const report = controls.map(el => {
+    const r = el.getBoundingClientRect();
+    const vw = Math.round(r.width / scaleX);
+    const vh = Math.round(r.height / scaleY);
+    const s = stats.get(el);
+    const hw = s.hits ? (s.maxX - s.minX + STEP) : 0;
+    const hh = s.hits ? (s.maxY - s.minY + STEP) : 0;
+    const exempt = el.matches('.cond, .auto'); // 按实际顶栏类名调整
+    const minReq = exempt ? 24 : 38;
+    const ok = (hw >= minReq && hh >= minReq) || (!exempt && Math.min(hw, hh) >= 34 && Math.max(hw, hh) >= 60);
+    return {
+      label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 16),
+      cls: String(el.className).slice(0, 24),
+      visual: `${vw}x${vh}`,
+      hit: `${hw}x${hh}`,
+      status: ok ? 'PASS' : (Math.min(hw, hh) >= 34 ? 'WARN' : 'FAIL'),
+    };
+  });
+
+  console.table(report.filter(r => r.status !== 'PASS'));
+  console.log(`总计 ${controls.length} 个控件，不达标 ${report.filter(r => r.status === 'FAIL').length} 个，热区重叠采样点 ${overlaps.length} 处`, overlaps.slice(0, 10));
+})();
+```
+
+### 3. 人工目视叠层验证（强烈推荐配合使用）
+
+在开发态加一个快捷键开关（如 `?debug=hit`），把采样得到的每个控件真实热区用 `1px solid` 半透明色框（绿=达标、黄=宽条/豁免、红=不达标、紫=重叠点）直接画在舞台最顶层 `<canvas pointer-events="none">` 上。切一遍主页、工程页 6 个子页签、AMS、文件、设置，肉眼 30 秒就能把死区、错位和遮挡全部抓出来。
+
+你按这个方向改完后，可以把改后的组件 CSS/模板以及上面审计脚本在各页跑出的结果发给我复审。

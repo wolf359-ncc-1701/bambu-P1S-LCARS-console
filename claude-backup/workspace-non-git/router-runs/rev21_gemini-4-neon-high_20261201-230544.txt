@@ -1,0 +1,253 @@
+### 1. Data arriving before `150` is silently dropped (corrupt stream / 30s hang)
+- **File:** `packages/printer-api/src/FTPSClient.ts` (`list`, `downloadContent`, `downloadStream`)
+- **Snippet:**
+  ```ts
+  const data = await this.openPassiveChannel()
+  try {
+    const res = await this.sendCommand(`RETR ${remotePath}`)
+    if (res.code >= 400) throw new FtpError(res)
+    const total = await this.streamBytes(data, onData)
+  ```
+- **What goes wrong:** `openPassiveChannel()` resolves with an already-open `data` WebSocket that has **no** `message` or `close` listeners attached. Once `RETR` (or `LIST`) is sent, the server writes file bytes to the data socket concurrently with `150` on the control socket. Because the two WebSocket tunnels have no cross-socket ordering, early data frames (including the AVI `RIFF` header) — or the entire transfer + `close` event for small thumbnails/listings — can arrive before `150` resolves `sendCommand()` and are silently dropped, corrupting the AVI or hanging `streamBytes`/`collectBytes`/`collectText` for 30s until idle timeout.
+- **Fix:** Attach the `data` WebSocket's `message`/`close`/`error` listeners *before* calling `sendCommand('RETR ...' | 'LIST ...')` (buffering any early chunks until `150` arrives, or rejecting and closing `data` if the command returns `>= 400`).
+
+---
+
+### 2. `close()` does not abort the data WebSocket, and `waitForResponse()` hangs 30s on a dead client
+- **File:** `packages/printer-api/src/FTPSClient.ts` (`close`, `waitForResponse`, `openDataChannel`, `connect`)
+- **Snippet:**
+  ```ts
+  close() {
+    if (this.closed) return
+    this.closed = true
+    this.clearResponseTimer()
+    this.rejectPending(new Error('[FTPSClient] client closed'))
+    ...
+    this.ws = null
+  }
+  private waitForResponse(): Promise<FTPResponse> {
+    if (this.pending) throw new Error('[FTPSClient] command already in flight')
+    ... // never checks this.closed or !this.ws
+  }
+  ```
+- **What goes wrong:**
+  1. While `downloadStream` is receiving bytes, `this.pending` is `null` and `FTPSClient` holds no reference to `data`. Calling `ftp.close()` on cancel closes only the control WS; the data WS keeps streaming (and writing to IndexedDB) until EOF or 30s idle timeout.
+  2. Once `streamBytes` exits (or if the control WS dropped mid-transfer), `downloadStream` calls `waitForResponse()`, which never checks `this.closed` or `!this.ws` and hangs for the full 30s `this.timeout`.
+  3. Neither `connect()` (pre-`open`) nor `openDataChannel()` has a timeout, so a blackholed LAN IP or blocked passive port hangs indefinitely.
+- **Fix:** Track the active data WebSocket + an abort callback in `FTPSClient`; in `close()`, close the data socket and immediately reject any in-flight `openDataChannel`/`streamBytes`/`collectBytes`/`collectText`. In `waitForResponse()`, reject immediately if `this.closed` (or if `!this.ws` and no complete response line is buffered). Add `this.timeout` timers to `connect()`'s `open` wait and `openDataChannel()`.
+
+---
+
+### 3. In-flight IndexedDB writes race with `removeLocal()` on cancel/error (orphaned or corrupted chunks)
+- **File:** `lcars/timelapse/downloads.ts` (`runNext`, `download`)
+- **Snippet:**
+  ```ts
+  const flush = () => {
+    if (!fill) return
+    const bytes = piece.subarray(0, fill)
+    const i = index++
+    writes = writes.then(() => putChunk(rec.name, i, bytes)).catch((e) => { writeError = e })
+    ...
+  }
+  const total = await ftp.downloadStream(TL_DIR + rec.name, (bytes) => {
+    if (writeError) throw writeError
+    scan.push(bytes)
+    ...
+  })
+  flush()
+  await writes
+  ```
+- **What goes wrong:**
+  1. If `downloadStream` throws (cancel, network error, idle timeout, or `writeError`), `download()` rejects **without stopping or awaiting `writes`**. `runNext()` immediately executes `await removeLocal(rec.name)` while queued `putChunk(rec.name, i, bytes)` callbacks are still running — writing orphaned 2 MB chunks *back* into IndexedDB after deletion, or overwriting chunks of a re-queued download of the same file.
+  2. `onData` never checks `cancelled` (compounding bug #2) and never checks `scan.error` (a non-AVI file downloads completely into IDB before failing).
+  3. On a `writeError`, `.catch` turns `writes` back into a resolved promise, so all already-queued `putChunk` calls keep firing.
+- **Fix:**
+  - Add a local `aborted = false` flag and short-circuit `writes`:
+    ```ts
+    writes = writes.then(() => (aborted || writeError ? undefined : putChunk(rec.name, i, bytes)))
+      .catch((e) => { writeError = e })
+    ```
+  - Wrap `downloadStream` in `try { ... } catch (e) { aborted = true; throw e } finally { await writes }` so all IDB writes settle *before* `runNext()` calls `removeLocal()`.
+  - Check `if (cancelled) throw new Error('cancelled')` and `if (scan.error) throw new Error(scan.error)` inside `onData`.
+
+---
+
+### 4. Final partial chunk stores a full 2 MB backing `ArrayBuffer` in IndexedDB
+- **File:** `lcars/timelapse/downloads.ts` (`download` -> `flush`)
+- **Snippet:**
+  ```ts
+  const bytes = piece.subarray(0, fill)
+  ```
+- **What goes wrong:** On the last chunk (`fill < CHUNK`), `piece.subarray(0, fill)` is a view over the full 2 MB `ArrayBuffer`. IndexedDB structured clone serializes the entire backing `ArrayBuffer` to disk and deserializes the full 2 MB buffer back into `LocalReader`'s cache.
+- **Fix:** `const bytes = fill === CHUNK ? piece : piece.slice(0, fill)`.
+
+---
+
+### 5. `IDBTransaction` returned across `await` + permanently broken DB cache after WebView eviction
+- **File:** `lcars/timelapse/store.ts` (`open`, `tx`)
+- **Snippet:**
+  ```ts
+  const open = () => {
+    if (dbp) return dbp
+    dbp = new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(DB, 1)
+      ...
+      req.onsuccess = () => resolve(req.result)
+      ...
+    })
+    return dbp
+  }
+  const tx = async (stores: string[], mode: IDBTransactionMode) => (await open()).transaction(stores, mode)
+  ```
+- **What goes wrong:**
+  1. `tx` is `async`, so every caller (`const t = await tx(...)`) creates the `IDBTransaction` inside `tx` and crosses a Promise resolution boundary before issuing the first request on `t.objectStore(...)`. Returning a live transaction across `await` risks `TransactionInactiveError` whenever transaction deactivation runs before the continuation.
+  2. `open()` caches `dbp` forever without handling `db.onclose` or `db.onversionchange`. If Android WebView closes the IDB connection while backgrounded or under storage pressure, every subsequent `db.transaction()` throws `InvalidStateError` until a full app reload.
+- **Fix:**
+  - In `req.onsuccess`:
+    ```ts
+    const db = req.result
+    db.onclose = () => { dbp = null }
+    db.onversionchange = () => { db.close(); dbp = null }
+    resolve(db)
+    ```
+  - Create the transaction synchronously right before issuing requests (e.g. `const db = await open(); const t = db.transaction(stores, mode)` or a `withTx(stores, mode, fn)` helper where `fn(t)` runs synchronously inside `withTx`).
+
+---
+
+### 6. Stale thumbnail remains on screen after deleting a local-only recording (or when a selected remote disappears)
+- **File:** `lcars/components/LTimelapseShelf.vue` (`remove`, `cur`, template)
+- **Snippet:**
+  ```html
+  <div class="view">
+    <img v-if="thumb" :src="thumb" alt="" />
+    <div v-else class="view-m cap">{{ cur ? ... : t('x.select_record') }}</div>
+  ```
+  ```ts
+  await removeLocal(name)
+  await loadLocal()
+  ```
+- **What goes wrong:** When a `local_only` recording is deleted (or a selected remote recording disappears on `refresh()`), `cur.value` becomes `null` so the metadata and buttons vanish, but `sel.value` and `thumb.value` are never cleared. The deleted recording's thumbnail stays frozen in `.view` instead of showing `"Select record"`.
+- **Fix:** Watch `cur`:
+  ```ts
+  watch(cur, (c) => {
+    if (!c) {
+      sel.value = ''
+      thumb.value = ''
+      thumbState.value = 'idle'
+      thumbSeq++
+    }
+  })
+  ```
+
+---
+
+### 7. Concurrent FTPS connection races and unmount leaks in `refresh()` and `select()`
+- **File:** `lcars/components/LTimelapseShelf.vue` (`refresh`, `select`, `onBeforeUnmount`)
+- **Snippet:**
+  ```ts
+  const refresh = async () => {
+    ...
+    ftp = await openFtp()
+    const files = await ftp.list(TL_DIR)
+    remote.value = ...
+  }
+  const select = async (name: string) => {
+    ...
+    const ftp = await openFtp()
+    try {
+      const bytes = await ftp.downloadContent(`${TL_DIR}thumbnail/${thumbName(name)}`)
+  ```
+- **What goes wrong:**
+  1. Rapidly tapping list items spawns multiple simultaneous `openFtp()` connections without closing the previous thumbnail connection or checking `mine !== thumbSeq` after `openFtp()`. The P1S has a very low concurrent FTPS limit, so this can reject connections and disrupt active downloads.
+  2. `refresh()` has no sequence guard (`refreshSeq`): overlapping calls (e.g., `onMounted` + `lan` watch or manual Refresh) can finish out of order and overwrite newer data or set stale `error` state.
+  3. Leaving the Library (`onBeforeUnmount`) only increments `thumbSeq`; in-flight `refresh()` and `select()` FTPS connections stay open until they complete or time out.
+- **Fix:** Track `refreshFtp` and `thumbFtp` (closing the previous one before starting a new one and in `onBeforeUnmount`), guard `refresh()` with a monotonic `refreshSeq` (ignoring stale results/errors), and check `if (mine !== thumbSeq) return` immediately after `await openFtp()` in `select()`.
+
+---
+
+### 8. Backwards 1-frame jump on `play()` and `nextSpeed()` from `performance.now()` vs rAF `now` mismatch
+- **File:** `lcars/components/LTimelapsePlayer.vue` (`tick`, `play`, `nextSpeed`)
+- **Snippet:**
+  ```ts
+  const tick = (now: number) => {
+    raf = 0
+    if (!playing.value) return
+    const target = f0 + Math.floor(((now - t0) / 1000) * fps.value * speed.value)
+  ...
+  const play = () => {
+    ...
+    t0 = performance.now()
+    f0 = want
+  ```
+  ```ts
+  const nextSpeed = () => {
+    ...
+    if (playing.value) {
+      t0 = performance.now()
+      f0 = want
+    }
+  }
+  ```
+- **What goes wrong:** On Chrome (including Chrome 83), `requestAnimationFrame`'s `now` callback timestamp is the vsync start time and is frequently *earlier* than `performance.now()` captured inside a click/pointer handler. That makes `now - t0 < 0`, so `Math.floor(...)` produces `-1` and jumps **backwards one frame** on Play or Speed change (or redundantly re-decodes frame `0` when `f0 === 0`, since `target = -1 !== want`).
+- **Fix:** Set `t0 = 0; f0 = want` in `play()` and `nextSpeed()`, and capture the clock from rAF inside `tick(now)`:
+  ```ts
+  if (!t0) t0 = now
+  const target = f0 + Math.floor((Math.max(0, now - t0) / 1000) * fps.value * speed.value)
+  ```
+
+---
+
+### 9. `draw()` exits its loop on a frame decode error and drops newer `want` frames
+- **File:** `lcars/components/LTimelapsePlayer.vue` (`draw`)
+- **Snippet:**
+  ```ts
+  try {
+    while (alive) {
+      const i = want
+      const blob = await reader.frame(i)
+      const bmp = await createImageBitmap(blob)
+      ...
+      if (want === i) break
+    }
+  } catch (e) {
+    console.warn('[timelapse] frame', e)
+    failed.value = true
+  } finally {
+    busy = false
+  }
+  ```
+- **What goes wrong:** If a single frame fails to decode while a newer `want` arrives (during scrub or playback), `show(newer)` returns immediately because `busy === true`, and `draw()` jumps out of the `while` loop into `catch` and stops — leaving the newer `want` frame undecoded and `failed = true` stuck on screen.
+- **Fix:** Put the `try/catch` *inside* `while (alive)` around the single-frame read/decode/draw, keeping `if (want === i) break` after it so any newer `want` is decoded on the next iteration.
+
+---
+
+### 10. `play()` checks `shown.value` instead of `want`, and `barUp()` restarts from frame 0 after scrubbing to EOF
+- **File:** `lcars/components/LTimelapsePlayer.vue` (`play`, `barDown`, `barUp`)
+- **Snippet:**
+  ```ts
+  const play = () => {
+    if (count.value < 2) return
+    if (shown.value >= count.value - 1) show(0)
+    playing.value = true
+    ...
+    f0 = want
+  ```
+  ```ts
+  const barDown = (e: PointerEvent) => {
+    dragging = true
+    resume = playing.value
+  ...
+  const barUp = () => {
+    if (!dragging) return
+    dragging = false
+    if (resume) play()
+  }
+  ```
+- **What goes wrong:**
+  1. `play()` tests `shown.value` but anchors `f0 = want`. Tapping `End` then `Play` before the last frame finishes decoding (`want === count - 1`, `shown < count - 1`) fails to restart and stops immediately; conversely, at EOF, tapping `−1` then `Play` before the decode completes (`want === count - 2`, `shown === count - 1`) erroneously restarts at frame `0`.
+  2. Unlike `seek()`, `barUp()` does not check `want < count.value - 1`, so scrubbing to the last frame while playing and releasing jumps back to frame `0` and restarts playback.
+  3. A second touch on `.tp-bar` while dragging re-enters `barDown()` and overwrites `resume = playing.value` (`false`), preventing resume on release.
+- **Fix:**
+  - In `play()`: check `if (want >= count.value - 1) show(0)`.
+  - In `barUp()`: `if (resume && want < count.value - 1) play()`.
+  - In `barDown()`: guard `if (dragging) return` (or track the active `e.pointerId`).

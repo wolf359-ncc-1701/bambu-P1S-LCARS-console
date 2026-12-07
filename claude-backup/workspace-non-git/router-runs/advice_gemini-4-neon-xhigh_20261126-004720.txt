@@ -1,0 +1,182 @@
+下面基于你提供的代码和当前硬件/网络拓扑（**LG G7 LCD 常驻屏 + P1S 弱主控/少连接槽 + Tailscale DERP 200–700ms 中转 + Bambu Studio 抢连接**），给出按价值排序的建议。
+
+---
+
+## 一、优化（修复现有实现中的卡点与隐性消耗）
+
+### 1. 摄像头慢网防积压（Drop-Old）、后端缩图转发与空闲自动释放
+- **做什么**：
+  1. 后端把摄像头转发从“堆队列”改为“只发最新帧”，并支持按参数对远端慢速客户端缩放/降质 JPEG；
+  2. 前端默认“仅打印中自动拉摄像头流，空闲时自动释放 6000 端口并显示全息模型”，连不上/被占用时自动优雅回退到 3D 模型而非黑框死等重试。
+- **为什么值得做**：
+  - `backend/src/index.ts` 中背压阈值高达 `8 * 1024 * 1024`（8 MB），在 200–700ms 的 DERP 线路上会积压数十帧过期画面，导致严重延迟和前端 `camera.ts` 的 `STALL_MS = 15000` 误断重连；同时 `HomeView.vue` 小窗仅 `212×268px`，跨中转传 720p 原图白占带宽。
+  - `HomeView.vue` 的 `showCam` 目前只要在局域网就一直开流——即使打印机空闲、机箱全黑，G7 也在持续霸占 P1S 仅有的 1–2 个 6000 连接槽，导致电脑端 Studio 一开就冲突。
+- **大致怎么做**：
+  - `backend/src/index.ts`：重构 `camGroups`，去掉每次 `data` 的反复 `Buffer.concat`，为每个订阅者维护单帧槽位，仅在 `s.bufferedAmount < 256 * 1024` 时发送 `g.last`，慢客户端直接丢旧帧；可选支持 `/tls?url=...&w=480&q=65` 压缩转发（或提供专门压缩流端点）。
+  - `frontend/src/lcars/views/HomeView.vue` & `camera.ts`：增加“空闲自动停流”开关（默认开启，允许点击临时查看）；当 `cam.status === 'retry'` 超过一次退避且无帧时自动切回 `LHoloPrinter` 显示并保留状态角标。
+- **工作量**：中
+- **风险**：后端若引入 `sharp` 等原生缩图库会增大容器镜像与跨平台编译复杂度，可先做零依赖的 Drop-Old 流控，缩图作为可选能力。
+
+### 2. 消除常驻屏隐藏渲染空转，修复 12 小时暴力刷新
+- **做什么**：修复 `HomeView` 和 `LStandby` 的 `requestAnimationFrame` 空转 Bug；把 12 小时无条件 `window.location.reload()` 改为仅空闲时静默刷新。
+- **为什么值得做**：
+  - `HomeView.vue` 的 30fps `rAF` 守卫只判断了 `running.value && !zoomOn.value`，**漏判了 `showCam.value`、`standby.on` 和 `document.hidden`**——局域网看摄像头或进待机后，底层仍在 30fps 空算 3D 轨迹并写响应式对象 `holoTool`；`LStandby.vue` 在空闲和熄屏时也在空转 `rAF`。对贴着发热 P1S 运行的老手机 LG G7，这会无谓推高机身温度。
+  - `LcarsApp.vue` 满 12 小时即 `reload()` 且**不判断 `!active.value`（打印中也会刷新）**：不仅丢掉已解析的 G-code/ETA、重触发 8883 重连，还会被 `kiosk.ts` 的 `initKiosk()` 强行把亮度重设为 `-1`（系统亮度）、重播 `LBoot` 和 `ready` 音效，半夜极其扰民。
+- **大致怎么做**：
+  - `frontend/src/lcars/views/HomeView.vue`：将 `rAF` 启动条件收紧为 `running && !zoomOn && !showCam && !standby.on && !hidden`。
+  - `frontend/src/lcars/components/LStandby.vue`：仅在 `printing && holo && !hidden` 时运行 `rAF`，监听 `visibilitychange` 启停循环。
+  - `frontend/src/lcars/LcarsApp.vue` & `kiosk.ts`：12h 刷新增加 `!active.value` 门禁，刷新前写入 `sessionStorage.silentReload = '1'`，重载后跳过 `LBoot`、静默 `ready` 音效，并按当前 `lightPolicy` 直接设亮度而非先打回满亮。
+- **工作量**：小
+- **风险**：低；需确认从待机或熄屏恢复时动画和时钟能立即重绘。
+
+### 3. 文件库（LibraryView）预览持久化、时间排序与真实 AMS 映射
+- **做什么**：持久化缩略图和元数据缓存；列表按修改时间排序；解析 `.3mf` 里的耗材需求自动匹配真实 `ams_mapping`，替代当前的 `[0]` 硬编码。
+- **为什么值得做**：
+  - `LibraryView.vue` 的 `previews = new Map()` 是组件局部状态，而 `LcarsApp.vue` 切路由会销毁组件（且 2 分钟无人操作自动回首页），导致切一趟页面预览全丢，再次查看又要跨慢网重下整包 `.3mf`。
+  - `LibraryView.vue` 发起打印时硬编码了 `ams_mapping: opts.ams ? [0] : []`——对多色模型或装在 AMS 2 / 非 1 号槽的耗材，直接打印会打错槽位或报错。
+  - `refresh()` 未排序，最新传到 SD 卡的切片文件常沉在列表中间难找。
+- **大致怎么做**：
+  - `frontend/src/lcars/views/LibraryView.vue` & `thumbnail.ts`：用 IndexedDB 缓存 `path|size -> { thumb, plate, filaments, estTime }`；展示预计打印时间与耗材。
+  - `packages/printer-api/src/FTPSClient.ts`：解析列表返回的时间字段供前端默认按最新倒序排列（并提供目录筛选）。
+  - `LibraryView.vue`：从 `Metadata/slice_info.config` 解析每卷所需耗材类型与颜色，对照 `device.ams.ams` 自动生成 `ams_mapping` 并在启动前允许手动调整槽位。
+- **工作量**：中
+- **风险**：不同版本 Bambu Studio / OrcaSlicer 的 `slice_info.config` 字段存在细微差异，需做好解析失败时退回手动选槽的兜底，并正确处理外挂料盘（254）。
+
+### 4. 补齐后端与 Android 壳的连接超时清理和安全白名单
+- **做什么**：给上游 TLS 连接增加握手超时与 TCP KeepAlive；限制 HTTP 代理域名白名单与 TLS 转发目标。
+- **为什么值得做**：
+  - `backend/src/index.ts` 的 `tls.connect` 没有设置超时和 KeepAlive。当 P1S 8883 僵死或 DERP 线路闪断时，半开 socket 长时间挂在打印机极其脆弱的 lwIP 连接表上，会进一步延长 8883 无响应时间。
+  - `backend/src/index.ts` 的 `/api/https/*` 允许代理任意外部 HTTPS 域名，`/tls` 允许连任意内网 IP:Port，一旦暴露在局域网或 Tailscale 网络中就是开放代理/SSRF 风险。
+- **大致怎么做**：
+  - `backend/src/index.ts` & `android/.../WsTlsBridge.java`：对 `tls.connect` / Java Socket 设置 10s 握手超时、`setKeepAlive(true, 15000)` 和空闲超时，异常立即 `destroy()` 释放。
+  - `backend/src/index.ts` & `android/.../HttpProxyHandler.java`：`/api/https/*` 仅放行 `bambulab.com` / `bambulab.cn`（及其子域）；`/tls` 校验目标主机在允许列表内（或通过环境变量 `ALLOWED_HOSTS` 限定打印机 IP）。
+- **工作量**：小
+- **风险**：FTPS 被动模式（PASV）会使用打印机动态分配的高位端口，**切勿把 `/tls` 端口硬锁死为 8883/990/6000**，否则会破坏文件库和 G-code 下载；应以限制目标 IP 为主。
+
+### 5. 透明化 8883 断连诊断与指数退避（停止死磕拥塞端口）
+- **做什么**：给 MQTT 断连加入指数退避，在顶栏和运维页展示真实失败原因、上次收包时间和重试倒计时，支持手动立即重连。
+- **为什么值得做**：
+  - 实际使用中被 Studio/App 踢掉后 8883 长时间无响应；但 `LcarsApp.vue` 的 `linkLine` 只提示“未连接”，用户无法区分是“被 Studio 挤占/8883 超时”、“Access Code 错误”还是“Tailscale 断网”；同时如果客户端短间隔不停撞击 8883，反而会拖慢 P1S 恢复。
+- **大致怎么做**：
+  - `packages/printer-api/src/PrinterClient.ts` & `frontend/src/stores/printer.ts`：引入 3s → 8s → 15s → 30s → 60s（含随机抖动）的断连退避策略；记录 `lastError`、`retryAt`、`lastMessageAt`；认证失败停止无意义高频重试。
+  - `frontend/src/lcars/LcarsApp.vue`：顶栏提示区显示“8883 无响应 • 24s 后重试”并提供点击立即重连或跳转切换云端的快捷操作。
+- **工作量**：小
+- **风险**：低。
+
+---
+
+## 二、新增（补全高价值缺口与贴合常驻硬件的能力）
+
+### 1. 补全首页「跳过对象（Skip Objects）」功能
+- **做什么**：激活首页目前写死 `disabled` 的“跳过对象”按钮，支持选择并跳过打印中的单个失败零件。
+- **为什么值得做**：
+  - `HomeView.vue` 第 116 行直接写死了 `<LBtn ... :label="t('x.skip')" ... disabled />`，等于有入口没功能。多件同盘打印时局部炒面/翘边，站在打印机旁伸手跳过单个模型可以挽救整盘耗材与数小时工时，是常驻控制屏最有价值的操作之一。
+- **大致怎么做**：
+  - 解析 `.3mf` 内的 `Metadata/plate_N.json`（对象 ID、名称、坐标）与 `Metadata/top_N.png` 俯视图，结合 MQTT 上报的已跳过集合 `device.s_obj`；
+  - 新增 `frontend/src/lcars/components/LSkipObjects.vue`，当打印中且可跳过对象数 ≥ 2 时解锁 `HomeView.vue` 按钮，弹出列表+区域示意供勾选，二次确认后通过 `PrinterClient` 下发 `print.skip_objects`（需合并原有 `s_obj` 列表）。
+- **工作量**：中
+- **风险**：P1S 固件对同盘跳过对象数量有上限（通常 64 个），且不同切片软件的 `plate_N.json` 格式略有差异；云端或未拿到 `.3mf` 时应清晰提示不可用。
+
+### 2. 夜间勿扰模式（分时段静音 + 压暗背光策略）
+- **做什么**：在运维页增加“夜间时段”配置，时段内自动静音非关键音效并压低亮屏与打印结束后的高亮行为。
+- **为什么值得做**：
+  - `LcarsApp.vue` 会在打印开始/结束、暂停、AMS 换料、烘干切换时触发 `sfx.ts` 声音，且任务结束或黄告警会调用 `wakeScreen()` 并强制满亮度保持 10 分钟（`AFTER_JOB_MS`）。LG G7 是 IPS LCD（背光刺眼），夜里多色打印换料或半夜完工突然响声+亮屏非常影响休息。
+- **大致怎么做**：
+  - `frontend/src/lcars/views/OpsView.vue`：增加夜间开关和起止时间段（如 `23:00–07:00`）。
+  - `frontend/src/lcars/sfx.ts`、`kiosk.ts`、`LcarsApp.vue`：夜间时段内屏蔽除红警（可选）外的所有音效；降低 `print` 档背光（如 `0.15`），打印完成后不强行切到 `full` 满亮，空闲尽快转入 `sleep`。
+- **工作量**：小
+- **风险**：低；需确保出现严重打印故障（红警）时允许用户选择是否突破静音提醒。
+
+### 3. LG G7 常驻硬件守护（高温降级、掉电告警与运维自检面板）
+- **做什么**：把 Android 壳已经采集到的电池温度/供电状态真正用起来，增加断电与过热保护，并补齐在线更新/日志的屏上运维面板。
+- **为什么值得做**：
+  - `kiosk.ts` 已通过 `P1ScreenBridge.getBattery()` 获取 `{ level, temp, plugged }`，但目前仅在 `>= 42°C` 时降 `tier`。LG G7 是 2018 年的旧机，7×24 插电贴在高温 P1S 旁，存在供电线松脱掉电和电池过热鼓包风险；此外跨网调试时很难在屏幕上直接看清当前构建版本、更新状态和报错摘要。
+- **大致怎么做**：
+  - `frontend/src/lcars/kiosk.ts`：监听 `plugged` 变为 `false`（加防抖）时触发顶栏告警并自动切省电（停摄像头、加快熄屏）；温度 `>= 45°C` 时主动关闭 WebGL 全息渲染改用纯 2D/文本降温并告警。
+  - `frontend/src/lcars/views/OpsView.vue` & `android/.../WebUpdater.java` / `MainActivity.java`：暴露并展示当前 `buildId`、电池温度/电量、上次检查更新结果，提供“立即检查更新”“回退内置版”按钮。
+- **工作量**：小到中
+- **风险**：低；断电检测需加 5–10 秒防抖，防止充电头瞬态波动误报。
+
+### 4. 弱网按需抓拍（单帧快照）与机箱灯快捷联动
+- **做什么**：在首页取景窗提供“实时流 / 低频抓拍（或手动点拍）”切换和一键开关机箱灯按钮，并在打印结束/出错瞬间自动留存一帧现场图。
+- **为什么值得做**：
+  - 在 DERP 中转不稳定或需要把 6000 端口让给 Bambu Studio 时，持续视频流体验很差；改成每 20–30 秒拉 1 帧即断（或点击刷新一帧），既能看清是否炒面，又几乎不占 P1S 摄像头名额。
+  - 打印仓没开灯时画面全黑，目前要离开首页才能开关机箱灯，操作路径长。
+- **大致怎么做**：
+  - `frontend/src/lcars/components/LViewscreen.vue` & `camera.ts`：增加机箱灯快捷切换按钮（调用 `client.setChamberLight`）与“快照模式”（拉到首帧 JPEG 后立即 `close()`，点击或按定时器刷新）；在 `LcarsApp.vue` 监听到 `Finish/Failed/red` 时如处于局域网可触发一次抓取并暂存内存中供回看。
+- **工作量**：小到中
+- **风险**：短连抓取间隔不可太短（建议 ≥ 20s），避免频繁 TLS 握手反而拖慢打印机；若配合“重做 1”的后端网关，则直接由后端提供 `/api/camera/snapshot` 返回最新帧，无额外握手。
+
+### 5. 打印结束与异常的外部消息推送（Webhook）
+- **做什么**：利用 7×24 常驻且熄屏保持 CPU 唤醒的 G7（或后端），在打印完成、失败、暂停（断料/缠料）或出现 HMS 红警时向外发送通知。
+- **为什么值得做**：
+  - 你经常在异地通过 Tailscale 访问打印机，不会一直盯着屏幕；`docs/kiosk.zh.md` 提到 G7 熄屏期间仍持续跟踪打印机，`LcarsApp.vue` 已经做好了所有关键状态跃迁监听，补一个 Webhook 就能实现零成本远程告警（Bark / ntfy / 飞书 / 企微等），不依赖官方 App 推送。
+- **大致怎么做**：
+  - 新增 `frontend/src/lcars/notify.ts`，在 `LcarsApp.vue` 挂接 `Finish`、`Failed`、`Pause`、`redAlert` 事件（带状态去重，防重连重复推），通过 `OpsView.vue` 配置目标 URL 与模板；走 `backend/src/index.ts` 或 `HttpProxyHandler.java` 转发以避开 CORS（需控制目标安全）。
+- **工作量**：小
+- **风险**：务必区分“刚连接时收到的历史 Finish 状态”与“运行中转为 Finish 的新事件”，防止每次断线重连狂发通知。
+
+---
+
+## 三、重做（从架构层面根治核心痛点）
+
+### 1. 将透传 WS->TLS 桥重做为「局域网打印网关（Printer Hub）」
+- **做什么**：把 `backend/src/index.ts` 从被动字节透传升级为部署在打印机局域网的统一网关（**直接跑在你现有的 Tailscale 子网路由宿主机上，零新增硬件**），集中完成 **MQTT 单连接复用、3MF 本地拉取与解析缓存、G-code 分页接口和摄像头共享分发**。
+- **为什么值得做**：
+  - 这是对所有痛点杀伤力最大的一项重构：
+    1. **解决 8883 抢占**：目前后端只复用了 6000 摄像头，8883 MQTT 每开一个页面就新建一条直连 P1S 的 TLS 连接；网关化后无论开 G7 屏还是几个电脑浏览器，P1S 永远只面对 **1 条**局域网 MQTT 连接。
+    2. **消灭 DERP 下 `.3mf` 龟速**：网关在打印机同局域网内秒下 `.3mf` 落盘缓存，给远端浏览器只返回 50KB 缩略图、对象元数据 JSON、以及按需分页的几行 G-code（`/api/gcode?line=...&n=6`），再也不用跨 200–700ms 香港 DERP 传几十 MB 文件。
+    3. **秒开同步**：网关在内存维护合并后的完整设备状态树，任意客户端连入瞬间拿全量快照，无需等 `pushall`。
+- **大致怎么做**：
+  - 拆分 `backend/src/index.ts` 为 `mqttHub.ts`（单连接维护状态快照 + JSON diff 广播 + 控制指令转发）、`assetCache.ts`（局域网拉取 `.3mf` 磁盘 LRU 缓存，提供 `/api/files`、`/api/3mf/meta`、`/api/3mf/thumb`、`/api/3mf/gcode`）、`cameraHub.ts`（增强现有 `camGroups`）。
+  - `packages/printer-api/src/PrinterClient.ts` & `frontend/src/printer.ts`：新增 `hub` 传输模式，前端页面（G7 和远端电脑）优先连网关；Android 壳离线无网关时保留原有直连兼容。
+- **工作量**：大
+- **风险**：需要保证 Tailscale 子网路由宿主机常开且磁盘预留几百 MB 做 `.3mf` 缓存；网关对外暴露控制接口后，建议加上简单访问 Token 或仅绑定内网/Tailscale 网卡。
+
+### 2. 重做连接模型：控制链路（MQTT）与局域网媒体/文件链路解耦（Hybrid 模式）
+- **做什么**：打破目前非黑即白的 `local` vs `cloud` 二选一，改为“状态控制链路可独立选择/自动降级，局域网摄像头与 FTPS 按可达性独立启用”。
+- **为什么值得做**：
+  - 当前代码（`HomeView.vue`、`camera.ts`、`gcode.ts`、`thumbnail.ts`、`LibraryView.vue`）一刀切判断 `getPrinterConnectionMode() === 'cloud'`：选局域网会被 Bambu Studio 踢掉且 8883 长时间失联；选云端虽然状态稳了，但连明明局域网可达的摄像头、文件库和 G-code 也全被封死。
+  - 解耦后有两种极爽的用法：① **局域网优先 + 云端保底**：8883 被 Studio 踢掉连续失败后自动切云端 MQTT 维持监控与控制，后台低频探活 8883 恢复；② **纯云端 MQTT + 局域网摄像头/FTPS**：彻底不占 P1S 8883 槽位，但依然能看摄像头、查文件库和待机 G-code。
+- **大致怎么做**：
+  - `packages/printer-api/src/PrinterClient.ts` & `frontend/src/printer.ts`：将连接配置拆分为 `controlMode: 'local' | 'cloud' | 'auto'` 与 `lanAux: { ip, code }` 能力标志。
+  - 统一抽象能力检查（`hasLanCamera`、`hasLanFtps`），替换散落在 `HomeView.vue`、`camera.ts`、`gcode.ts`、`LibraryView.vue` 中的 `mode === 'cloud'` 硬判断。
+  - 实现 `auto` 模式的故障转移状态机（本地连续失败 2 次或超时 20s 切云端，每 2 分钟单次探测 8883）。
+- **工作量**：大
+- **风险**：云端与本地 MQTT 上报的少数扩展字段和 `task_id` 格式有细微差异，通道切换时对 `device` 状态必须做字段级保护合并，防止瞬间清空进度/任务名触发误判（如触发 `printDone` 音效或清空 G-code）。
+
+### 3. 重做前端 `.3mf` 拉取与 G-code 解析管线（合并单次拉取 + Worker 流式解压）
+- **做什么**：合并缩略图与 G-code 的重复下载，将解压和建索引从主线程同步执行改为 Web Worker 流式解压，文件库预览改为按需早停读取。
+- **为什么值得做**：
+  - 即使在 G7 单机直连打印机（不经过 Node 网关）的场景下，现有实现也有三大硬伤：
+    1. **同一任务下两次完整 `.3mf`**：`thumbnail.ts` 下一次取封面后直接丢弃，`LStandby.vue` 进待机后 `gcode.ts` 又通过 `download3mf` 盲试目录把同一个几十 MB 的包再下一次，重创本就慢的 P1S FTPS；
+    2. **主线程卡死与 OOM 风险**：`gcode.ts` 在主线程里调用了**两次 `unzipSync`**（最高 120MB），压缩包和解压缓冲同时占内存，在 4GB 内存的 LG G7 WebView 上极易卡顿掉帧或被系统 OOM 杀进程；
+    3. **预览整包拉取**：`LibraryView.vue` 只为看一张几百 KB 的 `plate_N.png`，却把含几十 MB G-code 的整包 `.3mf` 全部下完。
+- **大致怎么做**：
+  - 新增统一模块 `frontend/src/lcars/projectStore.ts` 和 `frontend/src/lcars/gcode.worker.ts`：对同一打印任务只做一次 FTPS 下载，单次流式扫描（`fflate.Unzip`）同时产出缩略图、切片元数据和 G-code 稀疏索引，解压完立即释放原始 zip 内存。
+  - 优化 `packages/printer-api/src/FTPSClient.ts`：针对文件库预览，先探测 P1S FTPS 是否支持 `SIZE + REST` 读取 ZIP 末尾目录精准拉取缩略图；若固件不支持，则采用流式读取，在解压出 `slice_info.config` 与 `plate_N.png` 后立即终止下载，跳过庞大的 `.gcode` 数据。
+- **工作量**：中到大
+- **风险**：P1S 固件内置 FTPS 对 `REST` 和中途断开数据连接的兼容性必须实机验证，避免流式早停造成控制通道残留占用。
+
+### 4. 重做常驻视图与待机画面的生命周期隔离（互斥休眠架构）
+- **做什么**：把 `LStandby` 从“盖在首页上方的浮层”重做为与交互视图互斥的运行态，并在息屏时彻底挂起全部渲染管线。
+- **为什么值得做**：
+  - 目前 `LStandby.vue` 只是 `z-index: 40` 的覆盖层，进入待机后底层的 `HomeView`（含可能的 WebGL 上下文、`diag`/`zoom` 定时器、`LcarsApp` 的 SVG 装饰动画 `v-amb`、`LLights` 和 1Hz 时钟）仍在后台同时挂载运行；同时维持两个 WebGL 上下文也是导致长期运行 WebView 变卡、不得不靠 12 小时强制 `reload()` 续命的根本诱因。
+- **大致怎么做**：
+  - `frontend/src/lcars/LcarsApp.vue`：当 `standby.on` 为 `true` 时，条件卸载 `<RouterView>`（或通过全局 `suspended` 信号统一销毁 `useHolo.ts` 中的 WebGL 上下文并暂停 `ambient.ts` 调度器）；当 `document.hidden`（空闲熄屏）时同步卸载待机页的 `LHoloPrinter`，只保留极轻量的 MQTT 数据监听。
+  - 状态全部收口在 `usePlant` / `usePlantModel` store，唤醒返回首页时跳过耗时的入场阶梯动画（`stg`），保证一碰即应。
+- **工作量**：中
+- **风险**：需要确保返回首页时摄像头（若打印中开启）和页面交互能平滑接续，避免唤醒瞬间闪烁白屏/黑屏。
+
+---
+
+## 四、如果只做三件事
+
+按**投入产出比 + 对当前核心痛点的覆盖度**，优先做以下三件：
+
+1. **【重做 1】把 Node 后端升级为局域网打印网关（Printer Hub），直接跑在现有 Tailscale 子网路由宿主机上**
+   - **理由**：零新增硬件，一举根治多端抢 P1S 8883/6000、跨香港 DERP 下 `.3mf` 龟速、重复下载和远端看图慢四大核心痛点。
+2. **【重做 2】实现控制链路与局域网媒体链路解耦（Hybrid 混合模式）**
+   - **理由**：彻底终结“一开 Bambu Studio 踢掉 8883 后 G7 屏变砖，切云端又丢摄像头和 G-code”的死结。就算用云端 MQTT 避开 8883 冲突，这台打印机旁的 G7 依然功能完整。
+3. **【优化 1 + 优化 2】修复摄像头慢网积压/空闲释放，并消灭后台空转与 12h 暴力刷新**
+   - **理由**：改动最小、见效最快。立刻解决 DERP 图传高延迟积压、空闲霸占 P1S 6000 端口、LG G7 无谓发热以及半夜突然满亮刷新响开机音效的日常烦心事。

@@ -1,0 +1,259 @@
+### 1. [Medium] `frontend/src/lcars/components/LKeypad.vue` (+ `frontend/src/lcars/lcars.css`) — `pulse()` on `.kp-val.stg` replays entrance animation and delays/truncates `vtk`
+
+**Code**
+```html
+<!-- LKeypad.vue -->
+<div ref="valEl" class="kp-val num stg" data-q="2" :class="{ 'kp-bad': outOfRange, 'kp-fresh': k.fresh }">{{ k.value || '—' }}<span class="kp-u">{{ k.unit }}</span></div>
+```
+```ts
+// LKeypad.vue
+const echo = () => pulse(valEl.value, 'vtk', 260)
+...
+pulse(valEl.value, 'kp-deny', 340)
+```
+```css
+/* lcars.css */
+.stg[data-q="2"] { animation-delay: .1s; }
+...
+.vtk { animation: vtk .24s step-end 1; }
+```
+
+**Why it is wrong**
+`valEl` permanently keeps class `stg` and attribute `data-q="2"`. Putting `vtk` and `kp-deny` on the same element causes two CSS animation conflicts:
+1. Adding `.vtk` or `.kp-deny` replaces `.stg`'s `animation-name` (`stgStamp`). When `pulse()` strips `.vtk` (260 ms) or `.kp-deny` (340 ms), `animation-name` reverts to `stgStamp`, restarting the entrance animation (`0% { opacity: 0 } -> .55 -> .15 -> 1` after a `0.1s` delay).
+2. `.stg[data-q="2"]` has higher specificity `(0,2,0)` than `.vtk` `(0,1,0)`, so `.stg[data-q="2"]`'s `animation-delay: .1s` overrides `.vtk`'s `0s` delay. The 240 ms `vtk` animation starts 100 ms late and is cut off at 160 ms when `pulse(..., 260)` removes `.vtk` (before the `67%` cyan keyframe).
+
+**Concrete failure scenario**
+Open any keypad and type digits or tap SET on an out-of-range value: each key echo lags 100 ms, gets truncated before its cyan step, and 260 ms after every keypress (or 340 ms after a denied SET) the numeric readout vanishes (`opacity: 0`) and re-stamps back in.
+
+**Minimal fix**
+Keep `stg` / `data-q="2"` on `.kp-val` and move `ref="valEl"` to an inner `<span>`:
+```html
+<div class="kp-val num stg" data-q="2" :class="{ 'kp-bad': outOfRange, 'kp-fresh': k.fresh }"><span ref="valEl">{{ k.value || '—' }}<span class="kp-u">{{ k.unit }}</span></span></div>
+```
+
+---
+
+### 2. [Medium] `frontend/src/lcars/ui.ts` — `useStrobe` leaks timers/callbacks via uncancelled `rAF` and fails to restart strobe on a single `rAF`
+
+**Code**
+```ts
+export const useStrobe = () => {
+  const strobing = ref('')
+  let timer = 0
+  const fire = (key: string) => {
+    strobing.value = ''
+    window.clearTimeout(timer)
+    // the class comes back on the next frame, so a second press restarts the strobe
+    window.requestAnimationFrame(() => {
+      strobing.value = key
+      timer = window.setTimeout(() => { strobing.value = '' }, 640)
+    })
+  }
+  onBeforeUnmount(() => window.clearTimeout(timer))
+  return { strobing, fire }
+}
+```
+
+**Why it is wrong**
+1. The `requestAnimationFrame` ID is never stored or cancelled. Calling `fire()` twice before the next frame runs both callbacks; the second overwrites `timer` without clearing the first callback's `setTimeout`, leaking it to prematurely clear a later strobe. Unmounting while the `rAF` is pending still runs the callback post-unmount and schedules a leaked 640 ms timer.
+2. `requestAnimationFrame` callbacks execute *before* style recalculation and paint of the upcoming frame. Setting `strobing.value = ''` (patched in a microtask) and restoring `strobing.value = key` inside the very next `rAF` (patched in a microtask before style recalc) leaves the class present when Blink computes styles, so the CSS `strobe` animation never restarts when re-firing the same key.
+
+**Concrete failure scenario**
+- Tapping an already-strobing sub-tab a second time within 640 ms fails to restart its 3-blink strobe.
+- Two rapid `fire()` calls in one frame (or tapping a sub-tab right before navigating away) leave an orphaned 640 ms timeout that cuts off a subsequent strobe early or mutates state after unmount.
+
+**Minimal fix**
+Use a double-`rAF` (so one frame actually styles/paints without the class) and cancel both `rAF`s and `timer` on re-entry and unmount:
+```ts
+export const useStrobe = () => {
+  const strobing = ref('')
+  let timer = 0
+  let raf1 = 0
+  let raf2 = 0
+  const stop = () => {
+    window.clearTimeout(timer)
+    window.cancelAnimationFrame(raf1)
+    window.cancelAnimationFrame(raf2)
+  }
+  const fire = (key: string) => {
+    strobing.value = ''
+    stop()
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        strobing.value = key
+        timer = window.setTimeout(() => { strobing.value = '' }, 640)
+      })
+    })
+  }
+  onBeforeUnmount(stop)
+  return { strobing, fire }
+}
+```
+
+---
+
+### 3. [Medium] `frontend/src/lcars/LcarsApp.vue` — `lastInput` goes stale during `LAlign` (teleported to `body`), causing immediate standby or update reload on exit
+
+**Code**
+```html
+<!-- LcarsApp.vue -->
+<div ... @pointerdown.capture="down" @keydown.capture="touched">
+  ...
+  <LAlign v-if="align.editing" />
+</div>
+```
+```ts
+// LcarsApp.vue
+const autoTick = () => {
+  now.value = Date.now()
+  if (document.hidden) return
+  // aligning the display: nothing may take the screen away
+  if (align.editing) return
+  const idle = Date.now() - lastInput
+```
+```ts
+initUpdates(() => Date.now() - lastInput > 600000 && !demo.on && !align.editing && !ui.keypad.show && !ui.confirm.show && condition.value !== 'red')
+```
+
+**Why it is wrong**
+`LAlign` is teleported to `body` (outside `<div class="lcars">`), so pointer and keyboard events inside `LAlign`—including tapping Save or Cancel—never bubble through `.lcars` and never call `down`/`touched`. While `align.editing` is true, `autoTick` returns early without advancing `lastInput`. The moment `align.editing` becomes `false`, `Date.now() - lastInput` reflects the entire time spent aligning.
+
+**Concrete failure scenario**
+A user opens display alignment, spends several minutes fine-tuning all four edges and offset, and taps Save. `align.editing` flips to `false` while `lastInput` is still from before alignment opened; within 5 seconds `autoTick` sees `idle` exceeding the standby threshold and immediately throws up `LStandby` (or, if alignment took >10 minutes, `initUpdates` can trigger an update reload right after Save).
+
+**Minimal fix**
+Refresh `lastInput` while aligning so exit starts fresh:
+```ts
+if (align.editing) { lastInput = Date.now(); return }
+```
+
+---
+
+### 4. [Low] `frontend/src/lcars/components/LKeypad.vue` (+ `LBtn.vue`) — Out-of-range/empty SET plays both `'set'` and `'deny'` cues
+
+**Code**
+```html
+<!-- LKeypad.vue -->
+<LBtn class="kp-ok stg" data-q="5" sound="set" :label="t('x.set')" tone="o3" shape="pr" :class="{ dim: !canSet }" @press="ok" />
+```
+```ts
+// LBtn.vue
+const onClick = () => {
+  if (props.disabled) return
+  if (!byPointer) hit(el.value)
+  byPointer = false
+  if (props.sound) play(props.sound)
+  emit('press')
+}
+```
+```ts
+// LKeypad.vue
+const ok = () => {
+  if (canSet.value) closeKeypad(Number(k.value))
+  else {
+    pulse(valEl.value, 'kp-deny', 340)
+    play('deny')
+  }
+}
+```
+
+**Why it is wrong**
+Removing `:disabled="!canSet"` lets `LBtn.onClick` run on invalid values, and `LBtn` unconditionally plays `props.sound` (`'set'`) *before* emitting `press`. `ok()` then plays `'deny'` on top of `'set'`.
+
+**Concrete failure scenario**
+Enter an out-of-range value (or clear all digits) in the keypad and tap SET: the console simultaneously plays the confirmation `'set'` chime and the `'deny'` refusal sound.
+
+**Minimal fix**
+In `LKeypad.vue`, make the button sound conditional:
+```html
+<LBtn class="kp-ok stg" data-q="5" :sound="canSet ? 'set' : ''" :label="t('x.set')" tone="o3" shape="pr" :class="{ dim: !canSet }" @press="ok" />
+```
+
+---
+
+### 5. [Low] `frontend/src/lcars/lcars.css` — Press-flash text animation `hitT` is not alternated, leaving labels light on bright `--o6` during rapid taps
+
+**Code**
+```css
+.hit-a::before { animation: hitA .17s step-end 1; }
+.hit-b::before { animation: hitB .17s step-end 1; }
+@keyframes hitA { 0% { opacity: 1 } 45% { opacity: .5 } 100% { opacity: 0 } }
+@keyframes hitB { 0% { opacity: 1 } 45% { opacity: .5 } 100% { opacity: 0 } }
+/* labels turn dark while the flash is bright, so they stay readable */
+.hit-a .lb-t, .hit-b .lb-t, .hit-a .lb-s, .hit-b .lb-s, .tg-cap.hit-a, .tg-cap.hit-b { animation: hitT .17s step-end 1; }
+@keyframes hitT { 0% { color: #000 } 45% { color: #000 } 100% { } }
+```
+
+**Why it is wrong**
+`hit()` swaps `hit-a` <-> `hit-b` synchronously and extends the 220 ms removal timer. `::before` restarts cleanly because its animation name alternates (`hitA` <-> `hitB`), but `.lb-t`, `.lb-s`, and `.tg-cap` all use the same animation name `hitT`. Once the first 170 ms `hitT` finishes, repeated taps within 220 ms keep `animation-name: hitT` continuously active, so `hitT` never restarts while `hitA`/`hitB` keeps flashing bright `--o6`.
+
+**Concrete failure scenario**
+Repeatedly tap a keypad digit, step button, or toggle faster than once per 220 ms: from the second/third tap onward, the background flashes bright `--o6` while the label stays in its original light color until the user pauses >220 ms.
+
+**Minimal fix**
+Alternate `hitT` into `hitTA` and `hitTB` matching `hit-a`/`hit-b`:
+```css
+.hit-a .lb-t, .hit-a .lb-s, .tg-cap.hit-a { animation: hitTA .17s step-end 1; }
+.hit-b .lb-t, .hit-b .lb-s, .tg-cap.hit-b { animation: hitTB .17s step-end 1; }
+@keyframes hitTA { 0% { color: #000 } 45% { color: #000 } 100% { } }
+@keyframes hitTB { 0% { color: #000 } 45% { color: #000 } 100% { } }
+```
+
+---
+
+### 6. [Low] `frontend/src/lcars/components/LBtn.vue` & `LToggle.vue` — `byPointer` sticks `true` after a cancelled touch or disabled toggle tap
+
+**Code**
+```ts
+// LBtn.vue
+let byPointer = false
+const onDown = () => { byPointer = true }
+const onClick = () => {
+  if (props.disabled) return
+  if (!byPointer) hit(el.value)
+  byPointer = false
+  if (props.sound) play(props.sound)
+  emit('press')
+}
+```
+```ts
+// LToggle.vue
+let byPointer = false
+const onDown = () => { byPointer = true }
+const press = () => {
+  if (props.disabled) return
+  // by finger the shell has flashed the cap on pointerdown already
+  if (!byPointer) hit(cap.value)
+  byPointer = false
+  play(props.on ? 'toggleOff' : 'toggleOn')
+  emit('toggle', !props.on)
+}
+```
+
+**Why it is wrong**
+`byPointer` is set on `pointerdown` and only cleared inside `onClick`/`press` after `if (props.disabled) return`. If a touch is dragged off or cancelled (no `click` fires), or if a disabled `LToggle` (`<div role="switch">`, which still receives `pointerdown` and `click`) is tapped and later re-enabled, `byPointer` remains stuck at `true`, suppressing the flash on the next keyboard activation.
+
+**Concrete failure scenario**
+Touch down on an `LBtn` or `LToggle` and drag off to cancel (or tap a disabled `LToggle` before it becomes enabled), then trigger the control with Enter/Space: `byPointer` is still `true`, so `hit()` is skipped.
+
+**Minimal fix**
+Drop `byPointer` and `@pointerdown="onDown"` and detect non-pointer activation from the event (`e.detail === 0` in `LBtn.vue`; `e instanceof KeyboardEvent || (e as MouseEvent).detail === 0` in `LToggle.vue`):
+```ts
+// LBtn.vue
+const onClick = (e: MouseEvent) => {
+  if (props.disabled) return
+  if (e.detail === 0) hit(el.value)
+  if (props.sound) play(props.sound)
+  emit('press')
+}
+```
+```ts
+// LToggle.vue
+const press = (e: Event) => {
+  if (props.disabled) return
+  if (e instanceof KeyboardEvent || (e as MouseEvent).detail === 0) hit(cap.value)
+  play(props.on ? 'toggleOff' : 'toggleOn')
+  emit('toggle', !props.on)
+}
+```

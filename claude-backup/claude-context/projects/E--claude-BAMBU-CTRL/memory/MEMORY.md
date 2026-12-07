@@ -1,0 +1,4 @@
+- [Version naming](version-naming.md) — plain V-number tags, three parts from V1.3.0 on, no prefixes
+- [Commit = push flow](commit-push-flow.md) — commit means also merge to lcars main and push, no second ask
+- [G7 remote adb](g7-adb-remote.md) — reach/install on the console phone; Git Bash path trap, chunked push, no root
+- [P1S LAN facts](p1s-lan-facts.md) — measured FTPS limits, timelapse format, Tailscale route trap

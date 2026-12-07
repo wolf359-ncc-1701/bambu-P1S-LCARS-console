@@ -1,0 +1,56 @@
+### 1. Medium — `frontend/src/lcars/camera.ts`
+
+**Code:**
+```ts
+  if (wanted()) {
+    const dev = lanTarget()
+    const key = dev ? `${dev.ip}|${dev.code}` : ''
+    if (!ws && cam.status !== 'retry' && cam.status !== 'snap') open()
+    else if (ws && key !== target) open()
+    return
+  }
+```
+
+**Why it is wrong:**
+In `'snap'` mode (and `'retry'` backoff), `ws` is `null` while waiting on `snapTimer` (up to 60 s) or `retryTimer` (up to 30 s). Because the target-change check guards on `ws &&`, neither branch runs when `sync()` is called after `lanTarget()` changes while `cam.status` is `'snap'` or `'retry'`.
+
+**Failure scenario:**
+The user is viewing Printer A in snapshot mode (`snapS = 60`); a frame arrives, `close()` sets `ws = null`, `cam.status = 'snap'`, and `target = '[IPENC:50c644a4]|codeA'`. The user switches to Printer B, edits the IP/access code, or disables LAN media / switches to cloud-only mode (so `lanTarget()` changes or becomes `null`), and `sync()` runs. Because `ws` is `null` and `cam.status === 'snap'`, `open()` is skipped and the viewscreen keeps showing Printer A's stale image and countdown for up to 60 s until `snapTimer` expires (or up to 30 s in `'retry'` backoff).
+
+**Minimal fix:**
+```ts
+    if (!ws && cam.status !== 'retry' && cam.status !== 'snap') open()
+    else if (key !== target) open()
+```
+(`open()` clears both `retryTimer` and `snapTimer`, clears the old frame when `target` changes or `!dev`, and connects to the new target or transitions to `'cloud'`/`'nodevice'`.)
+
+---
+
+### 2. Low — `frontend/src/lcars/camera.ts`
+
+**Code:**
+```ts
+  // turned off, hidden, or nothing open: stop at once
+  if (!cam.enabled || document.hidden || !ws) {
+    stop()
+    return
+  }
+  // the last viewer left: a short grace, so switching between two views does not reconnect
+  window.clearTimeout(retryTimer)
+  graceTimer = window.setTimeout(stop, GRACE_MS)
+```
+
+**Why it is wrong:**
+The `!ws` fast-path assumes there is no active camera state to preserve across `GRACE_MS` when no socket is open. In `'snap'` mode, `ws` is `null` during the entire wait between snapshots (`cam.status === 'snap'`, `snapTimer` pending), so briefly dropping to `users === 0` during a view transition immediately runs `stop()`, cancelling `snapTimer` and resetting `cam.status` to `'off'`.
+
+**Failure scenario:**
+In snapshot mode (`snapS = 60`), a frame arrived 0.5–2 s ago (`ws === null`, `cam.status === 'snap'`). The user switches between two views that each render `LViewscreen` (e.g., tapping the viewscreen to enlarge it), causing the old instance to call `releaseCamera()` just before the new one calls `acquireCamera()`. `releaseCamera()` hits `!ws` -> `stop()`, wiping `snapTimer` and setting `cam.status = 'off'`; `acquireCamera()` then immediately calls `open()`, bypassing the 60 s interval and reopening port 6000 (or, if within the backend's 1 s `g.idle` window, re-receiving the same cached `g.last` frame, double-counting `cam.frames`, and holding the printer's camera slot open another second).
+
+**Minimal fix:**
+```ts
+  if (!cam.enabled || document.hidden || (!ws && cam.status !== 'snap')) {
+    stop()
+    return
+  }
+```
+(If no new viewer mounts within `GRACE_MS`, `graceTimer` calls `stop()` and clears `snapTimer`; if `snapTimer` fires before `graceTimer`, its callback already checks `wanted()` and calls `stop()`.)

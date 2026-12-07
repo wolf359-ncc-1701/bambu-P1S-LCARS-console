@@ -1,0 +1,128 @@
+### 1. [HIGH] 24/7 continuous 60 fps rAF loop whenever `scanEvery > 0`
+* **File:** `components/LHoloPrinter.vue`
+* **Code:**
+  ```ts
+  const animating = () => !reduced && (reveal < 1 || scanStart >= 0 || props.turntable > 0
+    || props.fans.part > 0 || props.fans.aux > 0 || props.fans.chamber > 0 || props.spools.some(s => s.active) || props.scanEvery > 0)
+  ```
+* **Why it is wrong:** `props.scanEvery > 0` forces `animating()` to return `true` permanently, even during the idle gap between scan sweeps (`scanStart < 0`) when nothing is moving.
+* **Failure scenario:** With periodic scans enabled (e.g. `scanEvery = 15000`) on an idle printer, the LG G7 executes WebGL draws, JS object allocations, and `placeCards()` at 60 fps nonstop for weeks, causing unnecessary heat/power draw and thermal throttling into `kiosk.tier = 'low'`.
+* **Minimal fix:** Remove `|| props.scanEvery > 0` from `animating()`. When `!anim && !dirty && props.scanEvery > 0 && !reduced`, schedule a single `setTimeout` for `Math.max(0, props.scanEvery - (now - lastScan))` to call `kick()`, and clear it on `kick()`/`onBeforeUnmount`.
+
+---
+
+### 2. [HIGH] Unbounded angle accumulation causes 32-bit float precision collapse over days/weeks
+* **File:** `components/LHoloPrinter.vue`, `holo/gl.ts`
+* **Code:**
+  ```ts
+  // LHoloPrinter.vue
+  fanAngle += step * .012
+  // ...
+  angle: (now - t0) / 1000 * -.21 || 1e-6 // ringA/B/C, and cam.yaw for turntable
+
+  // holo/gl.ts
+  gl.uniform3f(u.uCam, f.cam.yaw, f.cam.pitch, f.cam.s)
+  gl.uniform4f(u.uSpin, st.spin.pivot[0], st.spin.pivot[1], st.spin.pivot[2], st.spin.angle || 1e-6)
+  ```
+* **Why it is wrong:** `fanAngle` increases at `12 rad/s` (up to `16.8 rad/s` after the speed multiplier) and `now - t0` grows unboundedly. JS stores them as float64, but `gl.uniform*f` truncates to 32-bit float for GLSL `sin()`/`cos()`.
+* **Failure scenario:** After ~11 days of 24/7 uptime, `uSpin.w` exceeds `2^24` (~1.67e7 rad), where float32 ULP reaches 1.0 radian (~57°); mobile GPU `sin`/`cos` range reduction degrades even earlier, causing fan spokes, spools, rings, and turntable rotation to visibly quantize, jitter, or freeze.
+* **Minimal fix:** Wrap angles modulo `2 * Math.PI` in JS before uploading in `HoloRenderer.draw()`:
+  ```ts
+  const TAU = Math.PI * 2
+  gl.uniform3f(u.uCam, f.cam.yaw % TAU, f.cam.pitch, f.cam.s)
+  // ...
+  gl.uniform4f(u.uSpin, st.spin.pivot[0], st.spin.pivot[1], st.spin.pivot[2], (st.spin.angle % TAU) || 1e-6)
+  ```
+
+---
+
+### 3. [HIGH] WebGL shaders, listener, and context leaked on unmount
+* **File:** `holo/gl.ts`
+* **Code:**
+  ```ts
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, VS))
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS))
+  gl.linkProgram(p)
+  ...
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true })
+  ...
+  dispose() {
+    const gl = this.gl
+    if (this.buf) gl.deleteBuffer(this.buf)
+    if (this.metaBuf) gl.deleteBuffer(this.metaBuf)
+    gl.deleteProgram(this.prog)
+    this.buf = this.metaBuf = null
+  }
+  ```
+* **Why it is wrong:** Compiled shaders are never deleted (`gl.deleteShader`), the `webglcontextlost` listener is never removed, and the WebGL context is never explicitly released.
+* **Failure scenario:** Switching kiosk screens that mount/unmount `LHoloPrinter` over time leaves WebGL contexts alive until GC. Hitting Chromium/WebView's ~8–16 active context limit (especially on Chrome 57 / Android 7) forcibly evicts contexts or fails `getContext('webgl')`, dropping the console into fallback mode.
+* **Minimal fix:** Delete both shaders immediately after `gl.linkProgram(p)`. Store the `webglcontextlost` handler and remove it in `dispose()`, and call `gl.getExtension('WEBGL_lose_context')?.loseContext()` in `dispose()`.
+
+---
+
+### 4. [MEDIUM] Idle-to-active wake reports huge `dt` spike to `reportFrame()`, falsely throttling tier
+* **File:** `components/LHoloPrinter.vue`
+* **Code:**
+  ```ts
+  const dt = lastTick ? now - lastTick : 16
+  lastTick = now
+  const anim = animating()
+  if (anim) reportFrame(dt)
+  const minGap = kiosk.tier === 'high' ? 0 : 48
+  if (!dirty && now - lastFrame < minGap) {
+    schedule()
+    return
+  }
+  ```
+* **Why it is wrong:** `lastTick` is reset in `onVisible`, but not when the rAF loop stops because `!anim && !dirty`. Additionally, when `kiosk.tier !== 'high'`, `reportFrame(dt)` is called even on skipped frames where no WebGL draw ran, skewing the frame-time metric.
+* **Failure scenario:** After the printer sits idle for 30 minutes, a print starts (fans turn on). The first animated frame passes `dt = 1_800_000` ms to `reportFrame(dt)`, tripping slow-frame detection and downgrading `kiosk.tier` to `'low'`.
+* **Minimal fix:** Reset `lastTick = 0` when the loop goes idle (`if (anim || dirty) schedule(); else lastTick = 0`), and move `if (anim) reportFrame(dt)` after the `minGap` skip check.
+
+---
+
+### 5. [MEDIUM] `webglcontextlost` while idle leaves a blank canvas forever without emitting `fallback`
+* **File:** `holo/gl.ts`, `components/LHoloPrinter.vue`
+* **Code:**
+  ```ts
+  // holo/gl.ts
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true })
+  // LHoloPrinter.vue (inside frame())
+  if (r.lost) { emit('fallback'); return }
+  ```
+* **Why it is wrong:** `r.lost` is only checked inside `frame()`. If Android WebView reclaims the GPU context while the hologram is idle (no rAF scheduled), `frame()` never runs and `'fallback'` is never emitted.
+* **Failure scenario:** Printer is idle on screen; Android WebView evicts the WebGL context under memory pressure. The hologram vanishes into a blank box until an unrelated prop change triggers a redraw.
+* **Minimal fix:** Accept an `onLost?: () => void` callback in `HoloRenderer`'s constructor, invoke it inside the `webglcontextlost` listener, and pass `() => emit('fallback')` from `LHoloPrinter.vue`.
+
+---
+
+### 6. [MEDIUM] Missing animation condition (`show.rings`) and missing watcher dependencies (`cards`, `scanEvery`, `stage.scale`)
+* **File:** `components/LHoloPrinter.vue`
+* **Code:**
+  ```ts
+  const animating = () => !reduced && (reveal < 1 || scanStart >= 0 || props.turntable > 0
+    || props.fans.part > 0 || props.fans.aux > 0 || props.fans.chamber > 0 || props.spools.some(s => s.active) || props.scanEvery > 0)
+  // ...
+  watch(() => [props.cam, props.tool.x, props.tool.y, props.bedZ, props.states, props.fans, props.focus, props.progress, props.modelColor, props.spools, props.turntable, props.w, props.h, kiosk.tier], kick, { deep: true })
+  ```
+* **Why it is wrong:**
+  1. `ringA/B/C` and `placeCards()` animate continuously with `now - t0`, but `props.show.rings` is omitted from `animating()`.
+  2. `props.cards`, `props.scanEvery`, and `stage.scale` are omitted from the `watch` source list.
+* **Failure scenario:** When idle (no fans/turntable/scanEvery), rings and cards abruptly freeze once the reveal scan ends; newly added `props.cards` stay stuck at `opacity: 0` at `(0, 0)`; changing `stage.scale` on resize leaves the canvas at the wrong backing resolution; changing `scanEvery` from `0` to `> 0` never triggers a scan.
+* **Minimal fix:** Add `|| !!props.show.rings` to `animating()`, and add `props.cards`, `props.scanEvery`, and `stage.scale` to the `watch` source array.
+
+---
+
+### 7. [LOW] `vHot` layer-line glow is not gated by `vis` during reveal
+* **File:** `holo/gl.ts`
+* **Code:**
+  ```glsl
+  if (uLayer.y > 0.5) {
+    float h = aMeta.z;
+    float d = h - uLayer.x;
+    vHot = exp(-abs(d) * 60.0);
+    w = d <= 0.0 ? w : w * 0.16;
+  }
+  ```
+* **Why it is wrong:** Unlike `vA` and `vScan`, `vHot` is not multiplied by `vis`.
+* **Failure scenario:** Mounting the hologram mid-print (`progress > 0`) renders a glowing orange `uHotColor` band floating in empty space during the 1.5 s `uReveal` build-up before the model wireframe is revealed.
+* **Minimal fix:** Change to `vHot = exp(-abs(d) * 60.0) * vis;`.

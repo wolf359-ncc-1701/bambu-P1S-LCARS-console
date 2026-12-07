@@ -1,0 +1,101 @@
+以下按严重度从高到低列出复审发现的真实问题，最后附已确认无误的审查项结论。
+
+---
+
+### 高严重度（功能失效 / 目标 WebView 崩溃或布局破坏）
+
+#### 1. Chrome 57 兼容性：`LCamFull.vue` 使用 Flexbox `gap`（Chrome 84+ 才支持）
+- **位置**：`lcars/components/LCamFull.vue` L192（`.cf-ks`）、L202（`.cf-foot`）
+- **问题**：`.cf-ks { display: flex; gap: 8px; }` 与 `.cf-foot { display: flex; gap: 10px; }` 依赖 Flexbox `gap`，而 Chrome 57–83 WebView 会直接忽略 flex 容器上的 `gap`。
+- **触发条件 / 后果**：在 LG G7 老 WebView 上：
+  1. 顶栏「灯」与「抓拍/实时」间距归零紧贴；由于 `.cf-k::after` 有 `left: -4px; right: -4px;`，两按钮热区**重叠 8px**，且后者的 `left: -4px` 会盖到「灯」按钮可见区域的右侧 4px 上。
+  2. 底栏分辨率、FPS、帧号、帧龄挤成一团（`640×3600.08 FPS#0006T+3.3`）。
+- **改法**：删掉 `gap`，改用相邻兄弟外边距：
+  ```css
+  .cf-ks { display: flex; }
+  .cf-k + .cf-k { margin-left: 8px; }
+  .cf-foot { /* 删去 gap: 10px */ }
+  .cf-foot > span + span { margin-left: 10px; }
+  .cf-echo { margin-left: auto; } /* 放在上面规则之后以覆盖 */
+  ```
+
+#### 2. `LCamFull.vue` 顶栏按钮向下扩展的热区被 `.cf-view` 层叠遮挡
+- **位置**：`lcars/components/LCamFull.vue` L8–15、L190–198（`.cf-head`、`.cf-k::after`、`.cf-view`）
+- **问题**：`.cf-head`（`position: absolute; top: 0; height: 24px`）未设 `z-index`，同级且在 DOM 中靠后的 `.cf-view`（`position: absolute; top: 24px`）层叠在 `.cf-head` 之上。`.cf-k::after` 的 `bottom: -14px` 向下伸出至 `y≈37px`（进入 `.cf-view` 区域 13px）。
+- **触发条件 / 后果**：点击「灯」「抓拍/实时」下方 13px 扩展热区时，事件被 `.cf-view` 截获，按钮不触发，实际纵向可点高度仅约 24px。（注：`elementsFromPoint` 会返回被遮挡的下层元素，若未只取数组第 0 项，采样脚本不会发现此遮挡。）
+- **改法**：给 `.cf-head` 增加 `z-index: 2;`。
+
+#### 3. Chrome 57 兼容性风险：`Array.prototype.flatMap`（Chrome 69+ 才支持）
+- **位置**：`lcars/components/LCamFull.vue` L149、`lcars/views/eng/AlignPanel.vue` L96
+- **问题**：两处初始化 `SECTORS` 均调用了 `QUADS.flatMap(...)`。Vite/esbuild 只转译语法，不会自动 polyfill 运行时原型方法。
+- **触发条件 / 后果**：若构建未显式引入 `core-js` 或 `flatMap` polyfill，在 Chrome 57–68 WebView 中打开全屏摄像头或运动页会直接抛出 `TypeError: QUADS.flatMap is not a function` 导致组件渲染失败。
+- **改法**：确认构建已包含 `flatMap` polyfill，或直接改写为 `reduce` / `for` 循环拼接数组。
+
+#### 4. `LcarsApp.vue` 顶栏 `.pill.cond` 改 `overflow: visible` 覆盖了 `.cond` 的省略号裁切
+- **位置**：`lcars/LcarsApp.vue` L560 与 L564
+- **问题**：L560 `.pill.cond { overflow: visible; }` 的选择器优先级 `(0, 2, 0)` 高于 L564 `.cond { ... overflow: hidden; text-overflow: ellipsis; }` `(0, 1, 0)`，导致 `overflow: hidden` 被覆盖，`text-overflow: ellipsis` 随之失效。
+- **触发条件 / 后果**：当状态文案宽度超过 `max-width: 130px`（如较长的英文/中文打印状态或报错提示）时，文字不再出现省略号，而是直接向右溢出蓝色胶囊，与右侧 `.auto`（「自动 关」）重叠。
+- **改法**：保持 `.pill.cond { overflow: visible; }` 供 `::after` 扩展热区，将胶囊内文本包一层 `<span class="cond-t">`，把 `display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;` 移到 `.cond-t` 上。
+
+#### 5. `ThermalPanel.vue` 布局重叠与右边界裁切（`wing=0` 及 `wing=140`）
+- **位置**：`lcars/views/eng/ThermalPanel.vue` L175、L289–304
+- **问题与触发条件 / 后果**：
+  1. **标题 `.pad-h` 与预设行 `.pad-p` 纵向重叠（`wing=0` 与 `wing=140` 均有）**：改造前 `.pad-h` 宽 `210px`（`204..414`），停在 `.pad-p`（`left: 418`）左侧；现 `.pad-h` 扩宽至 `328px`（`204..532`）且 `.pad-p` 左移至 `302px`，两者横向重合，但纵向间距仅 **`160 - 146 = 14px`**（低于一般 16–18px 的标题行高 + 底线，而 `.core-h` 到 `.core-p`、`.pad-h` 到 `.pad-r` 都是 18px），导致 `.pad-h` 底部与热床预设胶囊顶部相撞。此外在 `wing=140` 时，`.core-h`/`.pad-h` 仍为固定 `width: 328px`（未随 `--xh` 拉伸），右端停在 `274 + 328 = 602px`，比右侧预设行右端 `672px` 短 70px。
+  2. **`wing=0` 时读数大字 `.core-r`（及 `.pad-r`）与预设行横向重叠**：`wing=0` 时 `.core-r`（`left: 204px; top: 66px`）与 `.core-p`（`left: 302px; top: 64px`）在同一行，横向可用宽度从原来的 `214px` 骤减到 **`98px`**。当喷嘴实测与目标均为 3 位数（如 `250/250°`、`260/260°`、`300/300°`，或热床 `100/100°`）时，大字加目标温度宽度容易超过 `98px`，与最左侧 `PLA` 预设胶囊重叠。（`wing=140` 时 `.core-r` 右移 `xh=70` 到 `274px`，`.core-p` 右移 `xw=140` 到 `442px`，间距 168px，不重叠。）
+  3. **第 4 个预设按钮（`OFF`）右侧被裁切 2px（`wing=0` 与 `wing=140` 均有）**：`PRE_X = [0, 58, 116, 178]` 搭配 `.pre { width: 54px }`，第 4 个按钮右缘在 `178 + 54 = 232px`，超出了 `.core-p`/`.pad-p` 的 `width: 230px` 及页面右边界（`302 + 232 = 534px > 532px`），被 `.content { overflow: hidden }` 切掉右侧 2px 圆角。
+- **改法**：
+  - 修正第 4 按钮宽度/位置：例如将 `.pre` 宽度减至 `52px`、`PRE_X = [0, 56, 112, 172]`（总宽 `224px`，`.core-p`/`.pad-p` 设为 `left: 308px; width: 224px;`），或改 `PRE_X = [0, 58, 116, 176]`（总宽 `230px`）。
+  - 解决 `wing=0` 读数宽度不足：将 `/目标°`（`.tg`）在 `.core-r`/`.pad-r` 内改为换行居下显示，或略微缩小 `.big`/`.tg` 字号，确保 `300/300°` 总宽 `< 94px`（或在缩短预设行宽后把 `.core-p` 右移腾出空间）。
+  - 解决 `.pad-h` 与 `.pad-p` 纵向碰撞：将喷嘴区块整体微调上移 2–4px（如 `.core-h` `44px`、`.core-p` `62px`、`.core-m` `104px`、`.pad-h` `144px`、`.pad-p` `162px`），保证标题到预设行至少有 `18px` 间距；同时给 `.core-h`/`.pad-h` 加上 `width: calc(328px + var(--xh));` 以对齐 `wing=140`。
+
+---
+
+### 中严重度（扩展热区副作用 / 隐蔽热区问题）
+
+#### 6. `LBtn.vue` `.lb.has-hit { overflow: visible }` 的圆角裁切与文字溢出副作用
+- **位置**：`lcars/components/LBtn.vue` L6、L91
+- **问题**：带 `slop` 的按钮移除了 `.lb` 自身的 `overflow: hidden`。
+- **触发条件 / 后果**：
+  1. **按下闪光（`::before`）与激活边框（`.t-on::after`）**：多处带 `slop` 的按钮使用了胶囊圆角（`shape="pl"|"pr"|"pp"`，如 `LibraryView` `.rf`、`OpsView` `.br`/`.br3`/`.lang`、`AlignPanel` `.vb`、`FansPanel` `.tg`）或 `:active` 状态。若全局样式中的 `.lb::before` / `.t-on::after` 原先依赖 `.lb { overflow: hidden }` 贴合圆角而未显式设置 `border-radius: inherit`，按下或激活时会出现超出胶囊圆角的直角矩形边缘。
+  2. **文字溢出**：带 `slop` 的窄按钮（如 `.tab`、`.br3`、`.seg`、`.rf`）在长文案或不同语言下，若 `.lb-t` 自身没有 `overflow: hidden`，文字将直接溢出到相邻按钮上。
+- **改法**：
+  - 在全局 `.lb::before` 与 `.t-on::after` 补上 `border-radius: inherit;`；
+  - 在 `LBtn.vue` 中给 `.lb-t` 补上 `overflow: hidden; max-width: 100%;`（按需加 `text-overflow: ellipsis`）。
+
+#### 7. `LcarsApp.vue` `.content` 增高 12px 覆盖底部框架条，可能吃掉底栏点击并放宽底部裁切
+- **位置**：`lcars/LcarsApp.vue` L615–618
+- **问题**：`.content` 从 `268px` 增高至 `280px`（`y = 76..356`），向下伸入底部 LCARS 框架条 12px，且对所有页面生效。
+- **触发条件 / 后果**：
+  1. **拦截底栏事件**：`.content` 默认 `pointer-events: auto` 且层叠在框架之上，底部框架条 `x: 104..(636+wing), y: 344..356` 区域内的任何可点击元素都会被 `.content` 挡住无法响应。
+  2. **其他页面溢出露出**：除工程页底部页签外，若有页面曾依赖 `.content` 的 `height: 268px; overflow: hidden` 裁切底部（如列表、3D/SVG、位移动画或装饰阴影），内容会在 `y = 268..280` 露到底栏条上。
+- **改法**：给 `.content` 加 `pointer-events: none;`，给子页面根容器设 `pointer-events: auto;`；仅工程页允许底部页签的 `.lb-hit` 溢出 12px，其余页面根容器显式保持 `height: 268px; overflow: hidden;`。
+
+#### 8. `ThermalPanel.vue` 滑条 `::before` 向右伸出 6px，与 `−` 按钮热区重叠 2px
+- **位置**：`lcars/components/LSlider.vue` L144、`lcars/views/eng/ThermalPanel.vue` L90、L105、L294–298
+- **问题**：`.core-s`/`.pad-s` 位于 `left: 204px + xh`，宽 `192 + xh`，轨道右缘在 `396 + xw`；`LSlider` 的 `.sl::before { right: -6px }` 将滑条热区延伸至 `402 + xw`，而 `.core-m`/`.pad-m`（`−` 按钮）位于 `left: 400 + xw`。
+- **触发条件 / 后果**：在 `[400+xw, 402+xw)` 存在 2px 热区重叠（步长 3px 的采样网格从 0 起步刚好落在 `399` 和 `402`，直接跨过了这 2px）。且两者间无死区，拖动滑条到最大端时容易误触 `−` 按钮。
+- **改法**：将 `ThermalPanel.vue` 中两个 `LSlider` 的宽度从 `:w="192 + xh"` 改为 `:w="188 + xh"`（`::before` 右缘退回 `398 + xw`，留出 2px 间隙）。
+
+#### 9. `AlignPanel.vue` 视角切换按钮 `.vb` 顶部 `slop` 被 `.content` 裁切失效
+- **位置**：`lcars/views/eng/AlignPanel.vue` L39、L138–139、`lcars/LcarsApp.vue` L618
+- **问题**：`.views` 位于 `top: 0`，紧贴 `.content`（`overflow: hidden`）上边界；`.vb`（高 `26px`）设置了 `slop="4 2 4 2"`，其 `top: -4px` 落在 `.content` 外部（`y = -4..0`）。
+- **触发条件 / 后果**：顶部 4px 扩展热区被父容器裁掉，实际纵向触控高度只有 `30px` 而非 `34px`。
+- **改法**：`.dial` 外环起于 `y = 32 + 2 = 34px`，可将 `.views` 下移至 `top: 2px`，`.vb` 改为 `height: 28px; slop="2 2 2 2"`（或 `top: 2px` + `slop="2 2 4 2"`），上下均不被裁切且与十字盘保持 ≥2px 间隙。
+
+---
+
+### 低严重度（边界条件 / 防御性缺失）
+
+#### 10. `LCamFull.vue` 根节点未阻止事件冒泡，且画幅变化后未重算 `pan` 钳位
+- **位置**：`lcars/components/LCamFull.vue` L7、L106–113、L128–133
+- **问题**：
+  1. 根 `<div class="cf">` 虽通过定位遮挡了背后的兄弟元素，但未写 `@click.stop`，若 `LCamFull` 在主页中处于任何带 `@click` 的祖先容器内，点击画面或控制坞空白处仍会向上冒泡触发主页逻辑。
+  2. `clampPan()` 仅在 `setZoom` 与 `press` 中调用；若抓拍模式或弱网下首帧未到前用户先放大并平移（此时 `box` 按默认 `16/9` 计算），随后首帧加载改变了 `cam.aspect`（如 `4/3` 导致 `box.w` 变小），`pan.x` 可能超出新边界出现黑边，直到下次点击方向键或缩放才纠正。
+- **改法**：根节点加 `@click.stop`；增加 `watch(box, clampPan)`。
+
+---
+
+### 已确认无误的审查项
+- **`motion.ts` 抽取与 `AlignPanel.vue` 一致性**：`AlignPanel` 的 `move`/`home` 仍先判断 `!busy.value` 再调用 `go(...)`，随后进入 `jog.move`/`jog.home` 触发 `refuse()`；`sending` 为模块级状态并在 `finally` 中复位，互斥与防重入行为与原实现完全一致。
+- **`LCamFull.vue` 相机流 `acquire`/`release`**：`holding` 守卫覆盖了挂载、`props.paused` 切换与卸载所有分支，严格成对调用，不会重复申请或泄漏。
+- **`LCamFull.vue` 缩放/平移数学与方向**：`translate(pan) scale(zoom)` 配合 `transform-origin: 50% 50%` 与 `mx = (zoom - 1) * box.w / 2` 钳位边界准确，`QUADS` 的 `dx`/`dy` 方向（按上画面下移看上方、按右画面左移看右侧）正确，返回入口仅绑定在返回键。

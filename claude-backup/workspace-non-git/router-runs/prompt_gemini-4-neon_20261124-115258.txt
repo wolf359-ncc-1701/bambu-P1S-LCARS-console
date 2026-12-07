@@ -1,0 +1,59 @@
+1. **`chamber.ts` — `startChamber()` (`const mqtt = (await import('mqtt')).default`) [Chrome 57 + Runtime race]:**
+   - **Why:** Dynamic `import()` is unsupported in Chrome 57 (added in Chrome 63). Making `startChamber()` `async` also introduces a race: calling `startChamber()` twice or calling `stopChamber()` while awaiting `import()` leaves the stale call to connect and overwrite `client`, leaking an active MQTT connection and polling timer.
+   - **Fix:** Replace with a static `import mqtt from 'mqtt'` (already in the entry bundle per the comment) and make `startChamber()` synchronous.
+
+2. **`views/eng/ChamberPanel.vue` (`live`, `heaterSys`, `stateText`) & `views/OpsView.vue` (`chStatus`) [Runtime / Logic]:**
+   - **Why:** `chamber.online` (updated by `returnisonline` in `chamber.ts`) is never checked. Once `ch.hasData` becomes `true`, if the thermostat powers off or drops Wi-Fi while the cloud MQTT broker remains connected, `live` stays `true`, controls stay enabled, and stale temperature/heating state remain displayed instead of offline.
+   - **Fix:** Require `ch.online` in `live`, `heaterSys`, `stateText`, and `chStatus` (and optionally check `Date.now() - ch.seen` staleness).
+
+3. **`chamber.ts` — `runSchedule()` (`if (!chamber.auto) setChamberMode(true) ... heat(true)`) [Runtime / Logic]:**
+   - **Why:** `setChamberMode(true)` publishes asynchronously over MQTT, so `chamber.auto` is still `false` when `heat(true)` immediately runs `if (!chamber.auto) setChamberRelay(true)`, sending a spurious manual `relay: 'open'` command right after switching to Auto. Also, always sending `stemp` before `btemp` can briefly violate `startT < stopT` when raising the target above current `stopT`.
+   - **Fix:** In `runSchedule()`, resume work with `if (chamber.stopped) setChamberWork(true)` instead of `heat(true)` (avoiding the manual relay command), and send `btemp` before `stemp` when `e.temp > ch.stopT`.
+
+4. **`views/eng/ChamberPanel.vue` — `.stat`, `.pill`, `.modes` CSS [Visual collision]:**
+   - **Why:** `.stat` (`left: 232px; width: 180px` → `x: 232..412`) overlaps `.modes` (`left: 404px; width: 128px` → `x: 404..532`) by 8 px. Worse, `.pill` sits at `.stat` `left: 120px` (global `x: 352px`) with `padding: 0 8px` and `white-space: nowrap`, leaving only 52 px total (36 px text width) before `.modes` (`x: 404px`), so status labels (`HEATING`, `OFFLINE`, `STOPPED`, or 3+ Chinese characters) collide directly with the Auto button (`.m1`, `x: 404..467, y: 0..26`).
+   - **Fix:** Reduce `.stat` to `width: 168px` (ends at `400px`) and move `.pill` (e.g., `right: 0; top: 36px` or widen its slot by shrinking `.tnow` / moving `.pill` under `.nm`) so it never crosses `x = 400px`.
+
+5. **`views/eng/ChamberPanel.vue` — `.pl-note` (`left: 166px; top: 100px; width: 134px`) & `.note` (`top: 112px`) [Visual overflow]:**
+   - **Why:** `.body` is `height: 142px` (ends at the `238px` panel bottom). `.pl-note` has only `42px` of vertical room (3 lines at `line-height: 13px`) in a narrow `134px` column, and `.note` has only `30px` (2 lines). A normal sentence in `x.ch_local_note` wraps past 3–4 lines and overflows/clips below the `532×238` panel.
+   - **Fix:** Shorten `x.ch_local_note` to fit 2 lines, or narrow `.pl-add` (`width: 120px`) / shift `.pl-note` left to give it wider horizontal room.
+
+6. **`chamber.ts` — `setChamberPoll()` & `stopChamber()` [Performance / Timer leak]:**
+   - **Why:** `setChamberPoll()` calls `schedulePoll()` unconditionally, so mounting/unmounting `ChamberPanel.vue` starts a permanent 10 s `pollTimer` even when no heater MAC is configured or after `stopChamber()`. In addition, `stopChamber()` never clears `schedTimer` (15 s interval), leaking it permanently once started.
+   - **Fix:** Guard `schedulePoll()` with `if (!client) return`, and call `window.clearInterval(schedTimer); schedTimer = 0` inside `stopChamber()`.
+
+7. **`views/eng/ChamberPanel.vue` — `clock` 1 Hz interval & `<LPrinter3D :show="{ heater: true, walls: true }">` [Performance]:**
+   - **Why:** `clock` ticks `now.value` every 1 s even when no timer is active or the Timer tab is closed; when active, it triggers a full `ChamberPanel` re-render every second. Passing an inline object literal `:show="{ heater: true, walls: true }"` creates a new reference on every render (1 s timer ticks and 4 s MQTT polls), forcing unnecessary `<LPrinter3D>` SVG diffs on the Snapdragon 625.
+   - **Fix:** Hoist `const SHOW = { heater: true, walls: true }` to script scope, and only run `clock` while `sub === 'timer' && ch.timer` (ideally updating the countdown element via `ref` + `textContent` outside Vue reactivity).
+
+8. **`chamber.ts` — `cmd()` (`window.setTimeout(find, 700)`) [Performance / Logic]:**
+   - **Why:** Every `cmd()` schedules an independent `setTimeout(find, 700)` without debouncing or cancellation. `runSchedule()` invokes up to 5 commands synchronously, causing a burst of up to 10 redundant QoS-1 MQTT publishes and 5 state reparses, and timers can still fire after `stopChamber()`.
+   - **Fix:** Track a single `findTimer`, `clearTimeout(findTimer)` before scheduling, and clear it in `stopChamber()`.
+
+9. **`views/OpsView.vue` (`String(n).padStart(2, '0')`) & ES2019/2020 syntax in `chamber.ts`/`OpsView.vue` [Chrome 57]:**
+   - **Why:** `String.prototype.padStart` only landed in Chrome 57 (missing on stock Android 7.0/7.1 WebViews on Chrome 51–56), while `pad2` already exists in `systems.ts`. Furthermore, `?.`, `??` (Chrome 80+), and optional `catch {}` (Chrome 66+) will throw `SyntaxError` on Chrome 57 if Vite builds with its default `chrome87` target.
+   - **Fix:** Reuse `pad2` from `../systems` in `exportInfo()`, and ensure Vite transpiles JS down to Chrome 57 (`build.target` / `@vitejs/plugin-legacy`).
+
+10. **`views/OpsView.vue` — `NODES` (`short: 'LVL' | 'RES' | 'MTR'`) [i18n / Mixed language]:**
+    - **Why:** Hard-coded English abbreviations `'LVL'`, `'RES'`, `'MTR'` render inside the calibration SVG circles (`{{ n.short }}`) even in Chinese mode.
+    - **Fix:** Store `x.` i18n keys in `NODES` (e.g., `x.cal_level_short`) and render `{{ t(n.short) }}`.
+
+11. **`views/OpsView.vue` — `<span class="k">URL</span>` (chamber sub-panel) [i18n / Mixed language]:**
+    - **Why:** Hard-coded English `'URL'` label bypasses `vue-i18n`. (Also note `LANGS` hard-codes `'中文'`/`'ENGLISH'` simultaneously—acceptable only if autonyms are an intentional exception; otherwise localize via `x.` keys.)
+    - **Fix:** Replace `URL` with `{{ t('x.ch_url') }}`.
+
+12. **`views/eng/ChamberPanel.vue` — `keyMinutes()` (`unit: 'MIN'`) & `addPlan()` (`sub: 'HHMM'`, `message: 'HHMM'`) [i18n / Mixed language]:**
+    - **Why:** `'MIN'` and `'HHMM'` are hard-coded English strings displayed in the keypad header/unit and error toast in Chinese UI.
+    - **Fix:** Replace with i18n keys (`t('x.unit_min')`, `t('x.ch_plan_hhmm')`, `t('x.ch_plan_time_err')`).
+
+13. **`chamber.ts` — `publish()` (`throw new Error('heater link down')`) [i18n / Mixed language]:**
+    - **Why:** `ChamberPanel.vue` catches this error in `run(..., fail)` and passes `err.message` into `t('x.failed', { message: m })`, displaying raw English `'heater link down'` in Chinese UI.
+    - **Fix:** Throw a sentinel/code (or translate in `ChamberPanel.vue`'s `fail` handler using `t('x.ch_offline')`).
+
+14. **`views/eng/ChamberPanel.vue` — `:max="80"` / `max: 80` & `ch.temp.toFixed(1)` [Runtime / Logic]:**
+    - **Why:** `chamber.ts` explicitly supports Fahrenheit (`ch.unit === 'F'`), yet slider and keypad bounds are hard-coded to `0..80` (80 °F is only 26.7 °C, preventing usable heating setpoints in °F). Also, if `p[3]` is non-numeric, `ch.temp` is `NaN` and `ch.hasData ? ch.temp.toFixed(1) : '--'` displays `NaN°C`.
+    - **Fix:** Compute dynamic bounds from `ch.unit === 'F'` (e.g., `max = 176`) and guard temp display with `ch.hasData && Number.isFinite(ch.temp)`.
+
+15. **`views/OpsView.vue` — `saveChamber()` & `simulator/sinilink.mjs` — `startSinilink()` [Runtime / Leak]:**
+    - **Why:** In `OpsView.vue`, saving an empty MAC clears config and disconnects the heater, yet unconditionally shows `notice(t('x.linking'), 'c')`. In `sinilink.mjs`, the two `setInterval` loops are never stored/cleared and `ws` / `createWebSocketStream(ws)` lack `'error'` listeners, so an abrupt client disconnect can crash the Node simulator.
+    - **Fix:** In `saveChamber()`, show `t('x.linking')` only when `macOk.value` is true (otherwise `t('x.done')`). In `sinilink.mjs`, attach `.on('error', () => {})` to the WebSocket stream and expose a `close()` method that clears both intervals.

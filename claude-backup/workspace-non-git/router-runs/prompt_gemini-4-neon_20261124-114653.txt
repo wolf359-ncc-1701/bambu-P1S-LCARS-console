@@ -1,0 +1,59 @@
+1. **[Chrome 57] `views/HomeView.vue` — `<image :href="cut.url" ... />` (model cutaway)**
+   - **Why:** Unprefixed SVG2 `href` on `<image>` shipped in Chrome 68. On Chrome 57 WebView, both `<image>` elements render blank so the cut-out model thumbnail never appears.
+   - **Fix:** Bind `:xlink:href="cut.url"` (or both `:href` and `:xlink:href`).
+
+2. **[Runtime Bug] `thumbnail.ts` — `watch(() => \`${device.value?.task_id}|${device.value?.gcode_state}\`, ...)`**
+   - **Why:** As noted in the comment above it, LAN jobs often share `task_id === "0"` and are distinguished by `subtask_name`, yet `subtask_name` is omitted from the watch source. If `subtask_name` arrives after `gcode_state` changes (or changes between LAN prints), `load()` never re-fires—leaving the thumbnail missing or permanently showing the previous job's cover.
+   - **Fix:** Watch `` `${device.value?.task_id}|${device.value?.subtask_name}|${device.value?.gcode_state}` ``.
+
+3. **[Runtime Bug] `thumbnail.ts` — `hits.find(h => h.deviceId === client.connectOptions?.serial)?.cover`**
+   - **Why:** Cloud cover lookup matches only `deviceId`, ignoring `p.task_id`/`p.subtask_name`. Right after a print starts (before Bambu Cloud indexes the new task), this fetches the *previous* job's cover and caches it via `setCachedThumbnailUrl(key, value)` under the *new* task's key.
+   - **Fix:** Match `String(h.id) === String(p.task_id)` (or `h.title === p.subtask_name`), and throw/retry rather than caching an unmatched task's cover.
+
+4. **[Perf / Leak] `thumbnail.ts` — `download3mf` + `unzipSync` + `useTaskThumbnail` lifecycle**
+   - **Why:** Downloading a full `.3mf` (often 20–100 MB) into RAM and running synchronous `unzipSync` blocks the UI thread and risks OOM on a Snapdragon 625 / Android 7 WebView. Additionally, `useTaskThumbnail` neither closes/aborts in-flight FTPS connections on unmount (navigating away and back can open concurrent FTPS sessions, which P1S rejects) nor clears `url`/`loadedFor` when returning to `IDLE`/disconnected (retaining large base64 strings).
+   - **Fix:** Use async `unzip` (or abort/guard file size), track an `onScopeDispose` abort flag that closes `ftp` immediately on unmount, and reset `url.value = ''` / `loadedFor = ''` when `gcode_state` leaves active states.
+
+5. **[Runtime Bug] `views/HomeView.vue` — `Number(device.value?.ams?.tray_now ?? 255)` (in `modelColor`, `pods`, `feedLabel`)**
+   - **Why:** `tray_now` in Bambu payloads is a string and can be `""`. Since `??` does not catch `""`, `Number("" ?? 255)` evaluates to `0`, falsely marking AMS slot 1 active in `pods` and showing slot 1 in `feedLabel`/`modelColor`.
+   - **Fix:** Parse via a helper: `raw !== undefined && raw !== null && raw !== '' && !Number.isNaN(Number(raw)) ? Number(raw) : 255`.
+
+6. **[Runtime / Visual Bug] `components/LFdm.vue` — `<g ref="stack">` wraps `rowEls[0]` & `<g ref="nozzle">` has no initial transform**
+   - **Why:** The active bead (`k === 1` / `rowEls[0]`) is inside `<g ref="stack">`. On each new layer `drop = PITCH` translates `stack` up by `-12px`, making the newly extruded bead float inside the nozzle/heater block for 240 ms while the nozzle stays at `y = TOP`. Also `<g ref="nozzle">` starts at `x = 0` (`rect x="-14"`) clipped off the left edge until the first rAF tick (or permanently when `running` is `false`).
+   - **Fix:** Render the active bead outside `<g ref="stack">` (or pause `phase` while `drop > 0`), and initialize `<g ref="nozzle" :transform="\`translate(${X0} 0)\`">`.
+
+7. **[Layout Collision] `views/HomeView.vue` — `.diag` (`left: 216px; top: 0; width: 240px; height: 130px; padding: 4px 8px`)**
+   - **Why:** `.diag` holds `.diag-t` (~20px) + 7 `.diag-r` rows (`98px`) + `.diag-f` (~16px) = `~134px` inner height (`~142px` with padding) with no `overflow: hidden`, overflowing past `130px` and colliding with `.blk` #0 (`top: 136px`). Also its `width: 240px` (`x: 216..456`) leaves the right `76px` of `.task`/`.facts`/`.track` (`x: 216..532`) sticking out behind the black panel.
+   - **Fix:** Widen `.diag` to `316px`, add `overflow: hidden; box-sizing: border-box`, and tighten `.diag-r` `line-height`/padding (e.g. `12px`) so all 7 rows + header/footer fit within `130px`.
+
+8. **[Layout Collision] `views/HomeView.vue` — `.idle-codes` vs `.blocks` (`top: 136px`) and idle `.task-state` vs `.idle-lights`**
+   - **Why:** `.idle-codes` starts at `left: 216px; top: 88px` with 4 lines at `line-height: 13px` → bottom at `140px`, overlapping `.blk` #0 (`left: 216px; top: 136px`) by 4px. In idle mode `.task-state` (rendering `hint`) also has no line clamp; a 3-line hint reaches `y ≈ 81px` and collides with `.idle-lights` (`top: 74px`).
+   - **Fix:** Render 3 lines (or move `.idle-lights`/`.idle-codes` up to `top: 66px`/`80px`), and cap idle `.task-state` height/lines (`max-height: 32px; overflow: hidden`).
+
+9. **[Perf] `components/LFdm.vue` — `frame()` rAF loop & `if (props.heat) paintRows()`**
+   - **Why:** `raf = window.requestAnimationFrame(frame)` runs unconditionally before `if (!props.running) return`, spinning a 60 Hz callback forever while paused. When `props.heat` is true, `paintRows()` also calls `setAttribute('fill', ...)` on every bead rect 30×/sec even though `heatFill` only changes every ~1.8 s.
+   - **Fix:** Start/cancel rAF inside `watch(() => props.running, ...)` (like `HomeView`), and cache the last written fill per row so `setAttribute('fill', ...)` is only called on actual color transitions.
+
+10. **[Perf] `views/HomeView.vue` — `loop()` runs while `.zoom` covers `.msd`**
+    - **Why:** While `zoomOn` is true, the opaque `.zoom` panel covers the animated region of `.msd`, yet `HomeView`'s 30 fps SVG rAF loop keeps mutating 4 elements underneath at the same time `LFdm`'s 30 fps rAF runs—doubling SVG work on Snapdragon 625.
+    - **Fix:** Pause `HomeView`'s `loop` while `zoomOn.value` (or `document.hidden`) is true, and pass `:running="zoomOn"` to `<LFdm>`.
+
+11. **[Runtime Bug] `views/HomeView.vue` — `watch(running, ...)` does not reset SVG head/gantry/bead**
+    - **Why:** When `running` becomes `false` (pause, finish, or idle), `raf` is cancelled without resetting `head`, `gantry`, `feedTube`, or `bead`, leaving the nozzle/gantry stuck mid-bed in idle mode or decoupled from `formedTop` when paused/finished.
+    - **Fix:** When `!on`, reset `bead` width to `0` and position `head`/`gantry`/`feedTube` to the parked top position (when `!printing`) or to the current `formedTop` height (when paused/finished).
+
+12. **[Runtime Bug] `views/HomeView.vue` — `runDiag()` / `watch(() => ui.autoActive)` timer leak**
+    - **Why:** Neither `runDiag()` nor `watch(() => ui.autoActive, (on) => { if (!on) diag.value = false })` clears existing `diagSteps` timeouts. If autopilot toggles off and on within 9 s, stale timers mutate `diagShown` and prematurely close the new diagnostic panel.
+    - **Fix:** Add a `clearDiagSteps()` helper and invoke it at the start of `runDiag()`, when `ui.autoActive` turns `false`, and in `onBeforeUnmount`.
+
+13. **[i18n] `views/HomeView.vue` — `stageCode = \`STG ${...}\`` (and `hints.json` lookup)**
+    - **Why:** `"STG"` is hard-coded English rendered directly in `.task-state`, creating mixed-language UI in Chinese mode. (`hint` also selects `hints.json` via `locale.value.startsWith('zh')` rather than `vue-i18n` `x.` keys.)
+    - **Fix:** Replace `'STG'` with `t('x.stg')` (and migrate `hints` under `x.` keys or `tm('x.hints')`).
+
+14. **[Layout Collision] `views/HomeView.vue` — `.blk-n` / `.blk-f` vs `.blk-v` inside `.blk` (`width: 158px`)**
+    - **Why:** `.blk-v` (`right: 5px; max-width: 76px`) extends left to `x = 77px`, while `.blk-n` and `.blk-f` (`left: 10px; white-space: nowrap`) have no `max-width` or `overflow: hidden`, so any system name/function wider than `67px` overlaps the readout value.
+    - **Fix:** Add `max-width: 66px; overflow: hidden; text-overflow: ellipsis;` (or widen `.blk` / trim `max-width` on `.blk-v`) to `.blk-n` and `.blk-f`.
+
+15. **[Layout Collision] `components/LFdm.vue` + `views/HomeView.vue` — `<text :x="X0 + BW + 16">{{ layerLabel }}</text>`**
+    - **Why:** In `HomeView.vue` (`:w="184"`), `BW = 184 - 86 = 98`, putting `layerLabel` at `x = 128` with only `56px` to the SVG right edge (`184px`). At `11px` font, `${t('x.zoom_layer')} 0.20` (e.g. `"LAYER 0.20"`) clips at the right boundary.
+    - **Fix:** Reduce `BW` (e.g., `props.w - 96` or `text-anchor="end"` at `x = w - 4`) or pass a shorter label (`"0.20"`) so it fits inside `184px`.

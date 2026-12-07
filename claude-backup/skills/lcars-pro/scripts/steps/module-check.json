@@ -1,0 +1,9 @@
+[
+  { "wait": 1500, "shot": "boot" },
+  { "key": "Enter", "wait": 7000, "shot": "enter" },
+  { "wait": 3000, "shot": "settled" },
+  { "motion": "idle" },
+  { "key": "r", "wait": 2500, "shot": "alert" },
+  { "key": "r", "wait": 2000, "shot": "calm" },
+  { "eval": "document.querySelectorAll('[data-sys]').length", "as": "systemsBound" }
+]

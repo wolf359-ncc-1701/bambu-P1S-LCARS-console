@@ -1,0 +1,75 @@
+1. **[Chrome 57] `StoresView.vue` (`:stroke`/`:fill` on `<svg class="bank">` children) & `LBoot.vue` (`fill="var(--...)"` on `.boot-frame` `<path>`/`<rect>`):**
+   - **Why:** Chrome 57 (Chromium < 70) does not parse CSS `var()` inside SVG presentation attributes (`fill="var(--g3)"`, `:stroke="... 'var(--ft)'"`, `:fill="s.color"`/`s.ink`). Strokes drop to `none` and fills fall back to `#000`, making the entire boot frame, silo outlines/conduits, unloaded silos, and light text on dark silos invisible on black.
+   - **Fix:** Move all `var(--...)` colors to CSS classes or inline `:style="{ fill: ..., stroke: ... }"` bindings (CSS declarations support `var()` since Chrome 49).
+
+2. **[Runtime bug] `StoresView.vue` (`load()`):**
+   - **Snippet:** `client.request('print.ams_change_filament', { ams_id: 255, slot_id: 0, target: 0, ... })` and `{ ams_id: amsId, slot_id: slot, target: slot, ... }`
+   - **Why:** `target` is the global tray index (`254` for external spool, `amsId * 4 + slot` for AMS slots, matching `globalIndex` and `trayNow === 254`). Passing `target: 0` for `ext` loads AMS A slot 1; passing `target: slot` for AMS B/C/D (`amsId > 0`) loads the wrong AMS unit.
+   - **Fix:** Use `slot_id: 254, target: 254` for `ext` and `target: amsId * 4 + slot` for AMS slots.
+
+3. **[Runtime bug] `LcarsApp.vue` (`redAlert`) & `LRedAlert.vue` (`ack()`):**
+   - **Snippet:** `ui.ackedError !== device.value?.print_error` vs `ui.ackedError = device.value?.print_error ?? 0`
+   - **Why:** If `condition === 'red'` while `print_error` is `undefined`/`null`, `0 !== undefined` stays `true` even after `ack()` sets `ui.ackedError = 0`, making Red Alert undismissable. Conversely, if `condition === 'red'` from an HMS alert with `print_error === 0`, `0 !== 0` is `false` so Red Alert never opens.
+   - **Fix:** Normalize with `const err = device.value?.print_error ?? 0` and track an explicit `acked` boolean (reset when `condition` leaves `'red'` or `err`/HMS critical code changes) instead of comparing against `0`.
+
+4. **[Visual collision] `LRedAlert.vue` (`.ra-emb` SVG):**
+   - **Snippet:** `<rect x="-105" ... width="30" />`, `<rect x="75" ... width="30" />`, `<text x="0" y="1" class="ra-word" transform="scale(1.45 1)">`
+   - **Why:** The clear gap between the side red blocks is 150 SVG units (`-75..75`), and `viewBox` is `220` (`-110..110`). `24px Arial Black` + `letter-spacing: .06em` scaled `1.45x` renders `"RED ALERT"` at ~210–225 units wide, colliding with both red blocks and clipping the `viewBox`.
+   - **Fix:** Remove `scale(1.45 1)` (or reduce font-size to `~18px` / drop horizontal scale to `<= 1.0` so the text stays within `[-70, 70]`).
+
+5. **[Visual collision] `LcarsApp.vue` (header `.cond`, `.auto`, `.clock`):**
+   - **Snippet:** `.cond { left: 104px; min-width: 124px; }`, `.auto { left: 234px; }`, `.clock { left: 326px; }`
+   - **Why:** Only 6px separates `.cond`'s `min-width` (`228px`) from `.auto` (`234px`). A longer condition label (e.g. `"CONDITION YELLOW"`) plus `.pill-n` (`+22px`) expands `.cond` over `.auto`; likewise `.auto` has only 92px before `.clock`.
+   - **Fix:** Cap widths with `max-width` + ellipsis (or use a single flex row for `.cond`/`.auto`/`.clock` with fixed margins), and increase spacing between `.cond` and `.auto`.
+
+6. **[Visual collision] `StoresView.vue` (`.dry-on` inside `.env`):**
+   - **Snippet:** `.env { left: 326px; width: 92px; }` and `.dry-on { padding: 3px 6px; border-left: 4px solid var(--o4); font-size: 14px; display: flex; justify-content: space-between; }`
+   - **Why:** Inner width is only 76px (`92 - 4 - 12`). Placing `t('x.desiccation')` and `formatDryRemaining(dryLeft)` side-by-side in 14px text causes them to collide and overflow into `.act` (`left: 424px`, 6px away).
+   - **Fix:** Stack the label and time vertically (`display: block` / `flex-direction: column`) inside `.dry-on`.
+
+7. **[Visual collision / CSS bug] `StoresView.vue` (`.aux`, `.aux.feeding`, `.aux.sel`):**
+   - **Snippet:** `<div class="aux stg" :class="{ sel: selKey === 'ext', feeding: trayNow === 254 }">`, `.aux-l { top: 44px }`, `.aux-m { top: 66px }`, `.aux.feeding` before `.aux.sel`
+   - **Why:** (a) Inside the 60px-wide `.aux`, `.aux-l` lacks `white-space: nowrap; overflow: hidden`, so multi-word labels wrap onto `.aux-m` at `top: 66px` (and long `.aux-m` overflows right). (b) Putting `.feeding` on `.aux` blinks the entire card's text/swatch to `opacity: .12` every second, and `.aux.sel` (declared later) overrides `.aux.feeding`'s red border when selected.
+   - **Fix:** Add `right: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;` to `.aux-l`/`.aux-m`, and render the blinking red outline on a dedicated child overlay element instead of `.aux` itself.
+
+8. **[Visual collision] `LRedAlert.vue` (`.ra-info` vs `.ra-b1..b3`):**
+   - **Snippet:** `.ra-info { top: 172px; }`, `.ra-code { font-size: 18px; }`, `.ra-text { margin-top: 2px; line-height: 16px; max-height: 32px; }`, `.ra-b1..b3 { top: 226px; }`
+   - **Why:** With default `line-height` (~22–25px on `18px` `.ra-code`) plus a 2-line `.ra-text` (`32px`), `.ra-info` reaches `y ≈ 228–231px`, overlapping the top of the action buttons at `top: 226px`.
+   - **Fix:** Set explicit `.ra-code { line-height: 20px; }` and move `.ra-info` to `top: 168px` (or `.ra-b1..b3` to `top: 228px`).
+
+9. **[Runtime bug] `LBoot.vue` (`onMounted` font loading):**
+   - **Snippet:** `const ready = fonts?.load ? fonts.load('300 20px Antonio') : Promise.resolve()` / `Promise.race([ready, ...]).then(...)`
+   - **Why:** If `fonts.load()` rejects (missing/corrupt font), there is no `.catch()`, producing an unhandled promise rejection and leaving `fontsReady` stuck `false` (showing `x.boot_font` until the 3.2s hard timeout).
+   - **Fix:** Chain `.catch(() => {})` on `fonts.load(...)` before `Promise.race`.
+
+10. **[Performance / timer leak] `LBoot.vue` (`leave()` & `onBeforeUnmount`):**
+    - **Snippet:** `window.setTimeout(() => emit('done'), 300)` and `new Promise(r => window.setTimeout(r, 1200))`
+    - **Why:** Neither `setTimeout` is stored or cleared in `onBeforeUnmount`; if `LBoot` unmounts early, `emit('done')` fires on an unmounted component.
+    - **Fix:** Store both timeout IDs and `window.clearTimeout` them in `onBeforeUnmount`.
+
+11. **[Runtime bug] `LKeypad.vue` (preset highlight & `press()`):**
+    - **Snippet:** `:tone="Number(k.value) === p.value ? 'o3' : 'c1'"` and `else if (k.value.length < k.maxLen) k.value = k.value === '0' ? key : k.value + key`
+    - **Why:** When `k.value === ''`, `Number('')` is `0`, falsely highlighting any `0` preset (e.g. `"OFF 0"`) even though input is empty. Also, when `k.maxLen === 1` and `k.value === '0'`, `1 < 1` is `false`, blocking direct digit replacement until Delete is pressed.
+    - **Fix:** Guard with `k.value !== '' && Number(k.value) === p.value`, and check `else if (k.value === '0') k.value = key; else if (k.value.length < k.maxLen) k.value += key`.
+
+12. **[Runtime bug] `LRedAlert.vue` (`resume()`):**
+    - **Snippet:** `const resume = () => client.setResume()`
+    - **Why:** Unlike other commands, `setResume()` is not wrapped in `run(...)` or `.catch()`, causing silent unhandled promise rejections with no user feedback if the command fails.
+    - **Fix:** Wrap in `run(t('x.resume'), () => client.setResume(), m => t('x.failed', { message: m }))`.
+
+13. **[Performance] `LRedAlert.vue` (`pulseTimer`):**
+    - **Snippet:** `for (const el of bars.value) { const k = Number(el.dataset.k); ... }` (every 100ms)
+    - **Why:** Reads the Vue reactive `bars.value` ref and parses `el.dataset.k` from the DOM 36 times per tick (360 DOM attribute reads/sec on Snapdragon 625). Also `.7 + (sx - .7)` is redundant math equal to `sx`.
+    - **Fix:** In `onMounted`, build a plain non-reactive `const items = bars.value.map(el => ({ el, k: Number(el.dataset.k) }))` once and iterate `items` in the timer; simplify the Y scale to `Math.min(1, sx)`.
+
+14. **[Runtime / a11y bug] `LToggle.vue` (`disabled` prop):**
+    - **Snippet:** `defineProps<{ ..., disabled?: boolean }>()`
+    - **Why:** `disabled` only guards `press()`; the switch remains focusable (`tabindex="0"`), lacks `aria-disabled`, and keeps `cursor: pointer` + `:active` feedback.
+    - **Fix:** Bind `:aria-disabled="disabled"`, `:tabindex="disabled ? -1 : 0"`, and `:class="{ disabled }"` with dimmed/non-interactive styling.
+
+15. **[Visual clip] `StoresView.vue` (`.bank` SVG silo 0 feeding border):**
+    - **Snippet:** `<rect v-if="s.flow || s.pending" ... x="-1" y="23" width="56" height="124" stroke-width="3" />` inside `viewBox="0 0 316 200"`
+    - **Why:** For `i = 0` (`translate(0 0)`), the 3px stroke extends to `x = -2.5` and is clipped by the SVG viewport's left edge.
+    - **Fix:** Shift the silos right by `3px` (e.g. `translate(${i * 62 + 3} 0)`) or expand `viewBox` left by `3px`.
+
+- **Category (4) hard-coded user-visible English/Chinese text bypassing i18n:** None found (all visible strings go through `t('x.*')` or `drying_stop_confirm`; remaining literals are proper names, numbers, or unit symbols).

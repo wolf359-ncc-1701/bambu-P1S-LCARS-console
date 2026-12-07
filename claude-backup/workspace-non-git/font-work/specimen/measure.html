@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8">
+<style>
+@font-face{font-family:Antonio;src:url(antonio-latin.woff2) format('woff2');font-weight:100 700}
+@font-face{font-family:GSC;src:url(GSC-Medium.woff)}
+@font-face{font-family:GTC;src:url(GTC-Medium.woff)}
+@font-face{font-family:LSC;src:url(LSC.woff)}
+@font-face{font-family:LTC;src:url(LTC.woff)}
+</style>
+<body><pre id="o"></pre>
+<script>
+(async () => {
+  for (const f of ['Antonio','GSC','GTC','LSC','LTC']) await document.fonts.load(`100px ${f}`, '中H0')
+  const c = document.createElement('canvas').getContext('2d')
+  const out = {}
+  const m = (font, s) => { c.font = `600 1000px ${font}`; const t = c.measureText(s); return { top: Math.round(t.actualBoundingBoxAscent), bot: Math.round(t.actualBoundingBoxDescent), w: Math.round(t.width), fa: Math.round(t.fontBoundingBoxAscent), fd: Math.round(t.fontBoundingBoxDescent) } }
+  out.AntonioH = m('Antonio', 'H'); out.Antonio0 = m('Antonio', '0'); out.AntonioX = m('Antonio', 'x')
+  for (const f of ['GSC','GTC','LSC','LTC']) { out[f+'_中'] = m(f, '中'); out[f+'_喷'] = m(f, f.endsWith('TC') ? '噴' : '喷'); out[f+'_一'] = m(f, '一') }
+  document.getElementById('o').textContent = JSON.stringify(out)
+})()
+</script>

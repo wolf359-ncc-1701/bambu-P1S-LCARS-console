@@ -1,0 +1,133 @@
+### 1. High — Touch wake allows ghost `click` pass-through to underlying controls on Android WebView
+- **File:** `frontend/src/lcars/components/LStandby.vue`
+- **Code:**
+  ```html
+  <div class="sb" :style="{ width: `${stage.w}px` }" role="button" tabindex="0" :aria-label="t('x.sb_wake')" @pointerdown.prevent.stop="emit('wake')" @keydown.prevent="emit('wake')">
+  ```
+- **Why it is wrong:** Per the Pointer Events spec and Chromium/Android WebView behavior, `preventDefault()` on `pointerdown` only suppresses compatibility mouse events (`mousedown`, `mouseup`, `mousemove`); it does **not** cancel `touchstart`/`touchend` and does **not** suppress the `GestureTap` (`click`) event synthesized on finger lift. Because `emit('wake')` runs on `pointerdown`, the overlay unmounts in the microtask before `touchend`, so Chromium hit-tests `GestureTap` against the exposed UI underneath and dispatches `click` to it.
+- **Failure scenario:** The user taps anywhere on the black standby screen to wake the console; if their finger lands over an underlying button (e.g., Pause/Cancel print, heater toggle, or navigation button), `LStandby` unmounts on `pointerdown` and releasing the finger triggers a real `click` on that hidden button.
+- **Minimal fix:** Suppress the touch gesture at `touchstart` (which prevents `GestureTap`/`click` and compatibility mouse events) and handle mouse separately:
+  ```html
+  @touchstart.prevent.stop="emit('wake')" @mousedown.prevent.stop="emit('wake')"
+  ```
+  (Alternatively, wake on `@click.prevent.stop="emit('wake')"` so the overlay stays mounted until the `click` is consumed.)
+
+---
+
+### 2. Medium — Layer-duration sampling records idle/partial layers, leaks across jobs, and can produce `NaN`
+- **File:** `frontend/src/lcars/components/LStandby.vue`
+- **Code:**
+  ```ts
+  let layerAt = Date.now()
+  let lastLayer = -1
+  const durations: number[] = []
+  watch(() => device.value?.layer_num, (l) => {
+    if (l === undefined) return
+    const t1 = Date.now()
+    if (lastLayer >= 0 && l === lastLayer + 1) {
+      durations.push(t1 - layerAt)
+      if (durations.length > 6) durations.shift()
+    }
+    if (l !== lastLayer) layerAt = t1
+    lastLayer = l
+  }, { immediate: true })
+  const layerMs = () => {
+    if (durations.length) return [...durations].sort((a, b) => a - b)[Math.floor(durations.length / 2)]
+    const p = device.value
+    const left = Math.max(1, (p?.total_layer_num ?? 0) - (p?.layer_num ?? 0) + 1)
+    return Math.max(20000, ((p?.mc_remaining_time ?? 0) * 60000) / left)
+  }
+  ...
+  const k = Math.min(.98, Math.max(0, (Date.now() - layerAt) / layerMs()))
+  cur = Math.round(span[0] + k * (span[1] - span[0]))
+  ```
+- **Why it is wrong:**
+  1. **Idle/prep `0 -> 1` counted as a layer:** The watcher runs even when `!printing.value` and allows `lastLayer === 0`. Idle time plus heating/calibration (while `layer_num` stays `0`) is pushed as a full layer duration when layer `1` starts.
+  2. **Partial layer on mount and division by zero (`NaN`):** `{ immediate: true }` sets `layerAt` to mount time rather than when the current layer started, so the first `l -> l + 1` transition pushes only the remaining fragment with no floor. If `t1 === layerAt` (same-ms update or clock step), `durations` gets `0` (or negative); the `layer_num` watcher then immediately runs `refreshCode()` in the same ms, computing `(Date.now() - layerAt) / 0` = `NaN` -> `codeCur.value = NaN` and `readLines(ix, NaN, 6, 58)`.
+  3. **No reset on job change:** `durations` and `lastLayer` are never cleared when `jobKey` changes, so a new job inherits up to 6 layer durations from the previous job.
+- **Failure scenario:**
+  - Standby sits idle (`layer_num = 0`) for 2 hours, then a print is started remotely. When `layer_num` goes `0 -> 1`, `durations` records `> 7_200_000` ms and the G-code cursor stays stuck at the start of layer 1 for the entire layer.
+  - Standby mounts 1 s before layer 10 finishes on a 4-minute/layer print. Layer 11 gets `layerMs() = 1000`, pinning the cursor at 98% for the next 4 minutes (or `NaN` if `t1 === layerAt`).
+- **Minimal fix:** Reset `durations.length = 0`, `lastLayer = -1`, `layerStarted = false`, and `layerAt = Date.now()` in the `jobKey` watcher. In the `layer_num` watcher, ignore updates when `!printing.value`, only push `dt = t1 - layerAt` when `layerStarted && lastLayer >= 1 && l === lastLayer + 1 && dt >= 1000`, set `layerStarted = true` only after seeing a transition to `l >= 1`, and clamp `layerMs()` to at least `1000`.
+
+---
+
+### 3. Low — Off-by-one indexing of `mc_print_line_number`
+- **File:** `frontend/src/lcars/components/LStandby.vue`
+- **Code:**
+  ```ts
+  const ln = Number(p.mc_print_line_number)
+  let cur = -1
+  if (Number.isFinite(ln) && ln > 0 && ln < ix.lines) {
+    cur = ln
+    codeM0de.value = 'line'
+  }
+  ```
+  ```ts
+  if (codeM0de.value === 'line') return `${t('x.sb_gcode')} • ${t('x.sb_line')} ${codeCur.value + 1}`
+  ```
+  ```html
+  <span class="sb-ln num">{{ l.n + 1 }}</span>
+  ```
+- **Why it is wrong:** Bambu Lab's `mc_print_line_number` is 1-based (`0` when unavailable/idle, `1` for the first line, `ix.lines` for the final line), whereas `codeCur` and `l.n` are 0-based indices (rendered with `+ 1`). Storing `cur = ln` shifts the highlighted line and displayed header line number forward by 1, and `ln < ix.lines` rejects the final line of the file.
+- **Failure scenario:** Printer reports `mc_print_line_number: "100"`; standby sets `cur = 100`, displays `LINE 101` in the header, and highlights line 101 instead of line 100. On the last line (`ln === ix.lines`), it falls back to layer estimation.
+- **Minimal fix:**
+  ```ts
+  if (Number.isFinite(ln) && ln >= 1 && ln <= ix.lines) {
+    cur = ln - 1
+    codeM0de.value = 'line'
+  }
+  ```
+
+---
+
+### 4. Low — `jobKey` is truthy (`'|'`) when `task_id` and `subtask_name` are empty and omits `gcode_file`
+- **File:** `frontend/src/lcars/components/LStandby.vue`
+- **Code:**
+  ```ts
+  const jobKey = computed(() => {
+    const p = device.value
+    return p && printing.value ? `${p.task_id || ''}|${p.subtask_name || ''}` : ''
+  })
+  watch(jobKey, (k) => {
+    if (k) ensureGcode(k, device.value?.subtask_name, device.value?.gcode_file)
+  }, { immediate: true })
+  ```
+- **Why it is wrong:** When `printing.value` is true and both `task_id` and `subtask_name` are empty, `jobKey` evaluates to `'|'` (truthy), so `if (k)` still invokes `ensureGcode('|', ...)`. Because `gcode_file` is passed to `ensureGcode` but excluded from `jobKey`, a late-arriving `gcode_file` delta never re-triggers `ensureGcode`, and two consecutive unnamed/SD prints with different `gcode_file` values collide on the same key (`'|'`), causing `ix.key !== jobKey.value` to keep displaying the previous job's G-code.
+- **Failure scenario:** Two different SD-card `.gcode` prints with empty `task_id`/`subtask_name` run sequentially while standby is used (or `gcode_file` arrives in a separate MQTT delta after `gcode_state` becomes `PREPARE`/`RUNNING`). The first call passes `gcode_file = undefined` and never retries when `gcode_file` arrives; the second print reuses the first print's cached G-code index under key `'|'`.
+- **Minimal fix:**
+  ```ts
+  const jobKey = computed(() => {
+    const p = device.value
+    if (!p || !printing.value || (!p.task_id && !p.subtask_name && !p.gcode_file)) return ''
+    return `${p.task_id || ''}|${p.subtask_name || ''}|${p.gcode_file || ''}`
+  })
+  ```
+
+---
+
+### 5. Low — Stale clock, ETA, and heater liveness for up to 15 s after waking from screen sleep
+- **Files:** `frontend/src/lcars/plantModel.ts` and `frontend/src/lcars/components/LStandby.vue`
+- **Code:**
+  ```ts
+  // plantModel.ts
+  const tick = ref(Date.now())
+  let tickTimer = 0
+  onMounted(() => { tickTimer = window.setInterval(() => { if (!document.hidden) tick.value = Date.now() }, 15000) })
+  ```
+  ```ts
+  // LStandby.vue
+  const eta = computed(() => {
+    const d = new Date(tick.value + (device.value?.mc_remaining_time ?? 0) * 60000)
+    return `${two(d.getHours())}:${two(d.getMinutes())}`
+  })
+  ...
+  fast = window.setInterval(() => {
+    if (document.hidden) return
+    now.value = new Date()
+    refreshCode()
+  }, 2000)
+  ```
+- **Why it is wrong:** Both timers skip updates while `document.hidden` is true (screen off during idle sleep), and neither module listens for `visibilitychange` to refresh immediately when the screen turns back on.
+- **Failure scenario:** Screen sleeps at 14:00 (180 min remaining, ETA 17:00). At 16:00 (60 min remaining), the user waves at the proximity sensor to glance at the console: `clock` stays at `14:00` for up to 2 s, `eta` displays `15:00` (1 hour in the past, earlier than the 16:00 clock) for up to 15 s until `tickTimer` fires, and `heaterLive` keeps showing a pre-sleep temperature as live for up to 15 s if the chamber heater dropped offline while asleep.
+- **Minimal fix:** Register a `document` `visibilitychange` listener (removed in `onBeforeUnmount`) that sets `tick.value = Date.now()` in `plantModel.ts` and runs `now.value = new Date(); refreshCode()` in `LStandby.vue` whenever `!document.hidden` (and compute `eta` in `LStandby.vue` using `now.value.getTime()`).

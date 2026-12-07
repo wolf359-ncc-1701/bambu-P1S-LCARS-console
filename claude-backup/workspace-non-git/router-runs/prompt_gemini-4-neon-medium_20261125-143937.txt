@@ -1,0 +1,73 @@
+### a) Stock AOD vs. In-App Standby vs. DreamService
+1. **Stock AOD / Ambient Display:** **No.** On a non-rooted G7 (Android 9/10), LG's AOD and Android's Ambient Display are privileged SystemUI services with no API for third-party rendering or WebGL. Even on a custom ROM, you would have to modify SystemUI itself.
+2. **Best approach:** **In-app standby mode inside the same Activity/WebView** (dimming `WindowManager.LayoutParams.screenBrightness`, toggling `FLAG_KEEP_SCREEN_ON`).
+3. **In-app vs. DreamService (24/7 LCD):**
+   - **In-app (recommended):** Zero WebView/MQTT/WebGL teardown, instant transitions (<100 ms), full control over print-state wakes, and you can drop `KEEP_SCREEN_ON` so the backlight turns **fully off** when idle.
+   - **DreamService:** Spawns a separate window/WebView (extra RAM, separate MQTT or IPC bridge), awkward to coordinate with printer events, and still fights system screen-off timeouts.
+   - **LCD reality:** Black pixels do **not** turn off the backlight. Keeping the backlight on 24/7 wears the LEDs/diffuser regardless of dark UI. Use dim standby **while printing**, and **turn the screen completely off** after the post-print timeout.
+
+---
+
+### b) Concrete Standby Design Rules (LCD, Low Backlight)
+1. **Brightness levels:**
+   - Active (printing/interacting): `0.40–0.60f`.
+   - Standby (while printing): `0.03–0.08f` (dim room) or `0.08–0.12f` (lit room).
+   - Post-print idle (>10 min after finish/idle): **backlight OFF** (clear `KEEP_SCREEN_ON`, let screen sleep).
+2. **Lit area:** Doesn't save backlight wear on IPS, but a dark background with sparse high-contrast LCARS elements avoids room glare and reduces liquid-crystal polarization bias (less image retention).
+3. **Retention mitigation:** `±2 px` every 30 min is too small—thick borders still overlap themselves. Use **`±8 to ±16 px` drift every 15–30 min**. Turning the screen off between prints clears IPS retention completely.
+4. **WebGL / thermal budget:** Cap standby WebGL to **10–15 FPS** (or pause rotation when idle) and **stop camera decoding** in standby. Sustained GPU heat on a phone plugged in 24/7 accelerates battery swelling.
+5. **State transitions:**
+   - *Active → Standby:* 30–60 s without touch while printing (or manual toggle).
+   - *Standby → Active (camera):* Any touch, proximity wave, or printer error/pause alert.
+   - *Standby → Screen Off:* 10 min after print enters `FINISH` / `FAILED` / `IDLE`.
+   - *Screen Off → Active/Standby:* MQTT print start (`PREPARE`/`RUNNING` via `setTurnScreenOn(true)` or `ACQUIRE_CAUSES_WAKEUP`), proximity wave, or power/touch.
+6. **Info hierarchy (top to bottom):**
+   1. **Primary (readable at 2 m):** Progress `%`, remaining time (`-1h 24m`), state badge.
+   2. **Secondary:** Layer (`142 / 310`), nozzle & bed temps (`220/220° · 65/65°`).
+   3. **Centerpiece:** Low-FPS wireframe WebGL hologram.
+   4. **Tertiary:** 3–5 lines of monospace G-code around the current line.
+
+---
+
+### c) P1S G-Code Line Number & `.3mf` Indexing
+1. **MQTT field & reliability:** `print.mc_print_line_number` exists in `push_status` (sent as a string, e.g. `"12345"`). On P1S it updates every ~1–2 s (throttled), can jump hundreds of lines between pushes, and may be `"0"` or absent during prep/calibration or certain firmware states.
+2. **Cheap indexing for 5–50 MB `plate_N.gcode`:**
+   - **Never** `split('\n')` the whole file in JS (1.5M lines = 200–400 MB heap).
+   - **Sparse byte-offset index:** Stream the file once (in Java/NanoHTTPD or Node backend) and record the byte offset of every 1,000th newline in a `Uint32Array` (~6 KB for 1.5M lines). In the same pass, record byte offsets for each `; layer num/` (or `M73 L`) marker.
+   - **Lookup:** For line `N`, seek to `offsets[Math.floor(N / 1000)]`, read a small slice (~16–32 KB via HTTP `Range` or file seek), scan forward `N % 1000` newlines, and return `[N-2 .. N+2]`. Takes <2 ms and negligible RAM.
+3. **Fallback when `mc_print_line_number` is missing/`"0"`:** Jump to the current `layer_num` byte offset (from `; layer num/` or `M73 L` markers) and show the layer header + estimated progress within that layer, or display `SYNCING LAYER N` instead of fabricating exact toolpath lines.
+
+---
+
+### d) Camera Fan-Out & P1S Limits
+1. **Direct vs. fan-out:** Add a **single-upstream fan-out endpoint** (e.g., HTTP MJPEG or WS frame broadcaster) in the bridge/backend rather than per-client raw TLS tunnels.
+2. **P1S client limit:** The P1S ESP32-class MCU tolerates only **1–2 concurrent port-6000 clients** reliably (Bambu Studio and Handy also compete for those slots). Fan-out ensures all your viewers share **1** upstream connection, and lets the bridge **close the upstream socket** whenever 0 clients are viewing (e.g., kiosk in standby/screen-off).
+3. **Reconnect & stall detection:**
+   - **Stall watchdog:** If no valid frame arrives for **12–15 s**, forcefully close the TLS socket.
+   - **Backoff:** Exponential backoff `2s → 4s → 8s → 15s → 30s` cap (with jitter). Never tight-loop reconnect—it can wedge the P1S camera daemon.
+   - **Frame sanity:** Validate the 16-byte header payload length (`0 < len < 2 MB`) and JPEG markers (`FF D8` … `FF D9`); on desync, drop and reconnect.
+
+---
+
+### e) Proximity Sensor & Alternatives
+1. **Realistic range:** Phone IR proximity sensors are binary near/far at **3–5 cm**. It will not detect someone walking up at 1 m; treat it as a **hand-wave gesture** over the top bezel.
+2. **Avoiding false wakes:**
+   - Require a **wave signature:** `FAR → NEAR → FAR` within 100–1500 ms (prevents permanent-obstruction triggers and single-sample glitches).
+   - Add a **2–3 s cooldown** after waking.
+   - Hold a `PARTIAL_WAKE_LOCK` when screen is off (safe on 24/7 charger) so Android keeps delivering `TYPE_PROXIMITY` events.
+3. **Front camera motion detection & cost:**
+   - Low-res Y-plane differencing (e.g., 160×120 at 2–3 fps) gives 1–2 m range, **but** draws continuous ISP/CPU power (adds heat → battery wear), fails in the dark, and false-triggers on shadows or printer motion.
+   - **Better alternatives:** Stick to **proximity wave** (zero heat, works in darkness), optionally paired with **ambient light sensor (`TYPE_LIGHT`)** spike detection (wakes when room lights turn on), or a cheap external PIR/mmWave sensor over MQTT if true 1–2 m presence is required.
+
+---
+
+### f) Online Update with Bundled APK Fallback
+1. **Best pattern (Atomic Versioned Cache in NanoHTTPD):**
+   - Backend hosts `version.json` (`{ version, bundleUrl, sha256 }`) and a single `.zip` of the built `dist/`.
+   - NanoHTTPD polls `version.json` (or receives a WS nudge). On new version, it downloads the `.zip` to a staging folder (`filesDir/www/<version>/`), verifies `sha256`, and unzips completely.
+   - Atomically update a `current_version` pointer file, then tell the WebView to reload when idle.
+   - NanoHTTPD serves from **one** root: `filesDir/www/<current_version>/` if present and valid, otherwise falls back to **APK `assets/www/`**.
+2. **Pitfalls & fixes:**
+   - **Hashed chunk 404s (`ChunkLoadError`):** Never overwrite the active directory in-place. Keep versioned directories, send `Cache-Control: no-store` on `index.html` and `version.json`, and prune old versions only *after* the new version boots.
+   - **Partial/corrupt loads:** Never proxy individual files live from the remote host. Atomic zip + hash check prevents mixed old/new files if the host drops mid-download.
+   - **WebView cache & self-healing:** Call `webView.clearCache(true)` (and avoid Service Workers) before reloading. Require the SPA to call a JS bridge `confirmBoot()` within 10 s; if it doesn't, roll back the pointer to the previous good version or APK assets.
