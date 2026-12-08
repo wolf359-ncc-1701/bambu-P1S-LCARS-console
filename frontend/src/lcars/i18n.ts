@@ -51,7 +51,11 @@ const zh = {
 
   // chamber
   ch_heater: '仓温加热器', ch_now: '当前仓温', ch_heating: '加热中', ch_idle: '未加热', ch_stopped: '已停机',
-  ch_mode_auto: '自动', ch_mode_manual: '手动', ch_start_t: '开始加热', ch_stop_t: '停止加热',
+  ch_mode_hold: '恒温', ch_mode_auto: '自动', ch_mode_manual: '手动', ch_start_t: '开始加热', ch_stop_t: '停止加热',
+  ch_hold_t: '恒温目标', ch_hold_warm: '恒温升温', ch_hold_lock: '恒温锁定', ch_hold_trim: '脉冲控温', ch_hold_ptc: 'PTC 散热', ch_hold_cutoff: '过热保护',
+  ch_pid_duty: '等效功率', ch_ptc_guard: 'PTC 防积热', ch_hold_err: '偏差', ch_hold_note: '恒温算法由本屏执行，请保持本屏运行', ch_relay_on: '加热', ch_relay_off: '间歇',
+  ch_curve: '曲线', ch_plan_tab: '预约', ch_span: '波动', ch_min: '最低', ch_max: '最高', ch_avg_duty: '均功率', ch_sampling: '等待采样…', ch_bed_z: '热床 {b}° • Z {z}',
+  ch_win_5m: '5分', ch_win_15m: '15分', ch_win_1h: '1时', ch_win_3h: '3时',
   ch_run: '开始工作', ch_halt: '停止工作', ch_heat_on: '开始加热', ch_heat_off: '停止加热',
   ch_timer: '定时', ch_timer_start: '分钟后开始', ch_timer_stop: '分钟后停止', ch_timer_none: '无定时',
   ch_timer_set: '设定定时', ch_timer_cancel: '取消定时', ch_timer_left: '剩余',
@@ -181,7 +185,11 @@ const en: Messages = {
   view_top: 'TOP', view_front: 'FRONT',
 
   ch_heater: 'BAY HEATER', ch_now: 'BAY TEMPERATURE', ch_heating: 'HEATING', ch_idle: 'IDLE', ch_stopped: 'HALTED',
-  ch_mode_auto: 'AUTO', ch_mode_manual: 'MANUAL', ch_start_t: 'HEAT BELOW', ch_stop_t: 'STOP AT',
+  ch_mode_hold: 'HOLD', ch_mode_auto: 'AUTO', ch_mode_manual: 'MANUAL', ch_start_t: 'HEAT BELOW', ch_stop_t: 'STOP AT',
+  ch_hold_t: 'HOLD TARGET', ch_hold_warm: 'WARMING', ch_hold_lock: 'HOLD LOCK', ch_hold_trim: 'PULSING', ch_hold_ptc: 'PTC COOL', ch_hold_cutoff: 'PTC GUARD',
+  ch_pid_duty: 'DUTY', ch_ptc_guard: 'PTC GUARD', ch_hold_err: 'Δ', ch_hold_note: 'PID HOLD RUNS ON THIS SCREEN • KEEP IT ON', ch_relay_on: 'ON', ch_relay_off: 'PAUSE',
+  ch_curve: 'PLOT', ch_plan_tab: 'PLAN', ch_span: 'SPAN', ch_min: 'MIN', ch_max: 'MAX', ch_avg_duty: 'AVG', ch_sampling: 'SAMPLING…', ch_bed_z: 'BED {b}° • Z {z}',
+  ch_win_5m: '5M', ch_win_15m: '15M', ch_win_1h: '1H', ch_win_3h: '3H',
   ch_run: 'BRING ONLINE', ch_halt: 'TAKE OFFLINE', ch_heat_on: 'HEAT ON', ch_heat_off: 'HEAT OFF',
   ch_timer: 'TIMER', ch_timer_start: 'MIN • THEN START', ch_timer_stop: 'MIN • THEN STOP', ch_timer_none: 'NO TIMER',
   ch_timer_set: 'SET TIMER', ch_timer_cancel: 'CANCEL TIMER', ch_timer_left: 'LEFT',

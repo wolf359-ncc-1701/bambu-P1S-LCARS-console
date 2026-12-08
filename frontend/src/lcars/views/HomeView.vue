@@ -459,7 +459,7 @@ const slotCtx = (): SlotCtx => {
     pad: { temp: Number(p?.bed_temper ?? 0), target: Number(p?.bed_target_temper ?? 0) },
     feedChanging: feedChanging.value,
     chamberLinked: heaterLinked.value && heaterLive.value,
-    chamberHeating: heaterLive.value && chamber.relay,
+    chamberHeating: heaterLive.value && (chamber.relay || (chamber.hold.on && !chamber.stopped)),
     sensitive: SENSITIVE.test(material.value) || (!material.value && SENSITIVE.test(p?.subtask_name ?? '')),
     fansChangedAt: fansAt.value,
     alert: { core: s.core === 'alert', pad: s.pad === 'alert', feed: s.feed === 'alert', coolant: s.coolant === 'alert', chamber: false },

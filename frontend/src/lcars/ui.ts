@@ -1,6 +1,7 @@
 /* Shell services shared by every module: the header notice line, the confirm panel,
    the numeric keypad and the alert acknowledgement. All rendered once by the shell. */
 import { onBeforeUnmount, reactive, ref } from 'vue'
+import { defaultKeypadMaxLen, formatKeypadInit } from './keypad'
 import { play } from './sfx'
 
 type ConfirmState = {
@@ -25,6 +26,7 @@ type KeypadState = {
   max: number
   unit: string
   maxLen: number
+  decimals: number
   presets: KeypadPreset[]
   resolve?: (value: number | null) => void
 }
@@ -34,7 +36,7 @@ export const ui = reactive({
   noticeTone: 'c' as 'c' | 'o' | 'r',
   noticeSeq: 0,
   confirm: { show: false, title: '', body: '', ok: '', cancel: '', tone: 'o' } as ConfirmState,
-  keypad: { show: false, title: '', sub: '', value: '', fresh: false, min: 0, max: 300, unit: '°C', maxLen: 3, presets: [] } as KeypadState,
+  keypad: { show: false, title: '', sub: '', value: '', fresh: false, min: 0, max: 300, unit: '°C', maxLen: 3, decimals: 0, presets: [] } as KeypadState,
   ackedError: 0,
   // autopilot: set by the shell after two minutes without input
   autoActive: false,
@@ -67,20 +69,22 @@ export const closeConfirm = (ok: boolean) => {
   r?.(ok)
 }
 
-export const keypad = (opts: { title: string, sub: string, value?: number, min: number, max: number, unit?: string, maxLen?: number, presets?: KeypadPreset[] }) =>
+export const keypad = (opts: { title: string, sub: string, value?: number, min: number, max: number, unit?: string, maxLen?: number, decimals?: number, presets?: KeypadPreset[] }) =>
   new Promise<number | null>((resolve) => {
     ui.keypad.resolve?.(null)
+    const decimals = Math.max(0, Math.floor(opts.decimals ?? 0))
     Object.assign(ui.keypad, {
       show: true,
       title: opts.title,
       sub: opts.sub,
-      value: opts.value !== undefined ? String(Math.round(opts.value)) : '',
+      value: formatKeypadInit(opts.value, decimals),
       // the current value is shown, and the first key typed replaces it
       fresh: true,
       min: opts.min,
       max: opts.max,
       unit: opts.unit ?? '°C',
-      maxLen: opts.maxLen ?? 3,
+      maxLen: opts.maxLen ?? defaultKeypadMaxLen(opts.max, decimals),
+      decimals,
       presets: opts.presets ?? [],
       resolve,
     })
