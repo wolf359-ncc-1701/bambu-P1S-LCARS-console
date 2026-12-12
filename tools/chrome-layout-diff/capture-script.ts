@@ -87,7 +87,10 @@ var elementPath = function (element, root) {
   var current = element;
   while (current && current !== root) {
     var id = current.id ? '#' + current.id : '';
-    var classes = Array.prototype.slice.call(current.classList || []).slice(0, 3).map(function (name) {
+    var classes = Array.prototype.slice.call(current.classList || []).filter(function (name) {
+      // Brief press feedback isn't part of the identity of a layout element.
+      return name !== 'flk1' && name !== 'flk2';
+    }).slice(0, 3).map(function (name) {
       return '.' + name;
     }).join('');
     parts.unshift(current.tagName.toLowerCase() + id + classes + ':nth-of-type(' + elementIndex(current) + ')');
@@ -128,7 +131,12 @@ var textForHash = function (element) {
   });
   var node = walker.nextNode();
   while (node) {
-    parts.push(node.nodeValue || '');
+    var value = node.nodeValue || '';
+    // Compare the clock format and its geometry independently of capture time.
+    if (node.parentElement && node.parentElement.matches('.lcars > .clock')) {
+      value = value.replace(/^[0-9]{2}:[0-9]{2}:[0-9]{2}$/, 'HH:MM:SS');
+    }
+    parts.push(value);
     node = walker.nextNode();
   }
   return parts.join(' ');

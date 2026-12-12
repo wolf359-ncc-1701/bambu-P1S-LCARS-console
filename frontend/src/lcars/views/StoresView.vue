@@ -414,7 +414,8 @@ onBeforeUnmount(() => {
 /* everything right of the bank moves over by the extra width */
 .aux, .env, .act, .dry-b, .cfg-b { margin-left: var(--xw, 0px); }
 .bank3 { left: 0; top: 22px; }
-.cards { position: absolute; left: 0; top: 154px; height: 108px; display: flex; gap: 4px; }
+.cards { position: absolute; left: 0; top: 154px; height: 108px; display: flex; }
+.cards > .card + .card { margin-left: 4px; }
 .card { position: relative; flex: 1; height: 108px; background: var(--g1); border-radius: 0 0 0 14px; cursor: pointer; outline: none; }
 .card:active { opacity: .75; }
 .card.sel { background: #000; box-shadow: inset 0 0 0 2px var(--ft); }

@@ -54,7 +54,9 @@ const compareElement = (
     if (diff) differences.push(diff)
   }
 
-  for (const metric of boxMetrics) {
+  // SVG text has no CSS layout box. Chrome versions return either zero or
+  // the viewport size. Its rendered bounding rect is checked above on all versions.
+  for (const metric of expected.tag === 'text' || expected.tag === 'tspan' ? [] : boxMetrics) {
     const diff = compareNumber(
       expected.path,
       'box',

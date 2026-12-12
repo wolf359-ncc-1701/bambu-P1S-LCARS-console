@@ -4,6 +4,20 @@ import { browserTargetId, browserTargetImage, dockerHostAlias } from './config'
 import type { BrowserTarget, ChromeTargetId, DomSnapshot, Viewport } from './types'
 import { domCaptureScript } from './capture-script'
 
+// The document can be complete before a lazy view has mounted. Dismiss the
+// tappable startup card as a user would, and wait for the final fonts and layout.
+export const layoutReadyScript = `
+  if (document.readyState !== 'complete') return false;
+  var boot = document.querySelector('#app .boot');
+  if (boot) {
+    if (!boot.classList.contains('out')) boot.click();
+    return false;
+  }
+  return !!document.querySelector('#app main.content > *')
+    && (!document.fonts || document.fonts.status === 'loaded')
+    && Array.prototype.every.call(document.images, function (img) { return img.complete; });
+`
+
 type WebDriverSession = {
   id: string
   capabilities: Record<string, any>
@@ -228,11 +242,7 @@ const startDockerCdpCaptureSession = async (
         await cdpCommand(webSocketDebuggerUrl, 'Page.navigate', { url })
         let pageReady = false
         for (let i = 0; i < 80; i += 1) {
-          const ready = await cdpEvaluate<boolean>(webSocketDebuggerUrl, `
-            return document.readyState === 'complete'
-              && !!document.querySelector('#app')
-              && Array.prototype.every.call(document.images, function (img) { return img.complete; });
-          `)
+          const ready = await cdpEvaluate<boolean>(webSocketDebuggerUrl, layoutReadyScript)
           if (ready) {
             pageReady = true
             break
@@ -448,11 +458,7 @@ const command = async <T>(driver: ManagedDriver, sessionId: string, path: string
 
 const waitForStablePage = async (driver: ManagedDriver, session: WebDriverSession) => {
   for (let i = 0; i < 80; i += 1) {
-    const ready = await executeScript<boolean>(driver, session, `
-      return document.readyState === 'complete'
-        && !!document.querySelector('#app')
-        && Array.prototype.every.call(document.images, function (img) { return img.complete; });
-    `)
+    const ready = await executeScript<boolean>(driver, session, layoutReadyScript)
     if (ready) {
       await sleep(100)
       return
