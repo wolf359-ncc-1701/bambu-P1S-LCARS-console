@@ -2,6 +2,7 @@ name: Android Build
 
 on:
   push:
+    branches: [main]
     tags: ['*']
   workflow_dispatch:
 
@@ -10,10 +11,33 @@ permissions:
 
 jobs:
   apk:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Rebuild release V')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+      # Rebuild an already tagged release after a build-system fix. Only the
+      # build settings can come from the repair commit. Keep the tagged app and hash.
+      - name: Select tagged sources
+        env:
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_TYPE" != tag && "$GITHUB_EVENT_NAME" == push ]]; then
+            tag="${SUBJECT%%$'\n'*}"
+            tag="${tag#Rebuild release }"
+            [[ "$tag" =~ ^V[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            git fetch --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+            git checkout --detach "refs/tags/$tag"
+            git restore --source="$GITHUB_SHA" -- android/settings.gradle
+            echo "PUBLISH=true" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            echo "PUBLISH=true" >> "$GITHUB_ENV"
+          else
+            tag=manual
+          fi
+          echo "TAG_NAME=$tag" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$tag" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -41,9 +65,6 @@ jobs:
             echo "VARIANT=debug" >> "$GITHUB_ENV"
           fi
       - name: Assemble and verify Android
-        env:
-          TAG_NAME: ${{ github.ref_name }}
-          APP_VERSION_NAME: ${{ github.ref_name }}
         run: |
           cd android
           bash gradlew ":app:assemble${VARIANT^}" --no-daemon
@@ -65,15 +86,15 @@ jobs:
           path: dist/assets/*
           if-no-files-found: error
       - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          notes="docs/$GITHUB_REF_NAME.md"
+          notes="docs/$TAG_NAME.md"
           if [[ ! -f "$notes" ]]; then notes=/dev/null; fi
           cat "$notes" > "$RUNNER_TEMP/notes.md"
           if [[ "$VARIANT" == debug ]]; then
             echo >> "$RUNNER_TEMP/notes.md"
             echo 'Android 为独立预览包，使用本次 CI 的临时调试签名。仅供新装体验，不能覆盖 G7 原版，也不保证可覆盖以往预览版。' >> "$RUNNER_TEMP/notes.md"
           fi
-          gh release create "$GITHUB_REF_NAME" dist/assets/* --verify-tag --title "P1S LCARS Console $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG_NAME" dist/assets/* --verify-tag --title "P1S LCARS Console $TAG_NAME" --notes-file "$RUNNER_TEMP/notes.md"
