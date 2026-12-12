@@ -12,6 +12,8 @@
 
 从 [发布页](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest) 选择下列一种方式。新版本涉及仓温任务，请先阅读[升级说明](docs/V1.3.11.md)。
 
+旧版 WebView（Chrome 66 至 76）请使用补充包 lcars-server-V1.3.11-Chrome66.zip，配套的 web.zip 与 version.json 在压缩包内的 dist/web 目录中。
+
 - **Android**　文件名含 -preview 的 APK 为独立调试包，不能覆盖原应用。更新现有安装请使用相同包名、签名的 APK。保留原应用数据。
 - **Web 服务**　解压 lcars-server.zip，安装 Node.js 22 或更高版本，在解压目录运行 `node server.cjs`。Windows 可双击 start.cmd。浏览器打开 `http://主机地址:8889/`，建议横屏全屏使用。
 - **Docker**　使用下方命令或 `docker compose up -d`。Docker 映射端口为 8888。

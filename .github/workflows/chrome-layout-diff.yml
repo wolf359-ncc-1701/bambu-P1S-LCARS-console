@@ -49,3 +49,36 @@ jobs:
         run: |
           echo "::error::Layout diff detected regressions. See the uploaded artifact for details."
           exit 1
+
+  # Opt-in supplements for a published version. Never replace release binaries.
+  legacy-web:
+    needs: layout-diff
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Package legacy web for V')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Package the tested WebView compatibility build
+        env:
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          tag="${SUBJECT%%$'\n'*}"
+          export TAG_NAME="${tag#Package legacy web for }"
+          [[ "$TAG_NAME" =~ ^V[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "TAG_NAME=$TAG_NAME" >> "$GITHUB_ENV"
+          npm run build
+          node tools/package-server.mjs
+          cd dist/assets
+          mv lcars-server.zip "lcars-server-$TAG_NAME-Chrome66.zip"
+          sha256sum *-Chrome66.zip > SHA256SUMS-Chrome66.txt
+      - name: Attach supplementary package and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG_NAME" dist/assets/*-Chrome66.zip dist/assets/SHA256SUMS-Chrome66.txt

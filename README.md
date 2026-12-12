@@ -12,6 +12,8 @@ An always-on landscape console for the Bambu Lab P1S, based on [bambulab-p1scree
 
 Choose a [release asset](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest). After upgrading, re-enable automatic heater shutdown during the desired job. Older settings cannot identify a specific print.
 
+For older WebViews (Chrome 66–76), use the supplementary lcars-server-V1.3.11-Chrome66.zip package. It includes the matching web.zip and version.json in dist/web.
+
 - **Android** APKs ending in -preview use an independent package ID and a temporary debug signature. Use the same ID and signing key as your installed APK for an in-place update.
 - **Web** Extract lcars-server.zip. Use Node.js 22 or newer and run `node server.cjs` in the extracted folder, or open start.cmd on Windows. Visit `http://HOST:8889/` in landscape.
 - **Docker** Run the command below or use `docker compose up -d`. The container exposes port 8888.

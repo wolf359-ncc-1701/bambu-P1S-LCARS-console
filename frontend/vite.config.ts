@@ -74,6 +74,11 @@ export default defineConfig({
     vue(),
     withLegacy && legacy({
       modernPolyfills: [
+        // Chrome 66 already selects modules. Vite's lazy-route preloader uses allSettled.
+        'es.promise.all-settled',
+        'es.array.flat-map',
+        'es.symbol.match-all',
+        'es.string.match-all',
         'es.array.at',
         'es.typed-array.at',
         'es.global-this',
