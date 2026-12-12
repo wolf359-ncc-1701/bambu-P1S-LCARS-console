@@ -1,6 +1,6 @@
 services:
   p1screen:
-    image: ghcr.io/0x5e/bambulab-p1screen:latest
+    image: ghcr.io/wolf359-ncc-1701/bambu-p1s-lcars-console:latest
     container_name: bambulab-p1screen
     restart: unless-stopped
     ports:

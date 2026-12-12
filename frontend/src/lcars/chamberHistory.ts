@@ -24,9 +24,11 @@ export const HIST_WINDOWS: readonly { k: HistWindowKey, ms: number }[] = [
 ]
 
 export const MIN_SAMPLE_MS = 4000
-export const MAX_SAMPLES = 2400
+export const GAP_MS = 30_000
 export const MAX_AGE_MS = 3.5 * 60 * 60_000
-export const PERSIST_LIMIT = 360
+// Relay edges can arrive at twice the normal sampling rate.
+export const MAX_SAMPLES = Math.ceil(MAX_AGE_MS / 2000) + 1
+export const PERSIST_LIMIT = MAX_SAMPLES
 
 const r1 = (n: number) => (Number.isFinite(n) ? Math.round(n * 10) / 10 : NaN)
 const r2 = (n: number) => (Number.isFinite(n) ? Math.round(n * 100) / 100 : 0)
@@ -108,6 +110,7 @@ export type ChamberChartStats = {
 }
 
 export type ChamberChartData = {
+  raw: ChamberSample[]
   pts: ChamberSample[]
   rawCount: number
   tStart: number
@@ -133,7 +136,17 @@ export const buildChamberChart = (
   const tEnd = opts.now
   const tStart = opts.now - opts.windowMs
   const inWin = samples.filter(s => s.t >= tStart && s.t <= tEnd)
-  const pts = downsampleSamples(inWin, opts.maxPts ?? 110)
+  // Preserve both sides of gaps and target changes even when the temperature is flat.
+  const keep = new Set(downsampleSamples(inWin, opts.maxPts ?? 110))
+  for (let i = 1; i < inWin.length; i++) {
+    const a = inWin[i - 1], b = inWin[i]
+    if (b.t - a.t > GAP_MS || !Object.is(a.target, b.target) ||
+        Number.isFinite(a.ptc) !== Number.isFinite(b.ptc)) {
+      keep.add(a)
+      keep.add(b)
+    }
+  }
+  const pts = inWin.filter(s => keep.has(s))
 
   const xTicks = [0, 1 / 3, 2 / 3, 1].map((frac) => {
     const t = Math.round(tStart + frac * opts.windowMs)
@@ -141,19 +154,25 @@ export const buildChamberChart = (
   })
 
   if (!inWin.length) {
-    return { pts, rawCount: 0, tStart, tEnd, yMin: 20, yMax: 65, yTicks: [20, 35, 50, 65], xTicks, stats: null }
+    return { raw: inWin, pts, rawCount: 0, tStart, tEnd, yMin: 20, yMax: 65, yTicks: [20, 35, 50, 65], xTicks, stats: null }
   }
 
   let minTemp = Infinity
   let maxTemp = -Infinity
-  let dutySum = 0
+  let dutySum = 0, observed = 0
+  let prev: ChamberSample | undefined
   let loVal = Infinity
   let hiVal = -Infinity
 
   for (const s of inWin) {
     if (s.temp < minTemp) minTemp = s.temp
     if (s.temp > maxTemp) maxTemp = s.temp
-    dutySum += s.duty
+    if (prev && s.t - prev.t <= GAP_MS) {
+      const ms = s.t - prev.t
+      dutySum += prev.duty * ms
+      observed += ms
+    }
+    prev = s
     loVal = Math.min(loVal, s.temp)
     hiVal = Math.max(hiVal, s.temp)
     if (Number.isFinite(s.target)) {
@@ -185,6 +204,7 @@ export const buildChamberChart = (
 
   const span = Number((maxTemp - minTemp).toFixed(1))
   return {
+    raw: inWin,
     pts,
     rawCount: inWin.length,
     tStart,
@@ -198,7 +218,7 @@ export const buildChamberChart = (
       max: Number(maxTemp.toFixed(1)),
       span,
       halfSpan: Number((span / 2).toFixed(1)),
-      dutyAvg: Math.round((dutySum / inWin.length) * 100),
+      dutyAvg: Math.round(((observed ? dutySum / observed : inWin[0].duty)) * 100),
       count: inWin.length,
     },
   }
@@ -245,7 +265,7 @@ export const deserializeHistory = (raw: string | null | undefined, now = Date.no
         relay: Number(row[5]) === 1 ? 1 : 0,
         duty: Math.max(0, Math.min(1, r2(Number(row[6]) || 0))),
         bed: r1(orNaN(row[7])),
-        bedZ: Math.max(0, Math.round(Number(row[8]) || 40)),
+        bedZ: Math.max(0, Math.round(Number.isFinite(row[8]) ? Number(row[8]) : 40)),
         guard: row[9] === 2 ? 2 : row[9] === 1 ? 1 : 0,
       })
     }

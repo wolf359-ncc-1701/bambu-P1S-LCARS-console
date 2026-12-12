@@ -40,7 +40,7 @@
         <div class="pill body-t" :class="pillClass">{{ stateText }}</div>
       </div>
       <div class="modes stg" data-o="2">
-        <LBtn class="md m0" :label="t('x.ch_mode_hold')" tone="g2" shape="pl" slop="4 0 2 0" :active="mode === 'hold'" :disabled="!live" @press="enterHold" />
+        <LBtn class="md m0" :label="t('x.ch_mode_hold')" tone="g2" shape="pl" slop="4 0 2 0" :active="mode === 'hold'" :disabled="!live || ch.unit !== 'C' || ch.afterPrint && ch.stopStatus === 'pending'" @press="enterHold" />
         <LBtn class="md m1" :label="t('x.ch_mode_auto')" tone="g2" slop="4 0 2 0" :active="mode === 'auto'" :disabled="!live" @press="setMode(true)" />
         <LBtn class="md m2" :label="t('x.ch_mode_manual')" tone="g2" shape="pr" slop="4 0 2 0" :active="mode === 'manual'" :disabled="!live" @press="setMode(false)" />
         <LBtn class="work" :label="ch.stopped ? t('x.ch_run') : t('x.ch_halt')" :tone="ch.stopped ? 'c3' : 'r'" shape="pr" dot :disabled="!live" @press="toggleWork" />
@@ -77,7 +77,7 @@
                 <span v-for="i in 20" :key="i" class="pid-t" :class="dutyTickClass(i - 1)" :style="{ left: `${(i - 1) * 15}px` }"></span>
               </div>
             </div>
-            <LBtn class="guard body-t" :label="t('x.ch_ptc_guard')" :tone="ch.hold.ptcGuard ? 'c3' : 'g2'" shape="pl" slop="2 0 2 0" :dot="ch.hold.ptcGuard" :active="ch.hold.ptcGuard" @press="togglePtcGuard" />
+            <LBtn class="guard body-t" :disabled="!live" :label="t('x.ch_ptc_guard')" :tone="ch.hold.ptcGuard ? 'c3' : 'g2'" shape="pl" slop="2 0 2 0" :dot="ch.hold.ptcGuard" :active="ch.hold.ptcGuard" @press="togglePtcGuard" />
             <div class="hold-stat body-t">{{ t('x.ch_hold_err') }} <span class="num">{{ errText }}</span> • <span :class="ch.relay ? 'c-o4' : 'c-g5'">{{ t(ch.relay ? 'x.ch_relay_on' : 'x.ch_relay_off') }}</span></div>
             <div class="note body-t">{{ t('x.ch_hold_note') }}</div>
           </template>
@@ -102,7 +102,7 @@
           <div v-if="ch.timer" class="tm-on">
             <span class="num c-o5 tm-left">{{ timerLeft }}</span>
             <span class="tm-k">{{ ch.timer.kind === 'start' ? t('x.ch_heat_on') : t('x.ch_heat_off') }}</span>
-            <LBtn class="tm-x" :label="t('x.ch_timer_cancel')" tone="r" shape="pr" @press="clearChamberTimer()" />
+            <LBtn class="tm-x" :disabled="demo.on" :label="t('x.ch_timer_cancel')" tone="r" shape="pr" @press="clearChamberTimer()" />
           </div>
           <template v-else>
             <LBtn class="tk k1" :label="t('x.ch_heat_on')" tone="g2" shape="pl" :active="tkind === 'start'" @press="tkind = 'start'" />
@@ -111,7 +111,7 @@
             <LBtn class="tmin tkey" :label="t('x.keypad')" tone="o4" shape="pp" @press="keyMinutes" />
             <LBtn class="tset" :label="`${tmin} ${t(tkind === 'start' ? 'x.ch_timer_start' : 'x.ch_timer_stop')}`" tone="o3" shape="pr" dot :disabled="!live" @press="setTimer" />
           </template>
-          <LBtn class="after" :label="t('x.ch_after_print')" :tone="ch.afterPrint ? 'o3' : 'g2'" shape="pr" :dot="ch.afterPrint" :active="ch.afterPrint" @press="toggleAfter" />
+          <LBtn class="after" :disabled="demo.on || (!active && !ch.afterPrint)" :label="t(ch.stopStatus === 'pending' ? 'x.ch_after_wait' : 'x.ch_after_print')" :tone="ch.afterPrint ? 'o3' : 'g2'" shape="pr" :dot="ch.afterPrint" :active="ch.afterPrint" @press="toggleAfter" />
           <div class="note body-t">{{ t('x.ch_local_note') }}</div>
         </template>
 
@@ -125,7 +125,7 @@
             <LBtn class="pl-o" :label="e.on ? t('x.on') : t('x.off')" :tone="e.on ? 'c3' : 'g2'" shape="pp" @press="editPlan(e.id, { on: !e.on })" />
             <LBtn class="pl-x ctr" label="×" tone="r" shape="pr" @press="delPlan(e.id)" />
           </div>
-          <LBtn class="pl-add" :label="t('x.ch_plan_add')" tone="o3" shape="pr" dot :disabled="ch.plan.length >= 3" @press="addPlan" />
+          <LBtn class="pl-add" :label="t('x.ch_plan_add')" tone="o3" shape="pr" dot :disabled="demo.on || ch.plan.length >= 3" @press="addPlan" />
           <div class="note pl-note body-t">{{ t('x.ch_local_note') }}</div>
         </template>
       </div>
@@ -143,6 +143,7 @@ import {
   setChamberStart, setChamberStop, setChamberTimer, setChamberWork,
 } from '../../chamber'
 import { anchors, useCamera } from '../../plant3d'
+import { demo } from '../../demo'
 import { stage } from '../../stage'
 import { pad2, usePlant } from '../../systems'
 import { confirmPanel, keypad, notice, run } from '../../ui'
@@ -155,7 +156,7 @@ import LSlider from '../../components/LSlider.vue'
 
 const { t } = useI18n()
 const router = useRouter()
-const { systems } = usePlant()
+const { systems, active } = usePlant()
 const holo = ref(holoSupported())
 // the hologram is turned or zoomed by hand: the leaders drawn with the page camera step aside
 const hand = ref(false)
@@ -170,7 +171,7 @@ const ok = computed(() => {
   void now.value // re-check staleness every tick
   return chamberLive()
 })
-const live = computed(() => ch.link === 'connected' && ok.value)
+const live = computed(() => !demo.on && ch.link === 'connected' && ok.value)
 const mode = computed<'hold' | 'auto' | 'manual'>(() => (ch.hold.on ? 'hold' : ch.auto ? 'auto' : 'manual'))
 const heaterSys = computed(() => {
   if (!ok.value) return 'off'
@@ -194,6 +195,10 @@ const pillClass = computed(() => {
   return ch.relay ? 'pl-caution' : 'pl-nominal'
 })
 const stateText = computed(() => {
+  if (demo.on) return t('x.ch_read_only')
+  if (ch.stopStatus === 'failed') return t('x.ch_after_failed')
+  if (ch.stopStatus === 'pending') return t('x.ch_after_wait')
+  if (ch.unit !== 'C') return t('x.ch_unit_c')
   if (!configured.value) return t('x.ch_unset')
   if (!ok.value) return t('x.ch_offline')
   if (ch.stopped) return t('x.ch_stopped')
@@ -307,11 +312,13 @@ const setTimer = () => {
 const toggleAfter = () => {
   const on = !ch.afterPrint
   setChamberAfterPrint(on)
+  if (on !== ch.afterPrint) return notice(t('x.link_mute'), 'r')
   notice(on ? t('x.ch_after_print') : `${t('x.ch_after_print')} • ${t('x.off')}`, on ? 'o' : 'c')
 }
 
 /* ---- schedule ---- */
 const addPlan = async () => {
+  if (demo.on) return
   const hm = await keypad({ title: t('x.ch_plan_at'), sub: t('x.ch_hhmm'), value: 730, min: 0, max: 2359, unit: '', maxLen: 4 })
   if (hm === null) return
   const hh = Math.floor(hm / 100), mm = hm % 100

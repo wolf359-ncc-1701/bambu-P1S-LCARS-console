@@ -9,23 +9,39 @@ import { GcodeState, type DevicePrint } from '@bambulab-p1screen/printer-api'
 export const END_HOLD_MS = 5 * 60000
 export const END_CAP_MS = 20 * 60000
 
-const ENDED = [GcodeState.Finish, GcodeState.Failed]
-const ACTIVE = [GcodeState.Running, GcodeState.Pause, GcodeState.Prepare, GcodeState.Slicing]
+export const ENDED = [GcodeState.Finish, GcodeState.Failed]
+export const ACTIVE = [GcodeState.Running, GcodeState.Pause, GcodeState.Prepare, GcodeState.Slicing]
 
 export const jobKey = (p: DevicePrint) => `${p.task_id ?? ''}|${p.subtask_id ?? ''}|${p.subtask_name ?? ''}`
 
 export const filamentBack = (p: DevicePrint) => {
   const n = String((p as any).ams?.tray_now ?? '')
-  return n === '' || n === '255' || n === '254'
+  return !p.ams || n === '255' || n === '254'
 }
 
 export class JobEnd {
+  private pendingKey = ''
   private finishAt: number | null = null
   private backAt: number | null = null
-  constructor(public cleared = '') {}
+  constructor(public cleared = '', saved = '') {
+    if (!saved) return
+    try {
+      const { key, finish, back } = JSON.parse(saved)
+      if (typeof key !== 'string' || !Number.isFinite(finish) || finish < 0 ||
+          (back !== null && (!Number.isFinite(back) || back < finish))) return
+      this.pendingKey = key
+      this.finishAt = finish
+      this.backAt = back
+    } catch { /* no recoverable timer */ }
+  }
+
+  snapshot() {
+    if (this.finishAt === null || this.cleared === this.pendingKey) return ''
+    return JSON.stringify({ key: this.pendingKey, finish: this.finishAt, back: this.backAt })
+  }
 
   /* hide: the job is over and leaves the screen; wake: when to look again (0 = on next report) */
-  step(p: DevicePrint | undefined, now: number): { hide: boolean, wake: number } {
+  step(p: DevicePrint | undefined, now: number, serial = ''): { hide: boolean, wake: number } {
     if (!p) return { hide: false, wake: 0 }
     const s = p.gcode_state
     if (ACTIVE.includes(s)) {
@@ -34,11 +50,15 @@ export class JobEnd {
       return { hide: false, wake: 0 }
     }
     if (!ENDED.includes(s)) return { hide: false, wake: 0 } // idle, or the link is down
-    const key = jobKey(p)
+    const key = (serial ? serial + ':' : '') + jobKey(p)
+    if (key !== this.pendingKey) {
+      this.pendingKey = key
+      this.finishAt = this.backAt = null
+    }
     if (this.cleared === key) return { hide: true, wake: 0 }
     if (this.finishAt === null) this.finishAt = now
     if (this.backAt === null && filamentBack(p)) this.backAt = now
-    const due = this.backAt !== null ? this.backAt + END_HOLD_MS : this.finishAt + END_CAP_MS
+    const due = this.backAt !== null ? Math.min(this.backAt + END_HOLD_MS, this.finishAt + END_CAP_MS) : this.finishAt + END_CAP_MS
     if (now >= due) {
       this.cleared = key
       return { hide: true, wake: 0 }

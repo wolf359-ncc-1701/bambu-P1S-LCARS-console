@@ -1,74 +1,35 @@
-# bambulab-p1screen
+# Bambu P1S LCARS Console
 
-[English](./README.md) | [简体中文](./README.zh.md)
+[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.11](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.11) · [MIT](./LICENSE)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![Vue](https://img.shields.io/badge/Vue-3.5.12-42b883?logo=vuedotjs&logoColor=white)](https://vuejs.org/)
-[![Vite](https://img.shields.io/badge/Vite-5.4.11-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
-[![GHCR](https://img.shields.io/badge/GHCR-ghcr.io%2F0x5e%2Fbambulab--p1screen-2496ED?logo=docker&logoColor=white)](https://github.com/0x5e/bambulab-p1screen/pkgs/container/bambulab-p1screen)
-[![Build](https://github.com/0x5e/bambulab-p1screen/actions/workflows/npm-build.yml/badge.svg)](https://github.com/0x5e/bambulab-p1screen/actions/workflows/npm-build.yml)
+面向横屏常驻设备的 P1S 控制台，基于 [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen)。主页显示打印进度、设备线框和摄像头。打印控制、AMS、文件及设置分列在左侧。点击顶部状态可查看告警记录。
 
-拓竹 P1 系列控制屏软件。
+![模拟打印主页](./screenshot/lcars-zh-home.png)
+![模拟仓温曲线](./screenshot/lcars-zh-curve.png)
+![模拟缺料告警](./screenshot/lcars-zh-alert.png)
 
-## 预览图
-<img src="./screenshot/home-idle.png" alt="主页（空闲）" width="50%" />
-<img src="./screenshot/home.png" alt="主页" width="50%" />
-<img src="./screenshot/home-warning.png" alt="主页（警告）" width="50%" />
-<img src="./screenshot/control.png" alt="控制页" width="50%" />
-<img src="./screenshot/printspeed.png" alt="打印速度" width="50%" />
-<img src="./screenshot/motion.png" alt="运动" width="50%" />
-<img src="./screenshot/nozzle.png" alt="喷嘴和挤出机" width="50%" />
-<img src="./screenshot/heatbed.png" alt="热床" width="50%" />
-<img src="./screenshot/filament.png" alt="耗材页" width="50%" />
-<img src="./screenshot/filament-edit.png" alt="耗材编辑页" width="50%" />
-<img src="./screenshot/setting.png" alt="设置页" width="50%" />
-<img src="./screenshot/message.png" alt="消息页" width="50%" />
+## 安装
 
-## 系统要求
-- 分辨率：>= 568x320（iPhone 5 尺寸）
-- 浏览器/系统版本：Chrome >= 57，iOS >= 10.3
-- 局域网控制：P1S固件版本 <= 01.08.01.00，或开启“仅局域网”和“开发者模式”开关
+从 [发布页](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest) 选择下列一种方式。新版本涉及仓温任务，请先阅读[升级说明](docs/V1.3.11.md)。
 
-## 使用步骤
-### Android 版
-[下载地址](https://github.com/0x5e/bambulab-p1screen/releases)
+- **Android**　文件名含 -preview 的 APK 为独立调试包，不能覆盖原应用。更新现有安装请使用相同包名、签名的 APK。保留原应用数据。
+- **Web 服务**　解压 lcars-server.zip，安装 Node.js 22 或更高版本，在解压目录运行 `node server.cjs`。Windows 可双击 start.cmd。浏览器打开 `http://主机地址:8889/`，建议横屏全屏使用。
+- **Docker**　使用下方命令或 `docker compose up -d`。Docker 映射端口为 8888。
 
-### Web 版
-#### 1. 部署后端服务
-在打印机局域网内任意设备部署（主要负责 MQTT 转发）：
+```sh
+docker run -d -p 8888:8888 ghcr.io/wolf359-ncc-1701/bambu-p1s-lcars-console:latest
+```
 
-##### 方式 1：npm
+服务只部署在可信局域网。打印机控制取决于固件及局域网设置，文件和相机需要可用的本地连接。仓温功能需要独立温控器。恒温与定时在当前页面执行，只在一台设备启用并保持运行。
 
-```bash
-npm install
+## 从源码构建
+
+```sh
+npm ci
+npm test
 npm run build
-npm run start
+node dist/server/index.js
 ```
-
-##### 方式 2：Docker
-
-```bash
-docker run -d ghcr.io/0x5e/bambulab-p1screen:latest
-```
-
-##### 方式 3：Docker Compose
-使用仓库内的 [docker-compose.yml](./docker-compose.yml)：
-
-```bash
-docker compose up -d
-```
-
-#### 2. 移动端添加浏览器桌面书签
-访问地址：
-
-`http://后端服务地址:端口/`
-
-默认端口：`8888`
-
-- iOS：Safari -> 共享 -> 添加到主屏幕 -> 选中“作为网页 App 打开”
-- Android：可使用 [web-to-app](https://github.com/shiahonb777/web-to-app/) 添加桌面快捷方式（选择全屏启动）
-
-只要有办法让网页全屏运行即可，其他方案欢迎共同探索。
 
 ## 常驻屏运维
 摄像头取景、待机画面、背光、网页在线更新、报错落盘和无线调试见 [docs/kiosk.zh.md](docs/kiosk.zh.md)。
@@ -76,13 +37,6 @@ docker compose up -d
 ## 硬件部分
 - [P1S 屏幕改装 - 红米2直供电版](https://makerworld.com.cn/zh/models/2134336)
 - [P1S 屏幕改装 - iPhone7/Plus版](https://makerworld.com.cn/zh/models/1945893)
-
-## TODOs
-- 首页
-  - 文件列表
-- 其他
-  - 全局弹窗（打印成功 / 失败 / 警告）
-  - AMS 2 / AMS HT 适配
 
 ## 参考内容
 - [P1 系列屏幕操作指南](https://wiki.bambulab.com/en/p1/manual/screen-operation)

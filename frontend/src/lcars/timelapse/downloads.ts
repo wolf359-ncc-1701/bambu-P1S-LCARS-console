@@ -7,9 +7,12 @@ import { reactive } from 'vue'
 import type { FTPSClient } from '@bambulab-p1screen/printer-api'
 import { openFtp } from '../thumbnail'
 import { AviScanner, timeOfName } from './avi'
-import { CHUNK, putChunk, putMeta, removeLocal, storageLeft, type LocalRec } from './store'
+import { getCurrentDevice } from '../../utils/device'
+import { CHUNK, mediaKey, getLocal, cleanIncomplete, putChunk, putMeta, removeLocal, storageLeft, type LocalRec } from './store'
 
 export type RemoteRec = { name: string, size: number, mtime: number }
+type Transfer = RemoteRec & { source: string, key: string }
+export const mediaSource = () => getCurrentDevice()?.serial ?? ''
 export const TL_DIR = '/timelapse/'
 
 export const tlDownload = reactive({
@@ -17,7 +20,7 @@ export const tlDownload = reactive({
   size: 0,
   got: 0,
   rate: 0, // bytes per second, smoothed
-  queue: [] as RemoteRec[],
+  queue: [] as Transfer[],
   error: '' as string, // the last failure, with the file it was for
   errorName: '',
   saved: 0, // bumps when a recording lands, for lists to reload
@@ -25,12 +28,22 @@ export const tlDownload = reactive({
 
 let ftp: FTPSClient | null = null
 let cancelled = false
+let started = false
+
+export const resetTransfers = () => {
+  tlDownload.queue.length = 0
+  if (tlDownload.name) cancelDownload(tlDownload.name)
+  tlDownload.errorName = tlDownload.error = ''
+}
+if (typeof indexedDB !== 'undefined') void cleanIncomplete().catch(() => {})
 
 export const isQueued = (name: string) => tlDownload.queue.some(r => r.name === name)
 
 export const queueDownload = (rec: RemoteRec) => {
   if (tlDownload.name === rec.name || isQueued(rec.name)) return
-  tlDownload.queue.push(rec)
+  const source = mediaSource()
+  if (!source) return
+  tlDownload.queue.push({ ...rec, source, key: mediaKey(source, rec.name) })
   if (!tlDownload.name) void runNext()
 }
 
@@ -47,13 +60,14 @@ const runNext = async () => {
   const rec = tlDownload.queue.shift()
   if (!rec) return
   cancelled = false
+  started = false
   Object.assign(tlDownload, { name: rec.name, size: rec.size, got: 0, rate: 0 })
   if (tlDownload.errorName === rec.name) Object.assign(tlDownload, { error: '', errorName: '' })
   try {
     await download(rec)
     tlDownload.saved++
   } catch (e: any) {
-    await removeLocal(rec.name).catch(() => {})
+    if (started) await removeLocal(rec.key).catch(() => {})
     if (!cancelled) Object.assign(tlDownload, { error: e?.message ?? String(e), errorName: rec.name })
   } finally {
     ftp?.close()
@@ -63,12 +77,18 @@ const runNext = async () => {
   }
 }
 
-const download = async (rec: RemoteRec) => {
+const download = async (rec: Transfer) => {
+  const valid = () => !cancelled && rec.source === mediaSource()
+  if (!valid()) throw new Error('cancelled')
   const left = await storageLeft()
   if (left !== null && left < rec.size * 1.2) throw new Error('storage full')
-  await removeLocal(rec.name) // what an earlier broken attempt left
-  ftp = await openFtp()
-  if (cancelled) throw new Error('cancelled')
+  if (!valid()) throw new Error('cancelled')
+  ftp = await openFtp(valid)
+  if (await getLocal(rec.key)) return
+  if (!valid()) throw new Error('cancelled')
+  await removeLocal(rec.key)
+  started = true
+  if (!valid()) throw new Error('cancelled')
 
   const scan = new AviScanner()
   let piece = new Uint8Array(CHUNK)
@@ -85,7 +105,7 @@ const download = async (rec: RemoteRec) => {
     const bytes = fill === CHUNK ? piece : piece.slice(0, fill)
     const i = index++
     writes = writes
-      .then(() => (aborted || writeError ? undefined : putChunk(rec.name, i, bytes)))
+      .then(() => (aborted || writeError ? undefined : putChunk(rec.key, i, bytes)))
       .catch((e) => { writeError = e })
     piece = new Uint8Array(CHUNK)
     fill = 0
@@ -96,7 +116,7 @@ const download = async (rec: RemoteRec) => {
   try {
     total = await ftp.downloadStream(TL_DIR + rec.name, (bytes) => {
     if (writeError) throw writeError
-    if (cancelled) throw new Error('cancelled')
+    if (!valid()) throw new Error('cancelled')
     scan.push(bytes)
     if (scan.error) throw new Error(scan.error)
     let at = 0
@@ -124,12 +144,14 @@ const download = async (rec: RemoteRec) => {
   flush()
   await writes
   if (writeError) throw writeError
-  if (cancelled) throw new Error('cancelled')
+  if (!valid()) throw new Error('cancelled')
 
   const out = scan.finish(total)
   if (out.error) throw new Error(out.error)
   const meta: LocalRec = {
-    name: rec.name,
+    name: rec.key,
+    filename: rec.name,
+    source: rec.source,
     size: total,
     time: timeOfName(rec.name) ?? rec.mtime,
     fps: out.header.fps,

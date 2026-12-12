@@ -95,7 +95,7 @@
     </nav>
 
     <!-- ===== content ===== -->
-    <main class="content" :style="{ width: `${532 + stage.wing}px` }">
+    <main v-show="!redAlert" class="content" :style="{ width: `${532 + stage.wing}px` }">
       <RouterView v-slot="{ Component }">
         <component :is="Component" :key="routeKey" />
       </RouterView>
@@ -124,12 +124,13 @@ import { loadHms } from './hms'
 import { stage, useStageFit } from './stage'
 import { usePlant } from './systems'
 import { notice, ui } from './ui'
-import { ensureGcode } from './gcode'
+import { dropGcode, ensureGcode, gcodeIndex } from './gcode'
 import { isNight } from './night'
-import { chamberPrintReport, onChamberAfterPrint, startChamber } from './chamber'
+import { chamber, chamberPrintReport, onChamberAfterPrint, startChamber } from './chamber'
 import { initKiosk, kiosk, setLight, wake, wakeScreen, type Light } from './kiosk'
 import { AFTER_JOB_MS, STANDBY_AFTER_MS, enterStandby, exitStandby, standby } from './standby'
-import { dropGcode } from './gcode'
+import { tlDownload, resetTransfers, mediaSource } from './timelapse/downloads'
+import { archiveKey, ftpQueue } from './thumbnail'
 import { initUpdates } from './update'
 import { alertStart, alertStop, initSound, play, quiet, voice } from './sfx'
 import { GcodeState } from '@bambulab-p1screen/printer-api'
@@ -182,7 +183,16 @@ const section = computed(() => {
   return SECTIONS[(route.meta.section as string) ?? ''] ?? SECTIONS[activeKey.value] ?? SECTIONS.home
 })
 // the outer nav tabs do not remount sub-pages that share a key
-const routeKey = computed(() => route.path)
+const selectedPrinter = computed(() => {
+  void device.value
+  void connected.value
+  return mediaSource()
+})
+watch(selectedPrinter, () => {
+  resetTransfers()
+  dropGcode()
+})
+const routeKey = computed(() => route.path === '/files' ? route.path + selectedPrinter.value : route.path)
 
 const go = (item: NavItem) => {
   if (route.path !== item.path) router.replace(item.path)
@@ -227,6 +237,7 @@ const linkLine = computed(() => {
 /* Why the link is down and when it tries again; read once a second through the clock. */
 const linkTrouble = () => {
   void clock.value
+  if (client.mqttClient?.connected) return t('x.link_mute')
   const parts = [t('x.link_down')]
   if (client.lastError?.message?.includes('Not authorized')) parts.push(t('x.link_auth'))
   else if (client.failures >= 2) parts.push(t('x.link_mute'))
@@ -239,7 +250,7 @@ const linkTrouble = () => {
 const jobKey = computed(() => {
   const p = device.value
   if (!p || !active.value || (!p.task_id && !p.subtask_name && !p.gcode_file)) return ''
-  return `${p.task_id || ''}|${p.subtask_name || ''}|${p.gcode_file || ''}`
+  return archiveKey(p)
 })
 // also asked again when the LAN becomes usable mid-job (auto link back on the LAN, LAN media on)
 const gcodeWant = computed(() => (jobKey.value ? `${jobKey.value}#${lanTarget() ? 'lan' : ''}` : ''))
@@ -360,6 +371,10 @@ const toggleAuto = () => {
    when nobody has touched the screen for ten minutes and nothing is open over the bay. */
 const BOOT_AT = Date.now()
 const REFRESH_AFTER_MS = 12 * 3600 * 1000
+const mayReload = () => !active.value && !demo.on && !align.editing && ui.hold === 0 &&
+  !ui.keypad.show && !ui.confirm.show && condition.value !== 'red' &&
+  !chamber.hold.on && !chamber.afterPrint && !chamber.timer && !tlDownload.name &&
+  !tlDownload.queue.length && !ftpQueue.value && route.path === '/home'
 const autoTick = () => {
   now.value = Date.now()
   if (document.hidden) return
@@ -379,7 +394,7 @@ const autoTick = () => {
     enterStandby()
   }
   // never mid-job: a reload drops the job's G-code and relinks to the printer
-  if (Date.now() - BOOT_AT > REFRESH_AFTER_MS && idle > 600000 && !active.value && !demo.on && route.path === '/home' && !ui.keypad.show && !ui.confirm.show && condition.value !== 'red') {
+  if (Date.now() - BOOT_AT > REFRESH_AFTER_MS && idle > 600000 && mayReload()) {
     window.location.reload()
     return
   }
@@ -455,7 +470,11 @@ watch(condition, (c, prev) => {
   if (c === 'red' || (c === 'yellow' && !isNight())) wake()
 })
 // every report: the bay heater's "stop when this print ends" waits for the filament unload
-watch(device, p => chamberPrintReport(p))
+watch([device, connected], ([p, online]) => {
+  const index = gcodeIndex()
+  const z = p && index && index.key === archiveKey(p) ? index.layerZ?.get(p.layer_num) : undefined
+  chamberPrintReport(online ? p : undefined, z)
+}, { immediate: true })
 watch(() => device.value?.gcode_state, (s, prev) => {
   if (!prev || s === prev) return
   if (s === GcodeState.Running && (prev === GcodeState.Prepare || prev === GcodeState.Idle || prev === GcodeState.Slicing)) play('printStart')
@@ -497,7 +516,7 @@ watch(autoActive, (on, was) => {
 onMounted(() => {
   bindPrinterClient()
   startChamber()
-  onChamberAfterPrint(() => notice(t('x.ch_after_done'), 'o'))
+  onChamberAfterPrint(ok => notice(t(ok ? 'x.ch_after_done' : 'x.ch_after_failed'), ok ? 'o' : 'r'))
   voice.allowed = () => lang.value === 'en'
   initSound(() => autoActive.value || Date.now() - lastInput > 60000)
   // backlight stays up while the printer works, an alert is up or someone was here lately
@@ -505,7 +524,7 @@ onMounted(() => {
   quiet.active = () => isNight()
   // a hand waved over the proximity sensor counts as a touch (Android shell)
   ;(window as any).__P1ScreenOnWave = () => touched()
-  initUpdates(() => Date.now() - lastInput > 600000 && !demo.on && !align.editing && !ui.keypad.show && !ui.confirm.show && condition.value !== 'red')
+  initUpdates(() => Date.now() - lastInput > 600000 && mayReload())
   tickClock()
   clockTimer = window.setInterval(() => { if (!document.hidden) tickClock() }, 1000)
   autoTimer = window.setInterval(autoTick, 5000)

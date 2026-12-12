@@ -5,11 +5,11 @@
   <div class="ts">
     <div class="list lscroll">
       <div v-if="!rows.length" class="msg">
-        <template v-if="state === 'loading'">{{ t('x.accessing') }}<span class="blink">_</span></template>
+        <template v-if="state === 'loading'">{{ t(ftpQueue > 1 ? 'x.ftp_wait' : 'x.accessing') }}<span class="blink">_</span></template>
         <span v-else-if="state === 'error'" class="c-r">{{ error }}</span>
         <template v-else>{{ lan ? t('x.tl_empty') : t('x.lib_offline') }}</template>
       </div>
-      <div v-if="rows.length && state === 'loading'" class="msg strip">{{ t('x.accessing') }}<span class="blink">_</span></div>
+      <div v-if="rows.length && state === 'loading'" class="msg strip">{{ t(ftpQueue > 1 ? 'x.ftp_wait' : 'x.accessing') }}<span class="blink">_</span></div>
       <div v-else-if="rows.length && state === 'error'" class="msg strip c-r">{{ error }}</div>
       <button
         v-for="(r, i) in rows"
@@ -50,7 +50,7 @@
 
         <template v-if="cur.st === 'local'">
           <LBtn class="go go-l" :label="t('x.tl_play')" tone="o3" shape="pl" dot @press="playing = cur.local" />
-          <LBtn class="go go-r" :label="t('x.tl_delete')" tone="g2" shape="pr" sound="cancel" @press="remove(cur.name)" />
+          <LBtn class="go go-r" :label="t('x.tl_delete')" tone="g2" shape="pr" sound="cancel" @press="remove()" />
         </template>
         <LBtn v-else-if="cur.st === 'dl' || cur.st === 'queued'" class="go" :label="t('x.tl_cancel')" tone="g3" shape="pr" sound="cancel" @press="cancelDownload(cur.name)" />
         <LBtn v-else class="go" :label="t(cur.st === 'rec' ? 'x.tl_recording' : 'x.tl_download')" tone="c3" shape="pr" dot :disabled="!lan || cur.st === 'rec'" @press="download(cur)" />
@@ -64,12 +64,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { openFtp, bytesToDataUrl } from '../thumbnail'
+import { ftpQueue, openFtp, bytesToDataUrl } from '../thumbnail'
 import { stage } from '../stage'
 import { confirmPanel, notice } from '../ui'
 import { timeOfName } from '../timelapse/avi'
-import { getThumb, listLocal, putThumb, removeLocal, type LocalRec } from '../timelapse/store'
-import { TL_DIR, cancelDownload, isQueued, queueDownload, tlDownload, type RemoteRec } from '../timelapse/downloads'
+import { mediaKey, getThumb, listLocal, putThumb, removeLocal, type LocalRec } from '../timelapse/store'
+import { mediaSource, TL_DIR, cancelDownload, isQueued, queueDownload, tlDownload, type RemoteRec } from '../timelapse/downloads'
 import LBtn from './LBtn.vue'
 import LTimelapsePlayer from './LTimelapsePlayer.vue'
 
@@ -91,9 +91,10 @@ const rows = computed<Row[]>(() => {
   const map = new Map<string, Row>()
   for (const r of remote.value) map.set(r.name, { name: r.name, size: r.size, time: timeOfName(r.name) ?? r.mtime, remote: r, local: null, st: 'remote' })
   for (const l of local.value) {
-    const row = map.get(l.name)
+    const name = l.source ? l.filename! : 'legacy:' + l.name
+    const row = map.get(name)
     if (row) row.local = l
-    else map.set(l.name, { name: l.name, size: l.size, time: l.time, remote: null, local: l, st: 'local' })
+    else map.set(name, { name, size: l.size, time: l.time, remote: null, local: l, st: 'local' })
   }
   void tlDownload.queue.length // re-evaluate when the queue changes
   for (const row of map.values()) {
@@ -126,6 +127,7 @@ const stateText = (r: Row) => {
   if (r.st === 'dl') return `${t('x.tl_downloading')} ${dlPct.value}%`
   if (r.st === 'queued') return t('x.tl_queued')
   if (r.st === 'rec') return t('x.tl_recording')
+  if (r.local && !r.local.source) return t('x.tl_legacy')
   if (r.st === 'local') return r.remote || state.value !== 'ok' ? t('x.tl_local') : t('x.tl_local_only')
   return t('x.tl_on_printer')
 }
@@ -142,7 +144,7 @@ const failText = computed(() => (/storage full/.test(tlDownload.error) ? t('x.tl
 /* ---- lists ---- */
 const loadLocal = async () => {
   try {
-    local.value = await listLocal()
+    local.value = (await listLocal()).filter(l => !l.source || l.source === mediaSource())
   } catch (e) {
     console.warn('[timelapse] local list', e)
   }
@@ -158,7 +160,7 @@ const refresh = async () => {
   state.value = 'loading'
   let ftp
   try {
-    ftp = await openFtp()
+    ftp = await openFtp(() => mine === refreshSeq)
     if (mine !== refreshSeq) return
     refreshFtp = ftp
     const files = await ftp.list(TL_DIR)
@@ -197,18 +199,20 @@ const select = async (name: string) => {
   thumb.value = ''
   thumbState.value = 'loading'
   try {
-    const cached = await getThumb(name)
+    const legacy = cur.value?.local && !cur.value.local.source
+    const key = legacy ? cur.value!.local!.name : mediaKey(mediaSource(), name)
+    const cached = await getThumb(key)
     if (mine !== thumbSeq) return
     if (cached) {
       thumb.value = cached
       thumbState.value = 'idle'
       return
     }
-    if (!props.lan || (thumbsOnPrinter.size && !thumbsOnPrinter.has(thumbName(name)))) {
+    if (legacy || !props.lan || (thumbsOnPrinter.size && !thumbsOnPrinter.has(thumbName(name)))) {
       thumbState.value = 'none'
       return
     }
-    const ftp = await openFtp()
+    const ftp = await openFtp(() => mine === thumbSeq)
     if (mine !== thumbSeq) {
       ftp.close()
       return
@@ -217,7 +221,7 @@ const select = async (name: string) => {
     try {
       const bytes = await ftp.downloadContent(`${TL_DIR}thumbnail/${thumbName(name)}`)
       const url = bytesToDataUrl(bytes, 'image/jpeg')
-      void putThumb(name, url).catch(() => {})
+      void putThumb(key, url).catch(() => {})
       if (mine !== thumbSeq) return
       thumb.value = url
       thumbState.value = 'idle'
@@ -235,11 +239,13 @@ const select = async (name: string) => {
 const download = (r: Row) => {
   if (r.remote) queueDownload(r.remote)
 }
-const remove = async (name: string) => {
+const remove = async () => {
+  const key = cur.value?.local?.name
+  if (!key) return
   const ok = await confirmPanel({ title: t('x.tl_delete'), body: t('x.tl_del_ask', { name: stamp(cur.value?.time ?? 0) }), ok: t('x.tl_delete'), cancel: t('x.cancel'), tone: 'r' })
   if (!ok) return
   try {
-    await removeLocal(name)
+    await removeLocal(key)
     await loadLocal()
   } catch (e: any) {
     notice(t('x.failed', { message: e?.message ?? String(e) }), 'r')

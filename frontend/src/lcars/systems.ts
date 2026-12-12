@@ -79,12 +79,22 @@ const watchJobEnd = (device: Ref<DevicePrint | undefined>) => {
   jobWatch = true
   let saved = ''
   try { saved = localStorage.getItem(JOB_KEY) ?? '' } catch { /* private mode */ }
-  const end = new JobEnd(saved)
+  const pendingKey = 'lcars_job_pending'
+  let pending = ''
+  try { pending = localStorage.getItem(pendingKey) ?? '' } catch { /* private mode */ }
+  const end = new JobEnd(saved, pending)
+  const simulation = new JobEnd()
   let timer = 0
   const check = () => {
     window.clearTimeout(timer)
-    const { hide, wake } = end.step(device.value, Date.now())
+    const clock = client.isDemo ? simulation : end
+    const { hide, wake } = clock.step(device.value, Date.now(), client.connectOptions?.serial)
     jobHidden.value = hide
+    const next = end.snapshot()
+    if (pending !== next) {
+      pending = next
+      try { localStorage.setItem(pendingKey, next) } catch { /* private mode */ }
+    }
     if (end.cleared !== saved) {
       saved = end.cleared
       try { localStorage.setItem(JOB_KEY, saved) } catch { /* private mode */ }
@@ -95,11 +105,11 @@ const watchJobEnd = (device: Ref<DevicePrint | undefined>) => {
 }
 
 export const usePlant = () => {
-  const { device, modules, linkVersion } = usePrinterStore()
+  const { device, modules, linkVersion, fresh } = usePrinterStore()
   watchJobEnd(device)
   const connected = computed(() => {
     void linkVersion.value // connection state lives outside Vue; this re-reads it on every change
-    return !!client.mqttClient?.connected && !!device.value
+    return !!client.mqttClient?.connected && !!device.value && fresh.value
   })
   const systems = computed(() => computeSystems(device.value, connected.value))
   const condition = computed<Condition>(() => {
@@ -139,5 +149,5 @@ export const etaAt = (now: number, p: DevicePrint | undefined): number => {
 }
 
 /* Short real-number formatting for readouts. */
-export const t0 = (v: number | undefined) => String(Math.floor(Number(v ?? 0)))
+export const t0 = (v: number | undefined) => v == null || !Number.isFinite(Number(v)) ? '—' : String(Math.floor(Number(v)))
 export const pad2 = (n: number) => String(n).padStart(2, '0')

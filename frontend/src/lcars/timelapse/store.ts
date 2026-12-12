@@ -9,7 +9,9 @@
 export const CHUNK = 2 * 1024 * 1024
 
 export type LocalRec = {
-  name: string
+  name: string // storage key, prefixed by the printer id since V1.3.11
+  source?: string
+  filename?: string
   size: number
   time: number // start of the print, from the file name (or the file's date)
   fps: number
@@ -21,17 +23,36 @@ export type LocalRec = {
   savedAt: number
 }
 
+export const mediaKey = (source: string, name: string) => source + '\0' + name
+
 const DB = 'lcars_timelapse'
 let dbp: Promise<IDBDatabase> | null = null
 
 const open = () => {
   if (dbp) return dbp
   dbp = new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open(DB, 1)
-    req.onupgradeneeded = () => {
+    const req = indexedDB.open(DB, 2)
+    req.onupgradeneeded = (event) => {
       const db = req.result
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'name' })
       if (!db.objectStoreNames.contains('chunks')) db.createObjectStore('chunks')
+      if (!db.objectStoreNames.contains('partial')) db.createObjectStore('partial')
+      // The exclusive v1 upgrade is the only point at which no other v1 writer can be active.
+      if (event.oldVersion === 1) {
+        const tx = req.transaction!
+        const chunks = tx.objectStore('chunks')
+        const cursor = chunks.openKeyCursor()
+        cursor.onsuccess = () => {
+          const c = cursor.result
+          if (!c) return
+          const name = (c.key as IDBValidKey[])[0]
+          const meta = tx.objectStore('meta').count(name)
+          meta.onsuccess = () => {
+            if (!meta.result) chunks.delete(IDBKeyRange.bound([name, 0], [name, Infinity]))
+            c.continue([name, Infinity])
+          }
+        }
+      }
       if (!db.objectStoreNames.contains('thumbs')) db.createObjectStore('thumbs')
     }
     req.onsuccess = () => {
@@ -69,15 +90,36 @@ const finished = (t: IDBTransaction) => new Promise<void>((resolve, reject) => {
 })
 
 export const putChunk = async (name: string, index: number, bytes: Uint8Array) => {
-  const t = await tx(['chunks'], 'readwrite')
+  const t = await tx(['chunks', 'partial'], 'readwrite')
+  t.objectStore('partial').put(Date.now(), name)
   t.objectStore('chunks').put(bytes, [name, index])
   await finished(t)
 }
 
 export const putMeta = async (rec: LocalRec) => {
-  const t = await tx(['meta'], 'readwrite')
+  const t = await tx(['meta', 'partial'], 'readwrite')
+  t.objectStore('partial').delete(rec.name)
   t.objectStore('meta').put(rec)
   await finished(t)
+}
+
+// A stale writer lease can outlive a killed WebView. Completed metadata always wins.
+export const cleanIncomplete = async () => {
+  const t = await tx(['meta', 'chunks', 'partial'], 'readwrite')
+  const cursor = t.objectStore('partial').openCursor()
+  cursor.onsuccess = () => {
+    const c = cursor.result
+    if (!c) return
+    if (Date.now() - Number(c.value) < 30 * 60000) return c.continue()
+    const key = c.key
+    const meta = t.objectStore('meta').count(key)
+    meta.onsuccess = () => {
+      if (!meta.result) t.objectStore('chunks').delete(IDBKeyRange.bound([key, 0], [key, Infinity]))
+      c.delete()
+      c.continue()
+    }
+  }
+  return finished(t)
 }
 
 export const listLocal = async (): Promise<LocalRec[]> => {
@@ -92,7 +134,8 @@ export const getLocal = async (name: string): Promise<LocalRec | undefined> => {
 
 /* remove a recording (or what a cancelled download left) */
 export const removeLocal = async (name: string) => {
-  const t = await tx(['meta', 'chunks'], 'readwrite')
+  const t = await tx(['meta', 'chunks', 'partial'], 'readwrite')
+  t.objectStore('partial').delete(name)
   t.objectStore('meta').delete(name)
   t.objectStore('chunks').delete(IDBKeyRange.bound([name, 0], [name, Infinity]))
   await finished(t)

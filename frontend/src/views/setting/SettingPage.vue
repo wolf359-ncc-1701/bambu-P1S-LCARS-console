@@ -67,7 +67,7 @@ import { usePrinterStore } from '../../stores/printer'
 
 const { t, locale } = useI18n()
 const currentVersion = import.meta.env.APP_VERSION
-const LATEST_RELEASE_URL = 'https://api.github.com/repos/0x5e/bambulab-p1screen/releases/latest'
+const LATEST_RELEASE_URL = 'https://api.github.com/repos/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest'
 
 const { device, modules } = usePrinterStore()
 const languagePref = ref<LocalePreference>(getLocalePreference())
@@ -136,7 +136,7 @@ const handleLanguageSelect = (action: { name: string, value: LocalePreference })
 const getVersionTag = (value: string) => value.match(/^(v\d+\.\d+\.\d+)/i)?.[1] ?? 'v0.0.0'
 
 const getApkDownloadUrl = (release: GitHubRelease) => {
-  const apkAsset = release.assets?.find(asset => asset.name?.toLowerCase().endsWith('.apk'))
+  const apkAsset = release.assets?.find(asset => !asset.name?.endsWith('-preview.apk') && asset.name?.toLowerCase().endsWith('.apk'))
   return apkAsset?.browser_download_url ?? ''
 }
 
@@ -209,7 +209,7 @@ const handleCheckForUpdates = async () => {
     const latestTag = release.tag_name ?? ''
     const hasUpdate = /^v\d+\.\d+\.\d+$/i.test(currentTag)
       && /^v\d+\.\d+\.\d+$/i.test(latestTag)
-      && semverGt(latestTag, currentTag)
+      && semverGt(latestTag.slice(1), currentTag.slice(1))
 
     if (!hasUpdate) {
       showToast({ message: t('already_latest_version'), position: 'bottom' })

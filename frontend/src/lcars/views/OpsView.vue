@@ -73,7 +73,7 @@
         </div>
         <div class="kv"><span class="k">{{ t('x.address') }}</span><span class="v url">{{ brokerUrl(brokerDraft) }}</span></div>
         <div v-if="macDraft && !macOk" class="cap c-o4 mac-bad">{{ t('x.ch_mac_bad') }}</div>
-        <LBtn class="pa1" :label="t('x.ch_save')" tone="o3" shape="pr" dot :disabled="!macOk && macDraft !== ''" @press="saveChamber" />
+        <LBtn class="pa1" :label="t('x.ch_save')" tone="o3" shape="pr" dot :disabled="demo.on || !macOk && macDraft !== ''" @press="saveChamber" />
       </template>
 
       <!-- ===== software revisions ===== -->
@@ -448,6 +448,10 @@ const setSim = async (on: boolean) => {
     tone: active.value ? 'r' : 'c',
   })
   if (!ok) return
+  if (ch.hold.on || ch.afterPrint || ch.timer || ch.plan.some(e => e.on)) {
+    notice(t('x.ch_demo_busy'), 'r')
+    return
+  }
   await startDemo()
   notice(t('x.sim_on'), 'c')
   router.replace('/home')
@@ -556,16 +560,16 @@ const exportInfo = () => {
 const checkUpdate = async () => {
   try {
     notice(t('checking_updates'))
-    const res = await fetch('https://api.github.com/repos/0x5e/bambulab-p1screen/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
+    const res = await fetch('https://api.github.com/repos/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
     if (!res.ok) throw new Error(`${res.status}`)
     const rel = await res.json()
     const cur = (version.match(/^(v\d+\.\d+\.\d+)/i) ?? [])[1] ?? 'v0.0.0'
     const latest = rel.tag_name ?? ''
-    if (!/^v\d+\.\d+\.\d+$/i.test(cur) || !/^v\d+\.\d+\.\d+$/i.test(latest) || !semverGt(latest, cur)) {
+    if (!/^v\d+\.\d+\.\d+$/i.test(cur) || !/^v\d+\.\d+\.\d+$/i.test(latest) || !semverGt(latest.slice(1), cur.slice(1))) {
       notice(t('already_latest_version'))
       return
     }
-    const apk = (rel.assets ?? []).find((a: any) => String(a.name ?? '').toLowerCase().endsWith('.apk'))?.browser_download_url
+    const apk = (rel.assets ?? []).find((a: any) => !a.name?.endsWith('-preview.apk') && String(a.name ?? '').toLowerCase().endsWith('.apk'))?.browser_download_url
     if (!apk) {
       notice(t('apk_asset_not_found'), 'o')
       return

@@ -133,9 +133,9 @@
       </div>
       <LPbar class="track stg sx" data-o="3" :style="R.track" :value="printPercent" :w="L.rw" :running="running" />
 
-      <LBtn v-if="!isPaused" class="ctl c1 stg" data-o="4" :style="R.c1" :label="t('x.suspend')" tone="y" shape="pr" dot :disabled="!showPrintActions" @press="client.setPause()" />
-      <LBtn v-else class="ctl c1 stg" data-o="4" :style="R.c1" :label="t('x.resume')" tone="c3" shape="pr" dot :disabled="!showPrintActions" @press="client.setResume()" />
-      <LBtn class="ctl c2 stg" data-o="4" :style="R.c2" :label="t('x.abort')" tone="r" shape="pr" dot :disabled="!showPrintActions" @press="abort" />
+      <LBtn v-if="!isPaused" class="ctl c1 stg" data-o="4" :style="R.c1" :label="t('x.suspend')" tone="y" shape="pr" dot :disabled="!connected || !showPrintActions" @press="client.setPause()" />
+      <LBtn v-else class="ctl c1 stg" data-o="4" :style="R.c1" :label="t('x.resume')" tone="c3" shape="pr" dot :disabled="!connected || !showPrintActions" @press="client.setResume()" />
+      <LBtn class="ctl c2 stg" data-o="4" :style="R.c2" :label="t('x.abort')" tone="r" shape="pr" dot :disabled="!connected || !showPrintActions" @press="abort" />
       <LBtn class="ctl c3 stg" data-o="4" :style="R.c3" :label="t('x.skip')" :tone="canSkip ? 'g3' : 'g1'" shape="pr" :disabled="!canSkip" @press="skipOpen = true" />
     </template>
 
@@ -386,7 +386,7 @@ const codeSwipe = (dir: 'up' | 'down') => {
 /* ---- skip objects: needs the plate's object list from the job file, and two or more left ---- */
 const skipOpen = ref(false)
 const canSkip = computed(() => {
-  if (!showPrintActions.value) return false
+  if (!connected.value || !showPrintActions.value) return false
   const gone = new Set(device.value?.s_obj ?? [])
   return gcode.objects.filter(o => !gone.has(o.id)).length >= 2
 })
@@ -529,9 +529,9 @@ const blocks = computed(() => {
     swapping
       ? { id: 'feed' as const, tick: feedTar.value, name: t('x.feed_swap'), sub: stageWord.value, state: 'caution', value: `${trayLabel(feedNow.value)}→${trayLabel(feedTar.value)}` }
       : { id: 'feed' as const, tick: feedLabel.value, name: t('x.feed'), sub: sub(t('x.feed'), t('x.feed_fn')), state: s.feed as string, value: feedLabel.value },
-    { id: 'pad' as const, tick: p?.bed_target_temper, name: t('x.pad'), sub: sub(t('x.pad'), t('x.pad_fn')), state: s.pad as string, value: `${t0(p?.bed_temper)}/${t0(p?.bed_target_temper)}°` },
+    { id: 'pad' as const, tick: p?.bed_target_temper, name: stage.wing ? t('x.pad') : t('x.pad_fn'), sub: !stage.wing ? '' : sub(t('x.pad'), t('x.pad_fn')), state: s.pad as string, value: `${t0(p?.bed_temper)}/${t0(p?.bed_target_temper)}°` },
     { id: 'coolant' as const, tick: fanCount.value, name: t('x.coolant'), sub: sub(t('x.coolant'), t('x.coolant_fn')), state: s.coolant as string, value: `${fanCount.value}/3` },
-    { id: 'chamber' as const, tick: heaterSys.value, name: t('x.chamber'), sub: tr.chamber === 'pinned' ? t('x.ch_watch') : sub(t('x.chamber'), t('x.chamber_fn')), state: heaterSys.value as string, value: chamberValue.value },
+    { id: 'chamber' as const, tick: heaterSys.value, name: stage.wing ? t('x.chamber') : t('x.chamber_fn'), sub: !stage.wing ? '' : tr.chamber === 'pinned' ? t('x.ch_watch') : sub(t('x.chamber'), t('x.chamber_fn')), state: heaterSys.value as string, value: chamberValue.value },
   ]
   return list.map(b => ({ ...b, tier: tr[b.id], slot: slotIds.value.indexOf(b.id) }))
 })
@@ -563,6 +563,7 @@ const codes = Array.from({ length: 4 }, () => `${filler()}  ${filler()}`)
 /* readiness loop while idle: each line is a real reading, never filler */
 const readyIdx = ref(0)
 const readyLines = computed(() => {
+  if (!connected.value) return [t('x.no_link')]
   const p = device.value
   const units = p?.ams?.ams ?? []
   const loaded = units.reduce((n, u) => n + u.tray.filter(tr => !!tr.tray_type).length, 0)

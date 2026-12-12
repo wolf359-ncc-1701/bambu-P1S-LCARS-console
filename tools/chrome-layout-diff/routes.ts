@@ -13,26 +13,21 @@ export const expandRoutePath = (path: string) => (
 )
 
 export const parseLayoutRoutes = (source: string): RouteCase[] => {
-  const routeObjectPattern = /\{[^{}]*path:\s*['"]([^'"]+)['"][^{}]*\}/g
+  // Actual LCARS components include nested meta objects and device editor children.
   const routes: RouteCase[] = []
-
-  for (const match of source.matchAll(routeObjectPattern)) {
-    const routeObject = match[0]
-    if (routeObject.includes('redirect:')) continue
-
-    const routePath = match[1]
-    const nameMatch = routeObject.match(/name:\s*ROUTE_NAME\.([A-Z0-9_]+)/)
-    routes.push({
-      name: nameMatch?.[1]?.toLowerCase().replace(/_/g, '-') ?? routePath,
-      path: expandRoutePath(routePath),
-    })
+  for (const match of source.matchAll(/path:\s*['"]([^'"]+)['"],\s*name:\s*ROUTE_NAME\.(\w+),\s*component:/g)) {
+    const [, raw, name] = match
+    const path = raw.startsWith('/') ? raw : '/setting/device/' + raw
+    routes.push({ name: name.toLowerCase().replace(/_/g, '-'), path: expandRoutePath(path) })
   }
-
+  for (const mode of ['fans', 'speed', 'chamber', 'align']) {
+    routes.push({ name: 'control-' + mode, path: '/control?m=' + mode })
+  }
   return routes
 }
 
 export const getLayoutRoutes = (rootDir = process.cwd()): RouteCase[] => {
-  const routeFile = path.join(rootDir, 'frontend/src/router/routes.ts')
+  const routeFile = path.join(rootDir, 'frontend/src/lcars/routes.ts')
   return parseLayoutRoutes(fs.readFileSync(routeFile, 'utf8'))
 }
 

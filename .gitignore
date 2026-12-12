@@ -37,3 +37,4 @@ keystore.jks
 
 logs/
 android/build-c2/
+android/local.properties

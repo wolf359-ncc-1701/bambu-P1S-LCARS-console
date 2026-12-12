@@ -7,7 +7,7 @@ import { etaAt } from './systems'
 
 vi.mock('../printer', () => ({ client: {}, getPrinterConnectionMode: () => 'local', lanTarget: () => null }))
 vi.mock('../utils/device', () => ({ getCurrentDevice: () => null }))
-vi.mock('./thumbnail', () => ({ download3mf: vi.fn(), openFtp: vi.fn() }))
+vi.mock('./thumbnail', () => ({ jobArchive: vi.fn() }))
 vi.mock('../stores/printer', () => ({ usePrinterStore: () => ({}) }))
 
 const SLICE = `<?xml version="1.0" encoding="UTF-8"?>

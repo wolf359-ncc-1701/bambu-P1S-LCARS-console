@@ -1,7 +1,7 @@
 /* Task cover image: from the cloud task list in cloud mode, or extracted from the job's
    .3mf over the FTPS tunnel in LAN mode. Cached per task id. */
 import { ref, watch } from 'vue'
-import { CloudClient, FTPSClient } from '@bambulab-p1screen/printer-api'
+import { CloudClient, FTPSClient, type DevicePrint } from '@bambulab-p1screen/printer-api'
 import { CLOUD_BASE_URLS, client, createApiUrl, createFtpUrl, lanTarget } from '../printer'
 import { getCachedThumbnailUrl, setCachedThumbnailUrl } from '../utils/thumbnail'
 import { parsePlateFilaments } from './amsMap'
@@ -46,7 +46,9 @@ export const read3mf = async (data: Uint8Array) => {
 let ftpChain: Promise<void> = Promise.resolve()
 export const ftpQueue = ref(0) // sessions open or waiting
 
-export const openFtp = async () => {
+export const openFtp = async (valid = () => true) => {
+  const selected = client.connectOptions?.serial
+  const current = () => selected && selected === client.connectOptions?.serial && valid()
   let release!: () => void
   const turn = new Promise<void>((resolve) => { release = resolve })
   const before = ftpChain
@@ -61,7 +63,7 @@ export const openFtp = async () => {
   }
   await before
   const dev = lanTarget()
-  if (!dev) {
+  if (!dev || !current()) {
     done()
     throw new Error('no local device')
   }
@@ -69,6 +71,7 @@ export const openFtp = async () => {
   try {
     await ftp.connect(createFtpUrl(dev.ip))
     await ftp.login('bblp', dev.code)
+    if (!current()) throw new Error('device changed')
   } catch (error) {
     ftp.close()
     done()
@@ -104,6 +107,28 @@ export const download3mf = async (ftp: FTPSClient, subtask?: string, gcodeFile?:
   throw new Error('no .3mf found')
 }
 
+// Share the in-flight bytes, never retain a full archive after its consumers finish.
+export const archiveKey = (p: DevicePrint) => JSON.stringify([
+  client.connectOptions?.serial, p.task_id, p.subtask_id, p.subtask_name, p.gcode_file,
+])
+const pendingArchives = new Map<string, Promise<Uint8Array>>()
+export const jobArchive = (key: string, subtask?: string, gcodeFile?: string) => {
+  const pending = pendingArchives.get(key)
+  if (pending) return pending
+  const valid = () => !!client.device.print && archiveKey(client.device.print) === key
+  const read = async () => {
+    const ftp = await openFtp(valid)
+    try {
+      const bytes = await download3mf(ftp, subtask, gcodeFile)
+      if (!valid()) throw new Error('job changed')
+      return bytes
+    } finally { ftp.close() }
+  }
+  const task = read().finally(() => pendingArchives.delete(key))
+  pendingArchives.set(key, task)
+  return task
+}
+
 export const useTaskThumbnail = () => {
   const { device } = usePrinterStore()
   const url = ref('')
@@ -113,9 +138,15 @@ export const useTaskThumbnail = () => {
 
   const load = async () => {
     const p = device.value
-    // LAN jobs can all report task_id "0"; the name keeps their covers apart
-    const key = p ? `${p.task_id || ''}|${p.subtask_name || ''}` : ''
-    if (!p || key === '|' || key === loadedFor) return
+    if (!p || (!p.task_id && !p.subtask_name && !p.gcode_file)) {
+      loadedFor = ''
+      seq++
+      url.value = ''
+      state.value = 'idle'
+      return
+    }
+    const key = archiveKey(p)
+    if (key === loadedFor) return
     // only a job on the bay has a pattern worth fetching
     if (!['PREPARE', 'RUNNING', 'PAUSE', 'FINISH', 'FAILED'].includes(p.gcode_state)) return
     loadedFor = key
@@ -140,12 +171,7 @@ export const useTaskThumbnail = () => {
         const hits: any[] = Array.isArray(data?.hits) ? data.hits : []
         value = hits.find(h => h.deviceId === client.connectOptions?.serial)?.cover ?? ''
       } else {
-        const ftp = await openFtp()
-        try {
-          value = (await read3mf(await download3mf(ftp, p.subtask_name, p.gcode_file))).thumbnail
-        } finally {
-          ftp.close()
-        }
+        value = (await read3mf(await jobArchive(key, p.subtask_name, p.gcode_file))).thumbnail
       }
       if (!value) throw new Error('no cover')
       if (mine !== seq) return
@@ -162,7 +188,7 @@ export const useTaskThumbnail = () => {
     }
   }
 
-  watch(() => `${device.value?.task_id}|${device.value?.subtask_name}|${device.value?.gcode_state}`, () => { load() }, { immediate: true })
+  watch(() => device.value ? archiveKey(device.value) + device.value.gcode_state : '', () => { load() }, { immediate: true })
   return { url, state }
 }
 

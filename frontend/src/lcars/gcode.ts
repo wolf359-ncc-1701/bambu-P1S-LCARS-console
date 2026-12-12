@@ -14,7 +14,7 @@
    current layer and the caller marks its position inside the layer as an estimate. */
 import { reactive } from 'vue'
 import { lanTarget } from '../printer'
-import { download3mf, openFtp } from './thumbnail'
+import { jobArchive } from './thumbnail'
 
 export const STEP = 512
 const MAX_BYTES = 120 * 1024 * 1024
@@ -25,6 +25,7 @@ export type GcodeIndex = {
   bytes: Uint8Array
   lines: number
   sparse: Uint32Array // byte offset of line k*STEP
+  layerZ: Map<number, number>
   layerLine: Int32Array // first line of layer n (index n, 1-based layers); -1 unknown
 }
 
@@ -103,6 +104,9 @@ export const buildIndex = async (
   const sparse: number[] = [0]
   const fromComment: number[] = []
   const fromM73: number[] = []
+  const layerZ = new Map<number, number>()
+  const zValues: number[] = []
+  const decoder = new TextDecoder()
   let line = 0
   let pos = 0
   let t0 = performance.now()
@@ -113,6 +117,9 @@ export const buildIndex = async (
     if (c === 59 /* ; */ && at(bytes, pos, LAYER_NUM)) {
       const v = intAt(bytes, pos + LAYER_NUM.length)
       if (v >= 0 && fromComment[v] === undefined) fromComment[v] = line
+    } else if (c === 59 && (bytes[pos + 1] === 90 || (bytes[pos + 1] === 32 && bytes[pos + 2] === 90))) {
+      const match = /^; ?Z(?:_HEIGHT)?:\s*([\d.]+)/.exec(decoder.decode(bytes.subarray(pos, pos + 36)))
+      if (match) zValues.push(Number(match[1]))
     } else if (c === 77 /* M */ && at(bytes, pos, M73L)) {
       const v = intAt(bytes, pos + M73L.length)
       if (v >= 0 && fromM73[v] === undefined) fromM73[v] = line
@@ -132,7 +139,11 @@ export const buildIndex = async (
   const src = fromComment.length > 1 ? fromComment : fromM73
   const layerLine = new Int32Array(Math.max(1, src.length)).fill(-1)
   src.forEach((l, i) => { if (l !== undefined) layerLine[i] = l })
-  return { key, bytes, lines: line, sparse: Uint32Array.from(sparse), layerLine }
+  // Only use a complete, strictly increasing layer table. Never infer from travel moves.
+  if (zValues.length === layerLine.length - 1 && zValues.every((z, i) => z > (zValues[i - 1] ?? 0) && z <= 256)) {
+    zValues.forEach((z, i) => layerZ.set(i + 1, z))
+  }
+  return { key, bytes, lines: line, sparse: Uint32Array.from(sparse), layerLine, layerZ }
 }
 
 /* Lines [start, start+count) as strings, clipped to the file. */
@@ -194,14 +205,7 @@ export const ensureGcode = async (key: string, subtask?: string, gcodeFile?: str
   }
   gcode.status = 'loading'
   try {
-    const ftp = await openFtp()
-    let zip: Uint8Array
-    try {
-      if (mine !== loadSeq) return
-      zip = await download3mf(ftp, subtask, gcodeFile)
-    } finally {
-      ftp.close()
-    }
+    const zip = await jobArchive(key, subtask, gcodeFile)
     if (mine !== loadSeq) return
     const { unzipSync } = await import('fflate')
     if (mine !== loadSeq) return

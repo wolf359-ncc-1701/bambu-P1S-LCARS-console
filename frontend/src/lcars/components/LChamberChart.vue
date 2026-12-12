@@ -26,7 +26,7 @@
           <span class="c-c4"><span class="num">{{ formatClockHM(scrubPt.t) }}</span> • <span class="num">{{ scrubPt.temp.toFixed(1) }}°</span></span>
         </template>
         <template v-else-if="chart.stats">
-          {{ t('x.ch_span') }} <span class="num c-o5">±{{ chart.stats.halfSpan.toFixed(1) }}°</span>
+          {{ t('x.ch_span') }} <span class="num c-o5">{{ chart.stats.span.toFixed(1) }}°</span>
         </template>
         <template v-else>
           <span class="c-g5">--</span>
@@ -76,9 +76,9 @@
       </g>
 
       <!-- target reference line -->
-      <polyline
+      <path
         v-if="targetPts"
-        :points="targetPts"
+        :d="targetPts"
         fill="none"
         stroke="var(--c4)"
         stroke-width="1"
@@ -87,9 +87,9 @@
       />
 
       <!-- optional estimated PTC core curve -->
-      <polyline
+      <path
         v-if="showPtc && ptcPts"
-        :points="ptcPts"
+        :d="ptcPts"
         fill="none"
         stroke="var(--y4)"
         stroke-width="1.2"
@@ -98,9 +98,9 @@
       />
 
       <!-- primary bay chamber temperature trace -->
-      <polyline
+      <path
         v-if="tempPts"
-        :points="tempPts"
+        :d="tempPts"
         fill="none"
         stroke="var(--o5)"
         stroke-width="1.8"
@@ -169,7 +169,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { chamber as ch, chamberHistory } from '../chamber'
-import { HIST_WINDOWS, buildChamberChart, formatClockHM, type HistWindowKey } from '../chamberHistory'
+import { GAP_MS, HIST_WINDOWS, buildChamberChart, formatClockHM, type HistWindowKey } from '../chamberHistory'
 
 const X0 = 2
 const X1 = 270
@@ -234,27 +234,20 @@ const autoBand = computed(() => {
   return { y: top, h: Number((bot - top).toFixed(1)) }
 })
 
-const tempPts = computed(() => {
-  const pts = chart.value.pts
-  if (pts.length < 2) return ''
-  return pts.map(s => `${xOf(s.t)},${yOf(s.temp)}`).join(' ')
-})
-
-const targetPts = computed(() => {
-  const pts = chart.value.pts.filter(s => Number.isFinite(s.target))
-  if (pts.length >= 2) return pts.map(s => `${xOf(s.t)},${yOf(s.target)}`).join(' ')
-  if (ch.hold.on && Number.isFinite(ch.hold.target)) {
-    const y = yOf(ch.hold.target)
-    return `${X0},${y} ${X1},${y}`
+const trace = (key: 'temp' | 'target' | 'ptc') => {
+  let prev = -Infinity
+  const path: string[] = []
+  for (const s of chart.value.pts) {
+    if (!Number.isFinite(s[key])) { prev = -Infinity; continue }
+    const cmd = s.t - prev > GAP_MS ? 'M' : 'L'
+    path.push(cmd + xOf(s.t) + ',' + yOf(s[key]))
+    prev = s.t
   }
-  return ''
-})
-
-const ptcPts = computed(() => {
-  const pts = chart.value.pts.filter(s => Number.isFinite(s.ptc))
-  if (pts.length < 2) return ''
-  return pts.map(s => `${xOf(s.t)},${yOf(s.ptc)}`).join(' ')
-})
+  return path.join(' ')
+}
+const tempPts = computed(() => trace('temp'))
+const targetPts = computed(() => trace('target'))
+const ptcPts = computed(() => trace('ptc'))
 
 const lastPt = computed(() => {
   const pts = chart.value.pts
@@ -264,40 +257,37 @@ const lastPt = computed(() => {
 })
 
 const pulseRects = computed(() => {
-  const pts = chart.value.pts
+  const pts = chart.value.raw
   if (pts.length < 2) return []
   const out: { x: number, w: number, fill: string }[] = []
   const kindOf = (s: (typeof pts)[number]) => (s.guard === 2 ? 'cut' : s.guard === 1 ? 'ptc' : s.relay ? 'on' : '')
   const colorOf = (k: string) => (k === 'cut' ? '#FF4A2E' : k === 'ptc' ? 'var(--y4)' : 'var(--o4)')
 
-  let curKind = ''
-  let startX = X0
+  // Draw intervals from original samples. Never project a stale relay to the present.
   for (let i = 0; i < pts.length; i++) {
     const k = kindOf(pts[i])
+    if (!k) continue
     const x = xOf(pts[i].t)
-    const nextX = i + 1 < pts.length ? xOf(pts[i + 1].t) : X1
-    if (k !== curKind) {
-      if (curKind) {
-        const w = Math.max(1.5, Number((x - startX).toFixed(1)))
-        out.push({ x: startX, w, fill: colorOf(curKind) })
-      }
-      curKind = k
-      startX = x
-    }
-    if (i === pts.length - 1 && curKind) {
-      const w = Math.max(1.5, Number((nextX - startX).toFixed(1)))
-      out.push({ x: startX, w, fill: colorOf(curKind) })
+    const next = pts[i + 1]?.t ?? chart.value.tEnd
+    const end = xOf(Math.min(next, pts[i].t + GAP_MS))
+    const fill = colorOf(k)
+    const last = out[out.length - 1]
+    if (last && last.fill === fill && x <= last.x + last.w + .01) {
+      last.w = Math.max(last.w, end - last.x)
+    } else {
+      out.push({ x, w: Math.max(1.5, end - x), fill })
     }
   }
+  out.sort((a, b) => Number(a.fill === '#FF4A2E') - Number(b.fill === '#FF4A2E'))
   return out
 })
 
-const scrubPt = computed(() => (scrubIdx.value >= 0 && scrubIdx.value < chart.value.pts.length ? chart.value.pts[scrubIdx.value] : null))
+const scrubPt = computed(() => (scrubIdx.value >= 0 && scrubIdx.value < chart.value.raw.length ? chart.value.raw[scrubIdx.value] : null))
 const scrubPos = computed(() => (scrubPt.value ? { x: xOf(scrubPt.value.t), y: yOf(scrubPt.value.temp) } : null))
 
 const pickScrub = (e: PointerEvent) => {
   const el = svgEl.value
-  const pts = chart.value.pts
+  const pts = chart.value.raw
   if (!el || pts.length < 2) {
     scrubIdx.value = -1
     return
@@ -316,7 +306,7 @@ const pickScrub = (e: PointerEvent) => {
       best = i
     }
   }
-  scrubIdx.value = best
+  scrubIdx.value = bestDist > GAP_MS ? -1 : best
 }
 const onPtrDown = (e: PointerEvent) => pickScrub(e)
 const onPtrMove = (e: PointerEvent) => {

@@ -7,3 +7,7 @@ npm-debug.log*
 .vscode
 .idea
 .DS_Store
+android/local.properties
+android/.gradle
+android/app/build
+android/keystore.jks

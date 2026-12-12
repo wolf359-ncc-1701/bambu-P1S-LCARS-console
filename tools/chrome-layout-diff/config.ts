@@ -53,9 +53,9 @@ export const dockerHostAlias = 'chrome-layout-diff-host'
 export const fixtureRoutes: Partial<Record<FixtureName, string[]>> = {
   P1S_FINISH: ['/home'],
   P1S_PRINT_ERROR: ['/home'],
-  P1S_NO_AMS: ['/filament'],
-  P1S_TWO_AMS: ['/filament'],
-  P1S_HMS_WARNING: ['/home', '/message'],
+  P1S_NO_AMS: ['/ams'],
+  P1S_TWO_AMS: ['/ams'],
+  P1S_HMS_WARNING: ['/home', '/alerts'],
 }
 
 export const ignoreSelectors = [

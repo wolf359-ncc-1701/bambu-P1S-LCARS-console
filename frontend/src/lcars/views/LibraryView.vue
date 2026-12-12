@@ -8,7 +8,8 @@
       <LBtn class="tab tab1" slop="0 1 1 0" :label="t('x.lib_files')" tone="g2" shape="pl" :active="tab === 'files'" @press="setTab('files')" />
       <LBtn class="tab tab2" slop="0 0 1 1" :label="t('x.tl_tab')" tone="g2" shape="pr" :active="tab === 'tl'" @press="setTab('tl')" />
       <span class="cap">{{ tab === 'tl' ? (tlCount ? `${tlCount}` : '') : state === 'ok' ? `${files.length}` : '' }}</span>
-      <LBtn class="rf" slop="0 2 1 2" :label="t('x.reindex')" tone="g2" shape="pp" :disabled="!lan || (tab === 'files' ? state === 'loading' : !!shelf?.busy())" @press="tab === 'files' ? refresh() : shelf?.refresh()" />
+      <LBtn v-if="tab === 'files' && state === 'loading'" class="rf" :label="t('x.cancel')" tone="g3" shape="pp" sound="cancel" @press="cancelRefresh" />
+      <LBtn v-else class="rf" slop="0 2 1 2" :label="t('x.reindex')" tone="g2" shape="pp" :disabled="!lan || (tab === 'tl' && !!shelf?.busy())" @press="tab === 'files' ? refresh() : shelf?.refresh()" />
     </div>
 
     <LTimelapseShelf v-if="tab === 'tl'" ref="shelf" :lan="lan" :printing="busy" @count="tlCount = $event" />
@@ -16,7 +17,7 @@
     <template v-else>
     <div class="list lscroll stg" data-o="2">
       <div v-if="!lan" class="msg">{{ t('x.lib_offline') }}</div>
-      <div v-else-if="state === 'loading'" class="msg">{{ t('x.accessing') }}<span class="blink">_</span></div>
+      <div v-else-if="state === 'loading'" class="msg">{{ t(ftpQueue > 1 ? 'x.ftp_wait' : 'x.accessing') }}<span class="blink">_</span></div>
       <div v-else-if="state === 'error'" class="msg c-r">{{ error }}</div>
       <div v-else-if="!files.length" class="msg">{{ t('x.lib_empty') }}</div>
       <button
@@ -92,7 +93,7 @@ import { GcodeState, type FTPFileInfo } from '@bambulab-p1screen/printer-api'
 import { client, lanTarget } from '../../printer'
 import { releaseChain } from '../ambient'
 import { usePlant } from '../systems'
-import { openFtp, read3mf } from '../thumbnail'
+import { ftpQueue, openFtp, read3mf } from '../thumbnail'
 import { autoMap, loadedTrays, toAmsMapping, type FileFilament } from '../amsMap'
 import { confirmPanel, notice } from '../ui'
 import LBtn from '../components/LBtn.vue'
@@ -117,6 +118,7 @@ const busy = computed(() => [GcodeState.Running, GcodeState.Pause, GcodeState.Pr
 const TAB_KEY = 'lcars_lib_tab'
 const tab = ref<'files' | 'tl'>((() => { try { return sessionStorage.getItem(TAB_KEY) === 'tl' ? 'tl' : 'files' } catch { return 'files' } })())
 const setTab = (v: 'files' | 'tl') => {
+  if (v === 'tl' && state.value === 'loading') cancelRefresh()
   tab.value = v
   try { sessionStorage.setItem(TAB_KEY, v) } catch { /* private mode */ }
   if (v === 'files' && lan.value && state.value !== 'ok' && state.value !== 'loading') refresh()
@@ -159,14 +161,25 @@ const previewKey = (f: Rec) => `${f.path}|${f.size}`
 const printable = (f: FTPFileInfo) => !f.isDirectory && /\.3mf$/i.test(f.name)
 const size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`)
 
+let refreshSeq = 0
+let refreshFtp: { close: () => void } | null = null
+const cancelRefresh = () => {
+  refreshSeq++
+  refreshFtp?.close()
+  refreshFtp = null
+  state.value = files.value.length ? 'ok' : 'idle'
+}
 const refresh = async () => {
+  const mine = ++refreshSeq
   if (!lan.value) return
   state.value = 'loading'
   let ftp
   try {
-    ftp = await openFtp()
+    ftp = await openFtp(() => mine === refreshSeq)
+    refreshFtp = ftp
     const out: Rec[] = []
     for (const dir of ['/', '/cache/']) {
+      if (mine !== refreshSeq) return
       try {
         const list = await ftp.list(dir)
         list.filter(printable).forEach(f => out.push({ name: f.name, path: `${dir}${f.name}`, dir: t(dir === '/' ? 'x.dir_root' : 'x.dir_cache'), size: f.size }))
@@ -174,13 +187,16 @@ const refresh = async () => {
         // a missing directory is not an error
       }
     }
+    if (mine !== refreshSeq) return
     files.value = out
     state.value = 'ok'
   } catch (e: any) {
+    if (mine !== refreshSeq) return
     error.value = t('x.failed', { message: e?.message ?? String(e) })
     state.value = 'error'
   } finally {
     ftp?.close()
+    if (refreshFtp === ftp) refreshFtp = null
   }
 }
 
@@ -208,7 +224,7 @@ const select = async (f: Rec, force = false) => {
   detail.state = 'loading'
   let ftp
   try {
-    ftp = await openFtp()
+    ftp = await openFtp(() => mine === seq)
     if (mine !== seq) return
     previewFtp = ftp
     const data = await ftp.downloadContent(f.path, (n) => {
@@ -298,6 +314,7 @@ onMounted(() => {
 watch(lan, (ok) => { if (ok && tab.value === 'files' && state.value !== 'ok' && state.value !== 'loading') refresh() })
 onBeforeUnmount(() => {
   stop()
+  cancelRefresh()
   seq++
   previewFtp?.close()
 })

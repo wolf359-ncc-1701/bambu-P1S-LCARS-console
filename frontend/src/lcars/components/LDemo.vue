@@ -1,7 +1,7 @@
 <template>
   <!-- Simulation deck: a translucent panel over the console. Only the panel takes touches;
        everything around it works as usual, so the events fired here can be watched (and the
-       console's own controls used) at the same time. Folds to a tab at the bottom right. -->
+       console's own controls used) at the same time. Folds to a tab at the top rail. -->
   <div class="dm">
     <button v-if="!demo.open" type="button" class="pill dm-tab" @click="demo.open = true">
       <span class="pill-t">{{ t('x.sim_tab') }}</span>
@@ -96,7 +96,7 @@ const exit = () => {
 .dm-tab, .dm-deck { pointer-events: auto; }
 /* the pill look of the shell header (its styles are scoped there) */
 .pill { position: absolute; border: 0; padding: 0 10px; border-radius: 9px; font: 600 12px/18px var(--lfont); letter-spacing: .04em; color: #000; cursor: pointer; white-space: nowrap; outline: none; text-transform: uppercase; }
-.dm-tab { right: 6px; top: 330px; height: 24px; padding: 0 14px; border-radius: 12px; font-size: 13px; line-height: 24px; background: #9A7FE0; animation: dmPill 4s steps(1) infinite; }
+.dm-tab { left: 402px; top: 3px; height: 24px; padding: 0 6px; border-radius: 12px; font-size: 13px; line-height: 24px; background: #9A7FE0; animation: dmPill 4s steps(1) infinite; }
 @keyframes dmPill { 0%, 89% { opacity: 1 } 90%, 94% { opacity: .35 } 95%, 100% { opacity: 1 } }
 .dm-deck {
   position: absolute;

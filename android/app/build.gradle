@@ -10,8 +10,8 @@ android {
     applicationId 'com.bambulab.p1screen'
     minSdk 21
     targetSdk 34
-    versionCode 1
-    versionName (System.getenv("APP_VERSION_NAME") ?: "0.1.0")
+    versionCode 10311
+    versionName (System.getenv("APP_VERSION_NAME") ?: "V1.3.11")
   }
 
   signingConfigs {
@@ -26,6 +26,8 @@ android {
   buildTypes {
     debug {
       minifyEnabled false
+      // Keep ephemeral CI installs separate from a user's locally signed console.
+      if (System.getenv('LCARS_PREVIEW') == '1') applicationIdSuffix '.preview'
       // the release keystore is not in the repository; without it a debug build signs
       // with the SDK's debug key (an APK signed so cannot update one signed with the
       // release key: uninstall that first)
@@ -39,15 +41,11 @@ android {
 
   sourceSets {
     main {
-      assets.srcDirs = ['src/main/assets', '../../dist']
+      assets.srcDirs = ['src/main/assets', layout.buildDirectory.dir('generated/lcarsAssets')]
     }
   }
 
-  // the update bundle is for the updater to download, not for the APK (the defaults plus it);
-  // dist/apk holds the last built APK (copyApkToDist), which would otherwise ride inside the next
-  androidResources {
-    ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!web.zip:!apk'
-  }
+
 }
 
 dependencies {
@@ -58,9 +56,23 @@ dependencies {
 
 tasks.register('buildWebAssets', Exec) {
   workingDir '../../'
-  commandLine 'sh', '-c', 'npm run build:web'
+  environment 'TAG_NAME', System.getenv('TAG_NAME') ?: android.defaultConfig.versionName
+  if (System.getProperty('os.name').startsWith('Windows')) {
+    commandLine 'cmd.exe', '/c', 'npm.cmd', 'run', 'build:web'
+  } else {
+    commandLine 'npm', 'run', 'build:web'
+  }
 }
-preBuild.dependsOn buildWebAssets
+
+def webAssets = tasks.register('stageWebAssets', Sync) {
+  dependsOn buildWebAssets
+  from('../../dist/web') {
+    into 'web'
+    exclude 'web.zip'
+  }
+  into layout.buildDirectory.dir('generated/lcarsAssets')
+}
+preBuild.dependsOn webAssets
 
 tasks.register('copyApkToDist', Copy) {
   from layout.buildDirectory.dir("outputs/apk")

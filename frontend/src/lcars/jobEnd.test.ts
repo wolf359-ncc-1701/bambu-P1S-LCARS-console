@@ -36,3 +36,13 @@ describe('JobEnd', () => {
     expect(j.step(p('FINISH', '255'), 4).hide).toBe(false)
   })
 })
+
+it('restores the unload time on reload only for the same device and job', () => {
+  const clock = new JobEnd()
+  clock.step(p('FINISH', '255'), 1000, 'A')
+  const saved = clock.snapshot()
+  expect(new JobEnd('', saved).step(p('FINISH', '255'), 302000, 'A').hide).toBe(true)
+  expect(new JobEnd('', saved).step(p('FINISH', '255'), 302000, 'B').hide).toBe(false)
+  clock.step(p('RUNNING'), 2000, 'A')
+  expect(clock.snapshot()).toBe('')
+})

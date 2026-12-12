@@ -6,7 +6,7 @@ import { STEP, buildIndex, layerSpan, readLines } from './gcode'
 // here (vi.mock is hoisted above the imports)
 vi.mock('../printer', () => ({ getPrinterConnectionMode: () => 'local', lanTarget: () => null }))
 vi.mock('../utils/device', () => ({ getCurrentDevice: () => null }))
-vi.mock('./thumbnail', () => ({ download3mf: vi.fn(), openFtp: vi.fn() }))
+vi.mock('./thumbnail', () => ({ jobArchive: vi.fn() }))
 
 const frame = (payload: number[]) => {
   const head = new Uint8Array(16)
@@ -53,6 +53,14 @@ describe('camera frame reader', () => {
 })
 
 describe('G-code index', () => {
+  it('uses a complete variable layer table and rejects gaps or descending heights', async () => {
+    const index = async (z: string) => buildIndex('test', new TextEncoder().encode(
+      'M73 L1\n; Z_HEIGHT: 0.22\nM73 L2\n' + z), false)
+    expect([...(await index(';Z:0.38')).layerZ]).toEqual([[1, 0.22], [2, 0.38]])
+    expect((await index('G1 Z0.38')).layerZ.size).toBe(0)
+    expect((await index(';Z:0.21')).layerZ.size).toBe(0)
+  })
+
   const lines = ['; HEADER', 'G28']
   for (let L = 1; L <= 3; L++) {
     lines.push('; CHANGE_LAYER', `; layer num/total_layer_count: ${L}/3`, `M73 L${L}`)

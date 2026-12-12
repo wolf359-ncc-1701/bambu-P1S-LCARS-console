@@ -13,7 +13,7 @@ import { reactive, shallowRef } from 'vue'
 import type { MqttClient } from 'mqtt'
 import type { DevicePrint } from '@bambulab-p1screen/printer-api'
 import { client as printer } from '../printer'
-import { END_CAP_MS, filamentBack } from './jobEnd'
+import { ACTIVE, ENDED, END_CAP_MS, filamentBack, jobKey } from './jobEnd'
 import { clampHoldTarget, createChamberPid, estimateBedZ, type HoldPhase } from './chamberPid'
 import { appendSample, deserializeHistory, serializeHistory, type ChamberSample } from './chamberHistory'
 import { toolPos } from './plant3d'
@@ -29,7 +29,11 @@ const HOLD_KEY = 'lcars_chamber_hold'
 const HIST_KEY = 'lcars_chamber_hist'
 const TIMER_KEY = 'lcars_chamber_timer'
 const PLAN_KEY = 'lcars_chamber_plan'
-const AFTER_KEY = 'lcars_chamber_after'
+// A legacy boolean cannot establish which job or heater it was armed for.
+const AFTER_KEY = 'lcars_chamber_after_v2'
+type StopIntent = {
+  serial: string, heater: string, job: string, ended: number, due: number, sent: number
+}
 
 const read = <T>(key: string, fallback: T): T => {
   try {
@@ -68,12 +72,21 @@ export const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/
 export const chamberLive = () => chamber.hasData && chamber.online && Date.now() - chamber.seen < 30000 && Number.isFinite(chamber.temp)
 
 const initHold = readHold()
+const savedStop = read<StopIntent | null>(AFTER_KEY, null)
+let intent = savedStop && typeof savedStop.job === 'string' && savedStop.job &&
+  [savedStop.ended, savedStop.due, savedStop.sent].every(Number.isFinite) ? savedStop : null
+let lastReport: DevicePrint | undefined
+let lastReportAt = 0
+let lastSerial = ''
+const serial = () => printer.connectOptions?.serial ?? ''
+const heaterId = () => chamber.config.broker + '/' + chamber.config.mac
 const histBuf: ChamberSample[] = loadHistory()
 let lastHistSaveAt = 0
 
 export const chamberHistory = shallowRef<ChamberSample[]>(histBuf.slice())
 
 export const clearChamberHistory = () => {
+  if (printer.isDemo) return
   histBuf.length = 0
   chamberHistory.value = []
   lastHistSaveAt = Date.now()
@@ -97,7 +110,8 @@ export const chamber = reactive({
   timer: read<Timer>(TIMER_KEY, null),
   plan: read<PlanEntry[]>(PLAN_KEY, []),
   // stop heating once the current print ends (one-shot: clears itself when it fires)
-  afterPrint: read<boolean>(AFTER_KEY, false),
+  afterPrint: !!intent,
+  stopStatus: (intent?.sent ? 'pending' : 'idle') as 'pending' | 'idle' | 'failed',
   hold: {
     on: initHold.on,
     target: initHold.target,
@@ -146,7 +160,7 @@ const publish = (topic: string, payload: string) => {
 }
 
 const find = () => {
-  if (!client?.connected || !mac()) return
+  if (printer.isDemo || !client?.connected || !mac()) return
   client.publish(`APPWT${mac()}`, JSON.stringify({ method: 'find', param: '', time: Date.now() }), { qos: 1 })
   client.publish(`findisonline${mac()}`, '{}', { qos: 1 })
 }
@@ -184,10 +198,11 @@ const onMessage = (topic: string, buf: Uint8Array) => {
     if (msg?.version) chamber.version = String(msg.version)
     return
   }
-  if (topic !== `PROWT${mac()}`) return
+  if (printer.isDemo || topic !== `PROWT${mac()}`) return
   const p = msg?.param
   // a truncated report must not poison the readings
-  if (!Array.isArray(p) || p.length < 19 || ![p[3], p[6], p[7]].every(v => Number.isFinite(Number(v)))) return
+  if (!Array.isArray(p) || p.length < 19 || ![0, 1, '0', '1'].includes(p[0]) ||
+      ![p[3], p[6], p[7]].every(v => (typeof v === 'number' || (typeof v === 'string' && v.trim())) && Number.isFinite(Number(v)))) return
   chamber.hasData = true
   chamber.online = true
   chamber.seen = Date.now()
@@ -198,8 +213,14 @@ const onMessage = (topic: string, buf: Uint8Array) => {
   chamber.startT = Number(p[6])
   chamber.stopT = Number(p[7])
   chamber.stopped = Number(p[18]) === 1
-  if (chamber.hold.on) runHold()
-  recordSample(chamber.seen)
+  if (!printer.isDemo && intent?.sent && intent.heater === heaterId() && intent.serial === serial() &&
+      lastReport && lastSerial === intent.serial && jobKey(lastReport) === intent.job &&
+      ENDED.includes(lastReport.gcode_state) && chamber.seen >= intent.sent &&
+      chamber.seen - intent.due < STOP_WINDOW && [1, '1'].includes(p[18]) && !chamber.relay) {
+    finishStop(true)
+  }
+  if (chamber.hold.on && !printer.isDemo) runHold()
+  if (!printer.isDemo && chamber.unit === 'C') recordSample(chamber.seen)
 }
 
 const schedulePoll = () => {
@@ -252,22 +273,31 @@ export const startChamber = async () => {
   c.on('connect', () => {
     if (client !== c) return
     chamber.link = 'connected'
+    chamber.hasData = false
     lastRelayCmdAt = 0
     lastModeSyncAt = 0
     pid.suspend(Date.now())
     c.subscribe([`PROWT${mac()}`, `returnisonline${mac()}`], { qos: 1 })
     find()
   })
-  c.on('close', () => { if (client === c) chamber.link = 'closed' })
-  c.on('error', () => { if (client === c) chamber.link = 'closed' })
+  c.on('close', () => { if (client === c) { chamber.link = 'closed'; chamber.online = false } })
+  c.on('error', () => { if (client === c) { chamber.link = 'closed'; chamber.online = false } })
   // late packets from a client being replaced are ignored
-  c.on('message', (topic, buf) => { if (client === c) onMessage(topic, buf) })
+  c.on('message', (topic, buf, packet) => { if (client === c && !packet?.retain) onMessage(topic, buf) })
   schedulePoll()
   if (!schedTimer) schedTimer = window.setInterval(runSchedule, 15000)
   if (!pidTimer) pidTimer = window.setInterval(runHold, 2000)
 }
 
 export const saveChamberConfig = (cfg: Config) => {
+  if (printer.isDemo) return
+  if (heaterId() !== cfg.broker + '/' + cfg.mac.toUpperCase()) {
+    if (intent) finishStop(false)
+    setChamberHold(false)
+    clearChamberTimer()
+    savePlan([])
+    clearChamberHistory()
+  }
   chamber.config = { mac: cfg.mac.toUpperCase(), broker: cfg.broker }
   write(CFG_KEY, chamber.config)
   startChamber()
@@ -283,6 +313,7 @@ const cmd = (method: string, param: string) => {
   findTimer = window.setTimeout(find, 700)
 }
 export const setChamberMode = (auto: boolean) => {
+  if (printer.isDemo) return
   chamber.hold.on = false
   chamber.hold.duty = 0
   chamber.hold.phase = 'off'
@@ -297,6 +328,9 @@ export const setChamberRelay = (on: boolean) => cmd('relay', on ? 'open' : 'clos
 export const setChamberWork = (on: boolean) => cmd('stop', on ? '0' : '1')
 
 export const setChamberHold = (on: boolean, target?: number) => {
+  if (printer.isDemo) return
+  if (on && (chamber.unit !== 'C' || intent?.due)) return
+  if (on) chamber.stopStatus = 'idle'
   chamber.hold.on = on
   if (target !== undefined) chamber.hold.target = clampHoldTarget(target)
   saveHold()
@@ -319,25 +353,28 @@ export const setChamberHold = (on: boolean, target?: number) => {
 }
 
 export const setChamberHoldTarget = (t: number) => {
+  if (printer.isDemo) return
   chamber.hold.target = clampHoldTarget(t)
   saveHold()
   if (chamber.hold.on) runHold()
 }
 
 export const setChamberPtcGuard = (on: boolean) => {
+  if (printer.isDemo) return
   chamber.hold.ptcGuard = on
   saveHold()
   if (chamber.hold.on) runHold()
 }
 
 const runHold = () => {
+  if (chamber.printer.linked && Date.now() - lastReportAt >= 30000) chamber.printer.linked = false
   if (!chamber.hold.on) {
     chamber.hold.duty = 0
     chamber.hold.phase = 'off'
     return
   }
   const now = Date.now()
-  if (printer.isDemo || !client?.connected || !chamberLive() || chamber.stopped) {
+  if (printer.isDemo || chamber.unit !== 'C' || !client?.connected || !chamberLive() || chamber.stopped || intent?.due) {
     pid.suspend(now)
     chamber.hold.duty = 0
     chamber.hold.phase = 'wait'
@@ -348,7 +385,7 @@ const runHold = () => {
       temp: chamber.temp,
       actualRelay: chamber.relay,
       now,
-      printer: chamber.printer.linked ? chamber.printer : undefined,
+      printer: chamber.printer.linked && now - lastReportAt < 30000 ? chamber.printer : undefined,
     },
     { target: chamber.hold.target, ptcGuard: chamber.hold.ptcGuard },
   )
@@ -401,69 +438,82 @@ const heat = (on: boolean) => {
 
 /* ---- local timer and schedule ---- */
 export const setChamberTimer = (kind: 'start' | 'stop', minutes: number) => {
+  if (printer.isDemo) return
   chamber.timer = { kind, at: Date.now() + minutes * 60000 }
   write(TIMER_KEY, chamber.timer)
 }
 export const clearChamberTimer = () => {
+  if (printer.isDemo) return
   chamber.timer = null
   write(TIMER_KEY, null)
 }
 export const savePlan = (plan: PlanEntry[]) => {
+  if (printer.isDemo) return
   chamber.plan = plan
   write(PLAN_KEY, plan)
 }
 
 /* ---- stop when the print ends ---- */
+const STOP_WINDOW = 10 * 60000
+let onAfterPrint: ((confirmed: boolean) => void) | null = null
+export const onChamberAfterPrint = (fn: (confirmed: boolean) => void) => { onAfterPrint = fn }
+const saveIntent = (next: StopIntent | null) => {
+  intent = next
+  chamber.afterPrint = !!next
+  chamber.stopStatus = next?.sent ? 'pending' : 'idle'
+  write(AFTER_KEY, next)
+}
+const finishStop = (confirmed: boolean) => {
+  saveIntent(null)
+  if (!confirmed) chamber.stopStatus = 'failed'
+  onAfterPrint?.(confirmed)
+}
 export const setChamberAfterPrint = (on: boolean) => {
-  chamber.afterPrint = on
-  write(AFTER_KEY, on)
+  if (printer.isDemo) return
+  if (!on) return saveIntent(null)
+  const p = lastReport
+  if (!p || !ACTIVE.includes(p.gcode_state) || lastSerial !== serial() || !lastSerial ||
+      Date.now() - lastReportAt >= 30000 || jobKey(p) === '||') return
+  saveIntent({ serial: serial(), heater: heaterId(), job: jobKey(p), ended: 0, due: 0, sent: 0 })
 }
 
-/* The same rule as the home page (jobEnd.ts): a print is over once the job has left the
-   running states AND the AMS has drawn the filament back (an external spool or no AMS has
-   nothing to draw back). If the unload never shows, the stop comes twenty minutes after the
-   job ended. */
-const ACTIVE = ['RUNNING', 'PAUSE', 'PREPARE', 'SLICING']
-let wasActive: boolean | null = null
-let lastReport: DevicePrint | undefined
-let endedAt = 0 // the job left the running states while armed: waiting for the filament
-let owedAt = 0 // the filament is back: the stop is owed from here
-let onAfterPrint: (() => void) | null = null
-export const onChamberAfterPrint = (fn: () => void) => { onAfterPrint = fn }
-
+// The printer identity must be re-established after every page load. A published command
+// alone is not confirmation. Only an ensuing device report can complete the request.
 const stopAfterPrint = () => {
+  const req = intent
+  if (!req || printer.isDemo) return
   const now = Date.now()
-  if (!chamber.afterPrint) {
-    endedAt = owedAt = 0
-    return
+  if ((req.due && now - req.due >= STOP_WINDOW) ||
+      (req.ended && !req.due && now - req.ended >= END_CAP_MS + STOP_WINDOW)) return finishStop(false)
+  if (!req.ended || !lastReport || lastSerial !== req.serial || lastSerial !== serial() ||
+      heaterId() !== req.heater || now - lastReportAt >= 30000 ||
+      !ENDED.includes(lastReport.gcode_state) || jobKey(lastReport) !== req.job) return
+  if (!req.due && (filamentBack(lastReport) || now - req.ended >= END_CAP_MS)) {
+    req.due = now
+    saveIntent(req)
   }
-  if (endedAt && !owedAt && lastReport && (filamentBack(lastReport) || now - endedAt >= END_CAP_MS)) owedAt = now
-  if (!owedAt) return
-  // the heater may be offline at that moment: keep trying for ten minutes, like the timer
-  if (now - owedAt > 600000) {
-    endedAt = owedAt = 0
-    return
-  }
-  if (!client?.connected || !chamberLive()) return
+  if (!req.due || !client?.connected || !chamberLive() || (req.sent && now - req.sent < 15000)) return
   try { heat(false) } catch { return }
-  endedAt = owedAt = 0
-  setChamberAfterPrint(false)
-  onAfterPrint?.()
+  req.sent = now
+  saveIntent(req)
 }
 
-/* Fed with every status report from the printer. */
-export const chamberPrintReport = (p: DevicePrint | undefined) => {
+export const chamberPrintReport = (p: DevicePrint | undefined, sliceZ?: number) => {
+  if (printer.isDemo) return
   const state = p?.gcode_state
-  // a lost link reports nothing or UNKNOWN: that is not the end of the print
   if (!p || !state || state === 'UNKNOWN') {
+    lastReport = undefined
     chamber.printer.linked = false
     return
   }
+  lastReport = p
+  lastReportAt = Date.now()
+  lastSerial = serial()
   const bedTemp = Number(p.bed_temper)
   const bedTarget = Number(p.bed_target_temper)
   chamber.printer.bedTemp = Number.isFinite(bedTemp) ? bedTemp : NaN
   chamber.printer.bedTarget = Number.isFinite(bedTarget) ? bedTarget : NaN
-  chamber.printer.bedZ = estimateBedZ({
+  chamber.printer.bedZ = sliceZ ?? estimateBedZ({
     gcodeState: state,
     layerNum: p.layer_num,
     nozzleDiameter: p.nozzle_diameter,
@@ -473,33 +523,37 @@ export const chamberPrintReport = (p: DevicePrint | undefined) => {
   chamber.printer.auxFan = ((gear >>> 8) & 0xFF) / 255
   chamber.printer.chamberFan = ((gear >>> 16) & 0xFF) / 255
   chamber.printer.linked = true
-  if (printer.isDemo) return
-  lastReport = p
-  const active = ACTIVE.includes(state)
-  if (active) {
-    endedAt = owedAt = 0
-  } else if (wasActive && chamber.afterPrint) {
-    endedAt = Date.now()
+  if (!intent) return
+  const key = jobKey(p)
+  if (state === 'IDLE') return finishStop(false)
+  if (!lastSerial || key === '||') return
+  if (intent.serial !== lastSerial || intent.heater !== heaterId() ||
+      intent.job !== key || (intent.ended && ACTIVE.includes(state))) return finishStop(false)
+  if (!intent.ended && ENDED.includes(state)) {
+    intent.ended = Date.now()
+    saveIntent(intent)
   }
-  wasActive = active
   stopAfterPrint()
 }
 
 const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
 
 const runSchedule = () => {
+  if (printer.isDemo) return
   // act only on a heater that is reporting: its state decides what to send
   stopAfterPrint()
+  if (intent?.due) return
   if (!client?.connected || !chamberLive()) return
   const now = Date.now()
   const tm = chamber.timer
-  if (tm && now >= tm.at) {
+  if (tm && now >= tm.at && (tm.kind === 'stop' || chamber.unit === 'C')) {
     clearChamberTimer()
     // a timer that fell due long ago (screen was off) is dropped, not executed late
     if (now - tm.at < 600000) {
       try { heat(tm.kind === 'start') } catch { /* link down: dropped */ }
     }
   }
+  if (chamber.unit !== 'C') return
   const d = new Date(now)
   let changed = false
   for (const e of chamber.plan) {

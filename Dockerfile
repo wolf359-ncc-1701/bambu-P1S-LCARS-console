@@ -15,7 +15,7 @@ RUN npm run build
 FROM node:23-alpine AS runner
 WORKDIR /app
 
-LABEL org.opencontainers.image.source="https://github.com/0x5e/bambulab-p1screen"
+LABEL org.opencontainers.image.source="https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console"
 LABEL org.opencontainers.image.description="Control screen software for the Bambu Lab P1 series upgrade kit."
 LABEL org.opencontainers.image.licenses="MIT"
 

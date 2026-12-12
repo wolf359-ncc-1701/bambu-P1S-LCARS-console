@@ -8,6 +8,12 @@ const print = shallowRef<DevicePrint | undefined>(client.device.print)
 const modules = shallowRef<Module[] | undefined>(client.device.module)
 // bumps on every connection state change, so link status re-renders even when no data changed
 const linkVersion = shallowRef(0)
+const fresh = shallowRef(false)
+let expiry: ReturnType<typeof setTimeout> | undefined
+const invalidate = () => {
+  clearTimeout(expiry)
+  fresh.value = false
+}
 
 let bound = false
 
@@ -17,18 +23,23 @@ const syncClientState = () => {
 }
 
 const handleMqttStateChange = () => {
+  if (!client.mqttClient?.connected) invalidate()
   syncClientState()
   linkVersion.value++
 }
 
 const handlePrintPushStatus = () => {
   syncClientState()
+  clearTimeout(expiry)
+  fresh.value = !!print.value
+  expiry = setTimeout(invalidate, 45000)
 }
 
 export const bindPrinterClient = () => {
   if (bound) return
   bound = true
   syncClientState()
+  if (document.documentElement.hasAttribute('data-chrome-layout-diff-fixture')) handlePrintPushStatus()
 
   client.on(PrinterEvent.MQTT_STATE_CHANGE, handleMqttStateChange)
   client.on(PrinterEvent.PRINT_PUSH_STATUS, handlePrintPushStatus)
@@ -37,6 +48,7 @@ export const bindPrinterClient = () => {
 export const unbindPrinterClient = () => {
   if (!bound) return
   bound = false
+  invalidate()
 
   client.off(PrinterEvent.MQTT_STATE_CHANGE, handleMqttStateChange)
   client.off(PrinterEvent.PRINT_PUSH_STATUS, handlePrintPushStatus)
@@ -54,6 +66,7 @@ export const refreshPrinter = () => {
 
 export const usePrinterStore = () => ({
   device: print,
+  fresh,
   modules,
   linkVersion,
 })

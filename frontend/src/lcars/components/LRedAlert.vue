@@ -1,47 +1,49 @@
 <template>
   <!-- Red alert is a layout state: the frame recolours (data-alert on the shell) and the
        content area makes room for the canonical alert emblem, flanked by pulsing pillars. -->
-  <div class="ra">
-    <div v-for="side in ['l', 'r']" :key="side" class="ra-bars" :class="`ra-${side}`">
-      <div v-for="row in 2" :key="row" class="ra-row">
-        <span
-          v-for="i in 9"
-          :key="i"
-          ref="bars"
-          class="ra-bar"
-          :data-k="side === 'l' ? 9 - i : i - 1"
-          :style="barStyle(side, i)"
-        ><i></i></span>
+  <div class="ra" role="alertdialog" :aria-label="t('x.cond_red')" ref="panel" tabindex="-1">
+    <div class="ra-inner">
+      <div v-for="side in ['l', 'r']" :key="side" class="ra-bars" :class="`ra-${side}`">
+        <div v-for="row in 2" :key="row" class="ra-row">
+          <span
+            v-for="i in 9"
+            :key="i"
+            ref="bars"
+            class="ra-bar"
+            :data-k="side === 'l' ? 9 - i : i - 1"
+            :style="barStyle(side, i)"
+          ><i></i></span>
+        </div>
       </div>
-    </div>
 
-    <svg class="ra-emb" width="200" height="164" viewBox="-110 -88 220 176" aria-hidden="true">
-      <defs>
-        <clipPath id="raWing"><path :d="WING" /></clipPath>
-      </defs>
-      <g v-for="flip in [1, -1]" :key="flip" :transform="`scale(1 ${flip})`">
-        <path :d="WING" fill="#FF1A00" />
-        <rect x="-40" y="-90" width="80" height="64" fill="#000" />
-        <g clip-path="url(#raWing)">
-          <g v-for="i in 9" :key="i" :opacity="1 - (i - 1) * .09">
-            <rect x="-36" :y="-31 - (i - 1) * 5.2" width="72" height="3" fill="#FF1A00" />
-            <rect x="-30" :y="-30.1 - (i - 1) * 5.2" width="60" height=".9" fill="#FF9A2A" />
+      <svg class="ra-emb" width="200" height="164" viewBox="-110 -88 220 176" aria-hidden="true">
+        <defs>
+          <clipPath id="raWing"><path :d="WING" /></clipPath>
+        </defs>
+        <g v-for="flip in [1, -1]" :key="flip" :transform="`scale(1 ${flip})`">
+          <path :d="WING" fill="#FF1A00" />
+          <rect x="-40" y="-90" width="80" height="64" fill="#000" />
+          <g clip-path="url(#raWing)">
+            <g v-for="i in 9" :key="i" :opacity="1 - (i - 1) * .09">
+              <rect x="-36" :y="-31 - (i - 1) * 5.2" width="72" height="3" fill="#FF1A00" />
+              <rect x="-30" :y="-30.1 - (i - 1) * 5.2" width="60" height=".9" fill="#FF9A2A" />
+            </g>
           </g>
         </g>
-      </g>
-      <rect x="-105" y="-18" width="30" height="36" fill="#FF1A00" />
-      <rect x="75" y="-18" width="30" height="36" fill="#FF1A00" />
-      <text x="0" y="1" text-anchor="middle" class="ra-word" transform="scale(1.45 1)">{{ t('x.red_alert') }}</text>
-      <text x="0" y="16" text-anchor="middle" class="ra-cond">{{ t('x.condition_red') }}</text>
-    </svg>
+        <rect x="-105" y="-18" width="30" height="36" fill="#FF1A00" />
+        <rect x="75" y="-18" width="30" height="36" fill="#FF1A00" />
+        <text x="0" y="1" text-anchor="middle" class="ra-word" transform="scale(1.45 1)">{{ t('x.red_alert') }}</text>
+        <text x="0" y="16" text-anchor="middle" class="ra-cond">{{ t('x.condition_red') }}</text>
+      </svg>
 
-    <div class="ra-info">
-      <div class="ra-code num">{{ code }}</div>
-      <div class="ra-text" :lang="text ? hmsLang(locale) : undefined">{{ text || t('x.cond_red') }}</div>
+      <div class="ra-info">
+        <div class="ra-code num">{{ code }}</div>
+        <div class="ra-text" :lang="text ? hmsLang(locale) : undefined">{{ text || t('x.cond_red') }}</div>
+      </div>
+      <LBtn class="ra-b1" :label="t('x.resume')" tone="o3" shape="pl" @press="resume" />
+      <LBtn class="ra-b2" :label="t('x.alert_log')" tone="g3" @press="router.push('/alerts')" />
+      <LBtn class="ra-b3" :label="t('x.alert_ack')" tone="r" shape="pr" @press="ack" />
     </div>
-    <LBtn class="ra-b1" :label="t('x.resume')" tone="o3" shape="pl" @press="resume" />
-    <LBtn class="ra-b2" :label="t('x.alert_log')" tone="g3" @press="router.push('/alerts')" />
-    <LBtn class="ra-b3" :label="t('x.alert_ack')" tone="r" shape="pr" @press="ack" />
   </div>
 </template>
 
@@ -85,8 +87,12 @@ const pulse = (f: number) => {
   if (f < .7) return 2 - ((f - .42) / .28) * 1.3
   return .7
 }
+const panel = ref<HTMLElement>()
+let previous: HTMLElement | null = null
 let pulseTimer = 0
 onMounted(() => {
+  previous = document.activeElement as HTMLElement
+  panel.value?.focus()
   let t = 0
   pulseTimer = window.setInterval(() => {
     if (document.hidden) return
@@ -99,14 +105,18 @@ onMounted(() => {
     }
   }, 100)
 })
-onBeforeUnmount(() => window.clearInterval(pulseTimer))
+onBeforeUnmount(() => {
+  window.clearInterval(pulseTimer)
+  window.requestAnimationFrame(() => { if (previous?.isConnected) previous.focus() })
+})
 
 const resume = () => run(t('x.resume'), () => client.setResume(), m => t('x.failed', { message: m }))
 const ack = () => { ui.ackedError = device.value?.print_error ?? 0 }
 </script>
 
 <style scoped>
-.ra { position: absolute; left: 104px; top: 76px; width: 532px; height: 268px; background: #000; z-index: 5; }
+.ra { position: absolute; left: 104px; top: 76px; right: 4px; height: 268px; background: #000; z-index: 5; }
+.ra-inner { position: relative; width: 532px; height: 268px; margin: 0 auto; }
 .ra-emb { position: absolute; left: 166px; top: 4px; }
 .ra-word { font: 900 24px/1 'Arial Black', Roboto, sans-serif; fill: #FF2A10; letter-spacing: .06em; }
 .ra-cond { font: 300 8px/1 var(--lfont); fill: #FF9A2A; letter-spacing: .2em; }
