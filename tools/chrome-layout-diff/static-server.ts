@@ -73,6 +73,18 @@ export const startStaticServer = async (rootDir: string, port = 0) => {
       response.end(result.body)
       return
     }
+    // Home selects an idle hint in ten-minute slots. Start each idle fixture
+    // in the same slot, but let elapsed time advance for timers and retries.
+    if (path.basename(result.filePath) === 'index.html' && url.searchParams.get('__chromeLayoutDiffFixture') === 'P1S_IDLE') {
+      const clock = `<script>(function () {
+        const now = Date.now
+        const offset = Date.UTC(2026, 0, 1, 12, 1) - now()
+        Date.now = () => now() + offset
+      })()</script>`
+      response.writeHead(200, { 'content-type': contentTypes['.html'] })
+      response.end(fs.readFileSync(result.filePath, 'utf8').replace('<head>', '<head>' + clock))
+      return
+    }
     sendFile(response, result.filePath)
   })
 
