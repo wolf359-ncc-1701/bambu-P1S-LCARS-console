@@ -9,7 +9,7 @@
         type="button"
         class="cc-w body-t"
         :class="[{ on: winKey === w.k }, i === 0 ? 'w-l' : i === HIST_WINDOWS.length - 1 ? 'w-r' : '']"
-        :style="{ left: `${i * 37}px` }"
+        :style="{ left: `${i * 34}px` }"
         @click="winKey = w.k; scrubIdx = -1"
       >{{ t(`x.ch_win_${w.k}`) }}</button>
 
@@ -20,6 +20,12 @@
         :aria-pressed="showPtc"
         @click="showPtc = !showPtc"
       >PTC</button>
+
+      <button
+        type="button"
+        class="cc-hist body-t"
+        @click="openChamberHistory()"
+      >{{ t('x.ch_hist_btn') }}</button>
 
       <div class="cc-ro body-t ell">
         <template v-if="scrubPt">
@@ -67,6 +73,19 @@
         :height="autoBand.h"
         fill="#1C3C55"
         opacity="0.38"
+      />
+
+      <!-- subtle 55°C WiFi thermal limit reference during Hold -->
+      <line
+        v-if="ch.hold.on && wifiY !== null"
+        :x1="X0"
+        :y1="wifiY"
+        :x2="X1"
+        :y2="wifiY"
+        stroke="#FF5A3C"
+        stroke-width="1"
+        stroke-dasharray="2 3"
+        opacity="0.55"
       />
 
       <!-- 70°C PTC klixon limit line when PTC overlay is active -->
@@ -170,6 +189,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { chamber as ch, chamberHistory } from '../chamber'
 import { GAP_MS, HIST_WINDOWS, buildChamberChart, formatClockHM, type HistWindowKey } from '../chamberHistory'
+import { WIFI_CEIL_TEMP } from '../chamberPid'
+import { openChamberHistory } from '../ui'
 
 const X0 = 2
 const X1 = 270
@@ -220,6 +241,11 @@ const yOf = (v: number) => {
 }
 
 const yTickPos = computed(() => chart.value.yTicks.map(v => ({ v, y: yOf(v) })))
+
+const wifiY = computed(() => {
+  if (WIFI_CEIL_TEMP < chart.value.yMin - 1 || WIFI_CEIL_TEMP > chart.value.yMax + 1) return null
+  return yOf(WIFI_CEIL_TEMP)
+})
 
 const cutoffY = computed(() => {
   if (70 < chart.value.yMin - 2 || 70 > chart.value.yMax + 2) return null
@@ -321,7 +347,7 @@ const clearScrub = () => { scrubIdx.value = -1 }
 .cc-w {
   position: absolute;
   top: 0;
-  width: 36px;
+  width: 33px;
   height: 18px;
   border: 0;
   padding: 0;
@@ -348,9 +374,9 @@ const clearScrub = () => { scrubIdx.value = -1 }
 
 .cc-ptc {
   position: absolute;
-  left: 151px;
+  left: 138px;
   top: 0;
-  width: 38px;
+  width: 32px;
   height: 18px;
   border: 0;
   border-radius: 9px;
@@ -367,11 +393,31 @@ const clearScrub = () => { scrubIdx.value = -1 }
 .cc-ptc::before { content: ''; position: absolute; left: -2px; right: -2px; top: -5px; bottom: -5px; }
 .cc-ptc.on { background: var(--y4); color: #000; }
 
+.cc-hist {
+  position: absolute;
+  left: 173px;
+  top: 0;
+  width: 38px;
+  height: 18px;
+  border: 0;
+  border-radius: 9px;
+  padding: 0;
+  background: var(--c2);
+  color: #000;
+  font: 600 10px/18px var(--lfont-body);
+  text-align: center;
+  cursor: pointer;
+  outline: none;
+  -webkit-appearance: none;
+}
+.cc-hist::before { content: ''; position: absolute; left: -2px; right: -2px; top: -5px; bottom: -5px; }
+.cc-hist:active { opacity: .72; }
+
 .cc-ro {
   position: absolute;
-  left: 193px;
+  left: 214px;
   top: 0;
-  width: 107px;
+  width: 86px;
   height: 18px;
   line-height: 18px;
   font-size: 11px;

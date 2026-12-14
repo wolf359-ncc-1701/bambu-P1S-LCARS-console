@@ -19,6 +19,7 @@ import java.util.HashMap;
 
 import org.json.JSONObject;
 import org.json.JSONTokener;
+import java.util.List;
 import java.util.Map;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -32,7 +33,9 @@ public final class WebService extends NanoWSD {
   private final DeviceInfoProvider deviceInfoProvider;
   private final WebRootProvider webRootProvider;
   private final File logFile;
+  private final ChamberLogStore chamberLogStore;
   private static final long LOG_MAX_BYTES = 1024 * 1024;
+  private static final long CHAMBER_LOG_MAX_BODY = 256 * 1024;
 
   public WebService(int port, Context context, DeviceInfoProvider deviceInfoProvider, WebRootProvider webRootProvider) {
     super(port);
@@ -41,6 +44,7 @@ public final class WebService extends NanoWSD {
     this.deviceInfoProvider = deviceInfoProvider;
     this.webRootProvider = webRootProvider;
     this.logFile = new File(new File(context.getFilesDir(), "logs"), "frontend.log");
+    this.chamberLogStore = new ChamberLogStore(context);
   }
 
   @Override
@@ -66,6 +70,20 @@ public final class WebService extends NanoWSD {
 
     if ("/api/log".equals(uri)) {
       return Method.POST == session.getMethod() ? appendLog(session) : readLog();
+    }
+
+    if ("/api/chamber-log/files".equals(uri)) {
+      return Method.GET == session.getMethod()
+        ? listChamberLogFiles()
+        : NanoHTTPD.newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, "text/plain", "Method Not Allowed");
+    }
+
+    if ("/api/chamber-log".equals(uri)) {
+      Method m = session.getMethod();
+      if (Method.POST == m) return appendChamberLog(session);
+      if (Method.GET == m) return readChamberLog(session);
+      if (Method.DELETE == m) return deleteChamberLog(session);
+      return NanoHTTPD.newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, "text/plain", "Method Not Allowed");
     }
 
     if (Method.GET != session.getMethod()) {
@@ -208,6 +226,123 @@ public final class WebService extends NanoWSD {
       return NanoHTTPD.newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "log read failed");
     }
   }
+
+  private static String firstParam(Map<String, List<String>> params, String key) {
+    if (params == null) return null;
+    List<String> list = params.get(key);
+    if (list == null || list.isEmpty()) return null;
+    String val = list.get(0);
+    return val != null ? val.trim() : null;
+  }
+
+  private static Long longParam(Map<String, List<String>> params, String key) {
+    String val = firstParam(params, key);
+    if (val == null || val.isEmpty()) return null;
+    try {
+      double d = Double.parseDouble(val);
+      return Double.isNaN(d) || Double.isInfinite(d) ? null : Math.round(d);
+    } catch (NumberFormatException ignored) {
+      return null;
+    }
+  }
+
+  private static Response jsonNoStore(Response.IStatus status, String json) {
+    Response r = NanoHTTPD.newFixedLengthResponse(status, "application/json; charset=utf-8", json);
+    r.addHeader("Cache-Control", "no-store");
+    return r;
+  }
+
+  private Response listChamberLogFiles() {
+    try {
+      return jsonNoStore(Response.Status.OK, chamberLogStore.listFilesJson());
+    } catch (Exception e) {
+      Log.e(TAG, "failed to list chamber log files", e);
+      return jsonNoStore(Response.Status.INTERNAL_ERROR, "{\"error\":\"chamber log list failed\"}");
+    }
+  }
+
+  private Response appendChamberLog(IHTTPSession session) {
+    try {
+      String cl = session.getHeaders().get("content-length");
+      long len;
+      try {
+        len = cl == null ? 0 : Long.parseLong(cl.trim());
+      } catch (NumberFormatException e) {
+        return jsonNoStore(Response.Status.BAD_REQUEST, "{\"ok\":false,\"error\":\"bad length\"}");
+      }
+      if (len <= 0) {
+        return jsonNoStore(Response.Status.OK, "{\"ok\":true,\"written\":0}");
+      }
+      if (len > CHAMBER_LOG_MAX_BODY) {
+        Response r = jsonNoStore(Response.Status.BAD_REQUEST, "{\"ok\":false,\"error\":\"too large\"}");
+        r.closeConnection(true);
+        return r;
+      }
+      Map<String, String> files = new HashMap<>();
+      session.parseBody(files);
+      String body = files.get("postData");
+      if (body == null || body.isEmpty()) {
+        return jsonNoStore(Response.Status.OK, "{\"ok\":true,\"written\":0}");
+      }
+      return jsonNoStore(Response.Status.OK, chamberLogStore.appendBatch(body));
+    } catch (IllegalArgumentException e) {
+      return jsonNoStore(Response.Status.BAD_REQUEST, "{\"ok\":false,\"error\":\"invalid payload\"}");
+    } catch (Exception e) {
+      Log.e(TAG, "failed to write chamber log", e);
+      return jsonNoStore(Response.Status.INTERNAL_ERROR, "{\"ok\":false,\"error\":\"chamber log write failed\"}");
+    }
+  }
+
+  private Response readChamberLog(IHTTPSession session) {
+    Map<String, List<String>> params = session.getParameters();
+    String date = firstParam(params, "date");
+    if (date != null && !date.isEmpty() && !ChamberLogStore.DATE_RE.matcher(date).matches()) {
+      return NanoHTTPD.newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain; charset=utf-8", "Invalid date format");
+    }
+    if (date != null && date.isEmpty()) date = null;
+
+    Long fromMs = longParam(params, "from");
+    Long toMs = longParam(params, "to");
+    Long maxLong = longParam(params, "max");
+    int maxPts = maxLong == null ? 600 : (int) Math.max(20L, Math.min(2400L, maxLong));
+    String format = firstParam(params, "format");
+    String raw = firstParam(params, "raw");
+    boolean isJson = "json".equalsIgnoreCase(format) && !"1".equals(raw);
+
+    try {
+      if (isJson) {
+        return jsonNoStore(Response.Status.OK, chamberLogStore.queryJson(date, fromMs, toMs, maxPts));
+      }
+      InputStream in = chamberLogStore.openRawJsonlStream(date, fromMs, toMs);
+      Response r = NanoHTTPD.newChunkedResponse(Response.Status.OK, "application/x-ndjson; charset=utf-8", in);
+      r.addHeader("Cache-Control", "no-store");
+      return r;
+    } catch (Exception e) {
+      Log.e(TAG, "failed to read chamber log", e);
+      return NanoHTTPD.newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain; charset=utf-8", "chamber log read failed");
+    }
+  }
+
+  private Response deleteChamberLog(IHTTPSession session) {
+    Map<String, List<String>> params = session.getParameters();
+    String allParam = firstParam(params, "all");
+    boolean all = "1".equals(allParam) || "true".equalsIgnoreCase(allParam);
+    String date = firstParam(params, "date");
+    if (date != null && !date.isEmpty() && !ChamberLogStore.DATE_RE.matcher(date).matches()) {
+      return jsonNoStore(Response.Status.BAD_REQUEST, "{\"ok\":false,\"error\":\"invalid date format\"}");
+    }
+    if (!all && (date == null || date.isEmpty())) {
+      return jsonNoStore(Response.Status.BAD_REQUEST, "{\"ok\":false,\"error\":\"Provide ?date=YYYY-MM-DD or ?all=1\"}");
+    }
+    try {
+      int deleted = chamberLogStore.deleteLogs(date, all);
+      return jsonNoStore(Response.Status.OK, "{\"ok\":true,\"deleted\":" + deleted + "}");
+    } catch (Exception e) {
+      Log.e(TAG, "failed to delete chamber log", e);
+      return jsonNoStore(Response.Status.INTERNAL_ERROR, "{\"ok\":false,\"error\":\"chamber log delete failed\"}");
+    }
+  }
+
 
   private AssetResult openAsset(String uri) {
     AssetManager assets = appContext.getAssets();

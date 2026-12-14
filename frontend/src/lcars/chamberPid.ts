@@ -31,6 +31,7 @@ export type PrinterThermalCtx = {
 export type ChamberPidConfig = {
   target: number
   ptcGuard: boolean
+  alwaysOnFan?: boolean // true when turbo fan is wired always-on independent of relay (no dead-air soakback)
   ambient?: number
 }
 
@@ -60,6 +61,7 @@ export type ChamberPidOut = {
 export const MIN_HOLD_TEMP = 15
 export const MAX_HOLD_TEMP = 70
 export const MAX_SAFE_TEMP = 70
+export const WIFI_CEIL_TEMP = 55.0
 export const OVERTEMP_MARGIN = 2.0
 export const MIN_ON_MS = 6_000
 export const MIN_OFF_MS = 8_000
@@ -72,7 +74,7 @@ export const CUTOFF_COOLDOWN_MS = 28_000
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
 export const clampHoldTarget = (v: number) =>
-  Number(clamp(Number.isFinite(v) ? v : 55, MIN_HOLD_TEMP, MAX_HOLD_TEMP).toFixed(1))
+  Number(clamp(Number.isFinite(v) ? v : 53, MIN_HOLD_TEMP, MAX_HOLD_TEMP).toFixed(1))
 
 export const estimateBedZ = (opts: {
   gcodeState?: string
@@ -102,6 +104,7 @@ export class ChamberPidController {
   private startedAt = 0
 
   /* Virtual PTC thermal observer + post-shutoff soakback + 70°C cutoff detector */
+  private alwaysOnFanMode: boolean | null = null
   private ptcDelta = 0
   private ptcCoreDelta = 0
   private relayOffSec = 0
@@ -145,6 +148,7 @@ export class ChamberPidController {
 
   step(input: ChamberPidInput, cfg: ChamberPidConfig): ChamberPidOut {
     const target = clampHoldTarget(cfg.target)
+    const alwaysOnFan = Boolean(cfg.alwaysOnFan)
     const ambient = Number.isFinite(cfg.ambient) ? (cfg.ambient as number) : 22
     const now = input.now
     const temp = input.temp
@@ -154,6 +158,14 @@ export class ChamberPidController {
     const bedTarget = Number.isFinite(pr?.bedTarget) ? (pr!.bedTarget as number) : NaN
     const chamberFan = clamp(Number.isFinite(pr?.chamberFan) ? (pr!.chamberFan as number) : 0, 0, 1)
     const auxFan = clamp(Number.isFinite(pr?.auxFan) ? (pr!.auxFan as number) : 0, 0, 1)
+
+    if (this.alwaysOnFanMode === null) {
+      this.alwaysOnFanMode = alwaysOnFan
+      this.ptcDeltaMax = alwaysOnFan ? 16.5 : 21.5
+    } else if (this.alwaysOnFanMode !== alwaysOnFan) {
+      this.alwaysOnFanMode = alwaysOnFan
+      this.ptcDeltaMax = alwaysOnFan ? Math.min(this.ptcDeltaMax, 16.5) : Math.max(this.ptcDeltaMax, 21.5)
+    }
 
     if (!Number.isFinite(temp)) {
       return {
@@ -227,7 +239,7 @@ export class ChamberPidController {
           (0.008 + dropFrac * 0.024 + pinchBoost) * auxMix * Math.max(0, bedTemp - this.tempEst),
           0,
           2.6,
-        )
+        ) * (alwaysOnFan ? 0.55 : 1.0)
       }
     }
     const ptcIntakeEst = this.tempEst - baffleCool + plumeWarm
@@ -241,15 +253,21 @@ export class ChamberPidController {
     if (dt > 0) {
       if (input.actualRelay) {
         this.relayOffSec = 0
-        // Deep thermal block charges slowly (~150s) only during long continuous ramps
-        this.ptcCoreDelta += (this.ptcDeltaMax - this.ptcCoreDelta) * (1 - Math.exp(-dt / 150))
-        this.ptcDelta += (this.ptcDeltaMax - this.ptcDelta) * (1 - Math.exp(-dt / 55))
+        // Under always-on forced airflow, PTC settles faster and stores less dead-air soakback
+        const tauCoreHeat = alwaysOnFan ? 130 : 150
+        const tauHeat = alwaysOnFan ? 48 : 55
+        this.ptcCoreDelta += (this.ptcDeltaMax - this.ptcCoreDelta) * (1 - Math.exp(-dt / tauCoreHeat))
+        this.ptcDelta += (this.ptcDeltaMax - this.ptcDelta) * (1 - Math.exp(-dt / tauHeat))
       } else {
         this.relayOffSec += dt
-        this.ptcCoreDelta *= Math.exp(-dt / 110)
-        // Heavy continuous heat soakback only slows cooling briefly when block is deeply saturated
-        const deepSoak = this.ptcCoreDelta > 15 && this.relayOffSec >= 15 && this.relayOffSec <= 45
-        const tauCool = deepSoak ? 68 : 48
+        const tauCoreCool = alwaysOnFan ? 45 : 110
+        this.ptcCoreDelta *= Math.exp(-dt / tauCoreCool)
+        let tauCool = 22
+        if (!alwaysOnFan) {
+          // Heavy continuous heat soakback slows cooling briefly when block is deeply saturated
+          const deepSoak = this.ptcCoreDelta > 15 && this.relayOffSec >= 15 && this.relayOffSec <= 45
+          tauCool = deepSoak ? 68 : 48
+        }
         this.ptcDelta *= Math.exp(-dt / tauCool)
       }
     }
@@ -299,15 +317,16 @@ export class ChamberPidController {
         const resumeFloor = Math.min(PTC_RESUME_C, ptcIntakeEst + Math.max(1.5, PTC_SOFT_CEIL_C - ptcIntakeEst - 1.5))
         if (ptcEst <= resumeFloor) this.ptcCooling = false
       }
-      if (ptcIntakeEst >= 44) {
+      if (ptcIntakeEst >= (alwaysOnFan ? 46 : 44)) {
         const margin = Math.max(2.0, PTC_CUTOFF_C - ptcIntakeEst)
-        dutyCap = clamp(margin / (this.ptcDeltaMax * 1.06), 0.25, 1.0)
+        dutyCap = clamp(margin / (this.ptcDeltaMax * (alwaysOnFan ? 1.03 : 1.06)), 0.25, 1.0)
       }
-      // Hot-bed stagnant-duct soft-start: flush warm stagnant air inside the right-wall AHS housing
-      // next to a hot bed (>=60°C) with <=68% pulsed duty for the first 75s to prevent inrush 70°C trips
-      const runAgeSec = this.startedAt > 0 ? (now - this.startedAt) / 1000 : 999
-      if (Number.isFinite(bedTemp) && bedTemp >= 60 && this.tempEst >= 43 && runAgeSec < 75) {
-        dutyCap = Math.min(dutyCap, 0.68)
+      // Hot-bed stagnant-duct soft-start applies only to parallel-fan setups (always-on fan keeps duct flushed)
+      if (!alwaysOnFan) {
+        const runAgeSec = this.startedAt > 0 ? (now - this.startedAt) / 1000 : 999
+        if (Number.isFinite(bedTemp) && bedTemp >= 60 && this.tempEst >= 43 && runAgeSec < 75) {
+          dutyCap = Math.min(dutyCap, 0.68)
+        }
       }
     } else {
       this.ptcCooling = false
@@ -343,9 +362,10 @@ export class ChamberPidController {
       1,
     )
     const baffleRatio = clamp(0.15 + 0.20 * (1 - bedAboveProbe) + 0.65 * (1 - underClearance), 0, 1)
-    const kp = 0.42 * (1 + 0.14 * (1 - baffleRatio))
-    const kd = 11.5 * (1 + 0.20 * baffleRatio)
-    const brakeLead = 6.0 + 2.0 * baffleRatio
+    const kp = (alwaysOnFan ? 0.52 : 0.42) * (1 + 0.14 * (1 - baffleRatio))
+    const kd = (alwaysOnFan ? 13.5 : 11.5) * (1 + 0.20 * baffleRatio)
+    const ki = alwaysOnFan ? 0.0095 : 0.0075
+    const brakeLead = (alwaysOnFan ? 7.5 : 6.0) + 2.0 * baffleRatio
 
     const err = target - this.tempEst
     const uP = kp * err
@@ -356,7 +376,7 @@ export class ChamberPidController {
       const satHigh = uPre >= dutyCap && err > 0
       const satLow = uPre <= 0 && err < 0
       if (!satHigh && !satLow) {
-        this.integral = clamp(this.integral + 0.0075 * err * dt, -0.45, 0.62)
+        this.integral = clamp(this.integral + ki * err * dt, -0.45, 0.62)
       }
     }
 
@@ -378,32 +398,48 @@ export class ChamberPidController {
     } else if (this.desiredRelay) {
       const elapsedOn = now - this.switchedAt
       const canCoolOff = this.ptcCooling && elapsedOn >= MIN_ON_MS
-      const debtOff = Math.abs(err) <= 1.2 ? -1.8 : -2.6
-      const predictiveBrake = (temp >= target + 0.08 && this.rate > -0.003)
-        || (this.rate > 0.001 && this.tempEst + this.rate * brakeLead >= target - 0.02 && temp >= target - 0.18)
-      if (canCoolOff || (elapsedOn >= MIN_ON_MS && (predictiveBrake || duty <= 0.02 || (duty < 0.94 && this.pulseDebt <= debtOff)))) {
+      const debtOff = alwaysOnFan
+        ? (Math.abs(err) <= 0.8 ? -1.25 : Math.abs(err) <= 1.5 ? -1.6 : -2.4)
+        : (Math.abs(err) <= 1.2 ? -1.8 : -2.6)
+      const predictiveBrake = alwaysOnFan
+        ? (temp >= target + 0.05 && this.rate > -0.002)
+          || (this.rate > 0.0008 && this.tempEst + this.rate * brakeLead >= target - 0.03 && temp >= target - 0.25)
+          || temp >= target + 0.30
+        : (temp >= target + 0.08 && this.rate > -0.003)
+          || (this.rate > 0.001 && this.tempEst + this.rate * brakeLead >= target - 0.02 && temp >= target - 0.18)
+      const softOverTarget = alwaysOnFan && temp >= target + 0.35
+      if (softOverTarget) this.pulseDebt = Math.min(this.pulseDebt, 0)
+      if (canCoolOff || (elapsedOn >= MIN_ON_MS && (softOverTarget || predictiveBrake || duty <= 0.02 || (duty < 0.94 && this.pulseDebt <= debtOff)))) {
         this.desiredRelay = false
         this.switchedAt = now
       }
     } else {
       const elapsedOff = now - this.switchedAt
-      const debtOn = Math.abs(err) <= 1.2 ? 1.8 : 2.5
-      const fallingCatch = this.rate <= -0.005
-        && (temp <= target + 0.05 || this.tempEst + this.rate * 6.0 <= target - 0.02)
-        && temp <= target + 0.15
-      const soakFlush = elapsedOff >= 14_000
+      const debtOn = alwaysOnFan
+        ? (Math.abs(err) <= 0.8 ? 1.25 : Math.abs(err) <= 1.5 ? 1.6 : 2.4)
+        : (Math.abs(err) <= 1.2 ? 1.8 : 2.5)
+      const fallingCatch = alwaysOnFan
+        ? this.rate <= -0.006 && temp <= target + 0.05 && this.tempEst + this.rate * 6.0 <= target - 0.03
+        : this.rate <= -0.005
+          && (temp <= target + 0.05 || this.tempEst + this.rate * 6.0 <= target - 0.02)
+          && temp <= target + 0.15
+      const soakFlush = !alwaysOnFan
+        && elapsedOff >= 14_000
         && this.ptcDelta >= 5.5
         && this.tempEst >= 43.5
         && temp <= target + 0.25
         && this.rate <= 0.003
         && duty >= 0.20
       const safeToHeat = !this.ptcCooling && !inCutoff && (
-        (temp < target + 0.02 && this.tempEst + this.rate * 6 < target + 0.02 && (temp <= target - 0.05 || this.rate <= 0.002))
-        || fallingCatch
-        || soakFlush
+        alwaysOnFan
+          ? ((temp < target + 0.02 && this.tempEst + this.rate * 5.0 < target + 0.02 && (temp <= target - 0.05 || this.rate <= 0.001)) || fallingCatch)
+          : ((temp < target + 0.02 && this.tempEst + this.rate * 6 < target + 0.02 && (temp <= target - 0.05 || this.rate <= 0.002))
+            || fallingCatch
+            || soakFlush)
       )
+      const errRecoverThresh = alwaysOnFan ? 0.10 : 0.16
       if (elapsedOff >= MIN_OFF_MS && safeToHeat) {
-        if (duty >= 0.94 || (this.pulseDebt >= debtOn && duty >= 0.04) || (err >= 0.16 && duty >= 0.12) || (fallingCatch && duty >= 0.25) || soakFlush) {
+        if (duty >= 0.94 || (this.pulseDebt >= debtOn && duty >= 0.04) || (err >= errRecoverThresh && duty >= 0.12) || (fallingCatch && duty >= 0.25) || soakFlush) {
           this.desiredRelay = true
           this.switchedAt = now
         }

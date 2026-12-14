@@ -103,6 +103,7 @@
 
     <LRedAlert v-if="redAlert" />
     <LDemo v-if="demo.on" />
+    <LChamberHistory v-if="ui.chamberHistory" />
     <LKeypad v-if="ui.keypad.show" />
     <LConfirm v-if="ui.confirm.show" />
     <LStandby v-if="standby.on" @wake="touched()" />
@@ -123,7 +124,7 @@ import { elbow } from './geom'
 import { loadHms } from './hms'
 import { stage, useStageFit } from './stage'
 import { usePlant } from './systems'
-import { notice, ui } from './ui'
+import { closeChamberHistory, notice, ui } from './ui'
 import { dropGcode, ensureGcode, gcodeIndex } from './gcode'
 import { isNight } from './night'
 import { chamber, chamberPrintReport, onChamberAfterPrint, startChamber } from './chamber'
@@ -137,6 +138,7 @@ import { GcodeState } from '@bambulab-p1screen/printer-api'
 import { same } from './i18n'
 import LBtn from './components/LBtn.vue'
 import LLights from './components/LLights.vue'
+import LChamberHistory from './components/LChamberHistory.vue'
 import LKeypad from './components/LKeypad.vue'
 import LConfirm from './components/LConfirm.vue'
 import LRedAlert from './components/LRedAlert.vue'
@@ -195,11 +197,16 @@ watch(selectedPrinter, () => {
 const routeKey = computed(() => route.path === '/files' ? route.path + selectedPrinter.value : route.path)
 
 const go = (item: NavItem) => {
+  if (ui.chamberHistory) closeChamberHistory()
   if (route.path !== item.path) router.replace(item.path)
 }
 const goAlerts = () => {
+  if (ui.chamberHistory) closeChamberHistory()
   if (route.path !== '/alerts') router.push('/alerts')
 }
+watch(() => route.path, () => {
+  if (ui.chamberHistory) closeChamberHistory()
+})
 
 /* engineering is a heat module: the frame takes the warm mood while it is open */
 const mood = computed(() => (activeKey.value === 'control' ? 'warm' : 'slate'))
@@ -372,7 +379,7 @@ const toggleAuto = () => {
 const BOOT_AT = Date.now()
 const REFRESH_AFTER_MS = 12 * 3600 * 1000
 const mayReload = () => !active.value && !demo.on && !align.editing && ui.hold === 0 &&
-  !ui.keypad.show && !ui.confirm.show && condition.value !== 'red' &&
+  !ui.keypad.show && !ui.confirm.show && !ui.chamberHistory && condition.value !== 'red' &&
   !chamber.hold.on && !chamber.afterPrint && !chamber.timer && !tlDownload.name &&
   !tlDownload.queue.length && !ftpQueue.value && route.path === '/home'
 const autoTick = () => {
@@ -390,7 +397,7 @@ const autoTick = () => {
   // at night a finished job does not hold the screen up
   const afterJob = jobEndAt > 0 && Date.now() - jobEndAt < AFTER_JOB_MS && !isNight()
   if (standby.enabled && !standby.on && idle > STANDBY_AFTER_MS && !booting.value && !freshAlert.value && !afterJob
-    && !ui.keypad.show && !ui.confirm.show && !route.path.startsWith('/setting/device')) {
+    && !ui.keypad.show && !ui.confirm.show && !ui.chamberHistory && !route.path.startsWith('/setting/device')) {
     enterStandby()
   }
   // never mid-job: a reload drops the job's G-code and relinks to the printer
@@ -400,7 +407,7 @@ const autoTick = () => {
   }
   if (!autoOn.value) return
   if (idle < AUTO_IDLE_MS) return
-  if (ui.keypad.show || ui.confirm.show) return
+  if (ui.keypad.show || ui.confirm.show || ui.chamberHistory) return
   autoActive.value = true
   if (route.path !== '/home' && !route.path.startsWith('/setting/device')) router.replace('/home')
 }

@@ -4,11 +4,17 @@ import {
   MAX_SAMPLES,
   appendSample,
   buildChamberChart,
+  computeChamberStats,
   deserializeHistory,
   downsampleSamples,
+  formatByteSize,
+  formatScrubTime,
+  formatTimeTick,
   serializeHistory,
+  splitSampleSegments,
   type ChamberSample,
 } from './chamberHistory'
+import { mergeChamberSamples } from './chamberLog'
 
 const makeSample = (t: number, temp: number, extra: Partial<ChamberSample> = {}): ChamberSample => ({
   t,
@@ -92,5 +98,42 @@ describe('chamberHistory', () => {
     expect(Number.isNaN(back[1].target)).toBe(true)
     expect(back[1].startT).toBe(57)
     expect(deserializeHistory('{bad json', now)).toEqual([])
+  })
+
+  it('computes full-history stats (avg, RMSE, cutoff edges), splits gaps, merges, and formats cleanly', () => {
+    const t0 = 1_700_000_000_000
+    const samples = [
+      makeSample(t0, 52.8, { target: 53.0, guard: 0, duty: 0.6 }),
+      makeSample(t0 + 10_000, 53.2, { target: 53.0, guard: 2, duty: 0.0 }),
+      makeSample(t0 + 20_000, 53.0, { target: 53.0, guard: 2, duty: 0.4 }),
+      makeSample(t0 + 30 * 60_000, 53.0, { target: NaN, startT: 35, guard: 0, duty: 0.2 }),
+    ]
+    const st = computeChamberStats(samples)!
+    expect(st.min).toBe(52.8)
+    expect(st.max).toBe(53.2)
+    expect(st.avg).toBe(53)
+    expect(st.rmse).toBe(0.16)
+    expect(st.holdCount).toBe(3)
+    expect(st.cutoffs).toBe(1)
+    expect(st.dutyAvg).toBe(30)
+
+    const segs = splitSampleSegments(samples, 5 * 60_000)
+    expect(segs).toHaveLength(2)
+    expect(segs[0]).toHaveLength(3)
+    expect(segs[1]).toHaveLength(1)
+
+    const merged = mergeChamberSamples([
+      [samples[0], samples[2]],
+      [samples[1], makeSample(t0 + 10_000, 53.3)],
+    ])
+    expect(merged).toHaveLength(3)
+    expect(merged[1].temp).toBe(53.3)
+
+    expect(formatByteSize(512)).toBe('512 B')
+    expect(formatByteSize(48 * 1024)).toBe('48 KB')
+    expect(formatByteSize(1.5 * 1024 * 1024)).toBe('1.5 MB')
+    expect(formatTimeTick(t0, 3600_000)).toMatch(/^\d{2}:\d{2}$/)
+    expect(formatTimeTick(t0, 72 * 3600_000)).toMatch(/^\d{2}\/\d{2} \d{2}:\d{2}$/)
+    expect(formatScrubTime(t0)).toMatch(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
   })
 })

@@ -16,11 +16,12 @@ import { client as printer } from '../printer'
 import { ACTIVE, ENDED, END_CAP_MS, filamentBack, jobKey } from './jobEnd'
 import { clampHoldTarget, createChamberPid, estimateBedZ, type HoldPhase } from './chamberPid'
 import { appendSample, deserializeHistory, serializeHistory, type ChamberSample } from './chamberHistory'
+import { enqueueChamberLog, fetchChamberLogFiles, flushChamberLogs } from './chamberLog'
 import { toolPos } from './plant3d'
 
 export type ChamberBroker = 'cloud' | 'sim'
 type Config = { mac: string, broker: ChamberBroker }
-type HoldConfig = { on: boolean, target: number, ptcGuard: boolean }
+type HoldConfig = { on: boolean, target: number, ptcGuard: boolean, alwaysOnFan: boolean }
 export type PlanEntry = { id: number, hh: number, mm: number, temp: number, daily: boolean, on: boolean, last: string }
 type Timer = { kind: 'start' | 'stop', at: number } | null
 
@@ -34,6 +35,7 @@ const AFTER_KEY = 'lcars_chamber_after_v2'
 type StopIntent = {
   serial: string, heater: string, job: string, ended: number, due: number, sent: number
 }
+const APP_VER = String(import.meta.env?.APP_VERSION ?? '')
 
 const read = <T>(key: string, fallback: T): T => {
   try {
@@ -59,12 +61,18 @@ const readHold = (): HoldConfig => {
   const raw = read<Partial<HoldConfig>>(HOLD_KEY, {})
   return {
     on: Boolean(raw.on),
-    target: clampHoldTarget(typeof raw.target === 'number' ? raw.target : 55),
+    target: clampHoldTarget(typeof raw.target === 'number' ? raw.target : 53),
     ptcGuard: raw.ptcGuard === undefined ? true : Boolean(raw.ptcGuard),
+    alwaysOnFan: raw.alwaysOnFan === undefined ? true : Boolean(raw.alwaysOnFan),
   }
 }
 const saveHold = () => {
-  write(HOLD_KEY, { on: chamber.hold.on, target: chamber.hold.target, ptcGuard: chamber.hold.ptcGuard })
+  write(HOLD_KEY, {
+    on: chamber.hold.on,
+    target: chamber.hold.target,
+    ptcGuard: chamber.hold.ptcGuard,
+    alwaysOnFan: chamber.hold.alwaysOnFan,
+  })
 }
 
 export const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/
@@ -116,7 +124,9 @@ export const chamber = reactive({
     on: initHold.on,
     target: initHold.target,
     ptcGuard: initHold.ptcGuard,
+    alwaysOnFan: initHold.alwaysOnFan,
     duty: 0,
+    rawDuty: 0,
     dutyCap: 1,
     ptcEst: NaN,
     ptcIntakeEst: NaN,
@@ -170,20 +180,60 @@ const recordSample = (now = Date.now()) => {
   const guard: 0 | 1 | 2 = chamber.hold.on
     ? (chamber.hold.phase === 'cutoff' ? 2 : chamber.hold.phase === 'ptc' ? 1 : 0)
     : 0
+  const holdMode = chamber.hold.on
+  const target = holdMode ? chamber.hold.target : (chamber.auto ? chamber.stopT : NaN)
+  const startT = !holdMode && chamber.auto ? chamber.startT : NaN
+  const ptc = holdMode ? chamber.hold.ptcEst : NaN
+  const duty = holdMode ? chamber.hold.duty : (chamber.relay ? 1 : 0)
+  const bed = chamber.printer.linked ? chamber.printer.bedTemp : NaN
+  const bedZ = chamber.printer.linked ? chamber.printer.bedZ : chamber.hold.bedZ
+  const mode: 'hold' | 'auto' | 'manual' = holdMode ? 'hold' : chamber.auto ? 'auto' : 'manual'
+  const phase = holdMode ? chamber.hold.phase : (chamber.stopped ? 'stopped' : chamber.relay ? 'heat' : 'idle')
+
   const ok = appendSample(histBuf, {
     t: now,
     temp: chamber.temp,
-    target: chamber.hold.on ? chamber.hold.target : (chamber.auto ? chamber.stopT : NaN),
-    startT: !chamber.hold.on && chamber.auto ? chamber.startT : NaN,
-    ptc: chamber.hold.on ? chamber.hold.ptcEst : NaN,
+    target,
+    startT,
+    ptc,
     relay: chamber.relay ? 1 : 0,
-    duty: chamber.hold.on ? chamber.hold.duty : (chamber.relay ? 1 : 0),
-    bed: chamber.printer.linked ? chamber.printer.bedTemp : NaN,
-    bedZ: chamber.printer.linked ? chamber.printer.bedZ : chamber.hold.bedZ,
+    duty,
+    bed,
+    bedZ,
     guard,
+    phase,
+    mode,
   })
   if (!ok) return
   chamberHistory.value = histBuf.slice()
+  enqueueChamberLog({
+    ts: now,
+    temp: chamber.temp,
+    target: Number.isFinite(target) ? target : null,
+    startT: Number.isFinite(startT) ? startT : null,
+    stopT: Number.isFinite(chamber.stopT) ? chamber.stopT : null,
+    ptc: Number.isFinite(ptc) ? ptc : null,
+    ptcIn: holdMode && Number.isFinite(chamber.hold.ptcIntakeEst) ? chamber.hold.ptcIntakeEst : null,
+    relay: chamber.relay ? 1 : 0,
+    duty,
+    rawDuty: holdMode ? chamber.hold.rawDuty : duty,
+    dutyCap: holdMode ? chamber.hold.dutyCap : 1,
+    phase,
+    err: holdMode ? chamber.hold.error : null,
+    rate: holdMode ? chamber.hold.rate : null,
+    bed: Number.isFinite(bed) ? bed : null,
+    bedTarget: chamber.printer.linked && Number.isFinite(chamber.printer.bedTarget) ? chamber.printer.bedTarget : null,
+    bedZ,
+    bedComp: holdMode ? chamber.hold.bedComp : null,
+    cFan: chamber.printer.linked ? chamber.printer.chamberFan : 0,
+    aFan: chamber.printer.linked ? chamber.printer.auxFan : 0,
+    guard,
+    cutoffs: chamber.hold.cutoffCount,
+    mode,
+    fanOn: chamber.hold.alwaysOnFan ? 1 : 0,
+    ptcGuard: chamber.hold.ptcGuard ? 1 : 0,
+    ver: APP_VER,
+  })
   if (now - lastHistSaveAt >= 30_000) {
     lastHistSaveAt = now
     try { localStorage.setItem(HIST_KEY, serializeHistory(histBuf)) } catch { /* private mode */ }
@@ -252,11 +302,14 @@ export const stopChamber = () => {
   chamber.online = false
   pid.suspend(Date.now())
   chamber.hold.duty = 0
+  chamber.hold.rawDuty = 0
   chamber.hold.phase = chamber.hold.on ? 'wait' : 'off'
+  void flushChamberLogs(true)
 }
 
 export const startChamber = async () => {
   stopChamber()
+  void fetchChamberLogFiles()
   if (!MAC_RE.test(mac())) return
   chamber.link = 'connecting'
   const mine = startSeq
@@ -316,6 +369,7 @@ export const setChamberMode = (auto: boolean) => {
   if (printer.isDemo) return
   chamber.hold.on = false
   chamber.hold.duty = 0
+  chamber.hold.rawDuty = 0
   chamber.hold.phase = 'off'
   saveHold()
   schedulePoll()
@@ -335,8 +389,10 @@ export const setChamberHold = (on: boolean, target?: number) => {
   if (target !== undefined) chamber.hold.target = clampHoldTarget(target)
   saveHold()
   schedulePoll()
+  void flushChamberLogs(false)
   if (!on) {
     chamber.hold.duty = 0
+    chamber.hold.rawDuty = 0
     chamber.hold.phase = 'off'
     return
   }
@@ -366,10 +422,18 @@ export const setChamberPtcGuard = (on: boolean) => {
   if (chamber.hold.on) runHold()
 }
 
+export const setChamberAlwaysOnFan = (on: boolean) => {
+  if (printer.isDemo) return
+  chamber.hold.alwaysOnFan = on
+  saveHold()
+  if (chamber.hold.on) runHold()
+}
+
 const runHold = () => {
   if (chamber.printer.linked && Date.now() - lastReportAt >= 30000) chamber.printer.linked = false
   if (!chamber.hold.on) {
     chamber.hold.duty = 0
+    chamber.hold.rawDuty = 0
     chamber.hold.phase = 'off'
     return
   }
@@ -377,6 +441,7 @@ const runHold = () => {
   if (printer.isDemo || chamber.unit !== 'C' || !client?.connected || !chamberLive() || chamber.stopped || intent?.due) {
     pid.suspend(now)
     chamber.hold.duty = 0
+    chamber.hold.rawDuty = 0
     chamber.hold.phase = 'wait'
     return
   }
@@ -387,9 +452,14 @@ const runHold = () => {
       now,
       printer: chamber.printer.linked && now - lastReportAt < 30000 ? chamber.printer : undefined,
     },
-    { target: chamber.hold.target, ptcGuard: chamber.hold.ptcGuard },
+    {
+      target: chamber.hold.target,
+      ptcGuard: chamber.hold.ptcGuard,
+      alwaysOnFan: chamber.hold.alwaysOnFan,
+    },
   )
   chamber.hold.duty = out.duty
+  chamber.hold.rawDuty = out.rawDuty
   chamber.hold.dutyCap = out.dutyCap
   chamber.hold.ptcEst = out.ptcEst
   chamber.hold.ptcIntakeEst = out.ptcIntakeEst
@@ -427,6 +497,7 @@ const heat = (on: boolean) => {
     if (chamber.hold.on) {
       chamber.hold.on = false
       chamber.hold.duty = 0
+      chamber.hold.rawDuty = 0
       chamber.hold.phase = 'off'
       saveHold()
       schedulePoll()
@@ -434,6 +505,7 @@ const heat = (on: boolean) => {
     }
     setChamberWork(false)
   }
+  void flushChamberLogs(false)
 }
 
 /* ---- local timer and schedule ---- */

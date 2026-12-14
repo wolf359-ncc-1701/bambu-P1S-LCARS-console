@@ -6,12 +6,14 @@ import crypto from 'node:crypto'
 import { Readable } from 'node:stream'
 import express from 'express'
 import { WebSocketServer } from 'ws'
+import { CHAMBER_DATE_RE, createChamberLogStore } from './chamberLog.js'
 
 const WEB_PORT = Number(process.env.PORT ?? '8889')
 const WEB_ROOT = path.resolve(process.cwd(), 'dist/web')
 const LOG_DIR = path.resolve(process.cwd(), process.env.LOG_DIR ?? 'logs')
 const LOG_MAX_BYTES = 2 * 1024 * 1024
 const EOL = String.fromCharCode(10)
+const chamberStore = createChamberLogStore(path.join(LOG_DIR, 'chamber'))
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
   'content-encoding',
@@ -158,6 +160,88 @@ app.get('/api/log', (_req, res) => {
     return
   }
   res.type('text/plain').sendFile(file)
+})
+
+/* ---- Persistent chamber temperature JSONL log archive (/api/chamber-log*) ---- */
+const numParam = (v: unknown): number | undefined => {
+  if (typeof v !== 'string' || !v.trim()) return undefined
+  const n = Number(v)
+  return Number.isFinite(n) ? n : undefined
+}
+const dateParam = (v: unknown): string | undefined => {
+  if (typeof v !== 'string' || !v.trim()) return undefined
+  const s = v.trim()
+  if (!CHAMBER_DATE_RE.test(s)) throw new Error('Invalid date format (expected YYYY-MM-DD)')
+  return s
+}
+
+app.get('/api/chamber-log/files', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.json(chamberStore.listFiles())
+})
+
+app.post('/api/chamber-log', express.json({ limit: '256kb' }), (req, res) => {
+  const body = req.body ?? {}
+  const entries = Array.isArray(body.entries) ? body.entries : []
+  if (!entries.length) {
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({ ok: true, written: 0, storageDir: chamberStore.storageDir })
+    return
+  }
+  try {
+    const out = chamberStore.appendEntries(entries)
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({ ok: true, ...out })
+  } catch (err) {
+    console.error('[chamber-log] write failed:', err)
+    res.status(500).json({ ok: false, error: 'chamber log write failed' })
+  }
+})
+
+app.get('/api/chamber-log', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  let date: string | undefined
+  try {
+    date = dateParam(req.query.date)
+  } catch (err: any) {
+    res.status(400).send(err.message)
+    return
+  }
+  const from = numParam(req.query.from)
+  const to = numParam(req.query.to)
+  const max = numParam(req.query.max)
+  const format = String(req.query.format ?? '').toLowerCase()
+  const isJson = format === 'json' && req.query.raw !== '1'
+
+  try {
+    if (isJson) {
+      res.json(chamberStore.queryJson({ date, from, to, max }))
+      return
+    }
+    const text = chamberStore.readRawJsonl({ date, from, to })
+    res.type('application/x-ndjson; charset=utf-8').send(text)
+  } catch (err) {
+    console.error('[chamber-log] read failed:', err)
+    res.status(500).send('chamber log read failed')
+  }
+})
+
+app.delete('/api/chamber-log', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  const all = req.query.all === '1' || req.query.all === 'true'
+  let date: string | undefined
+  try {
+    date = dateParam(req.query.date)
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error: err.message })
+    return
+  }
+  if (!all && !date) {
+    res.status(400).json({ ok: false, error: 'Provide ?date=YYYY-MM-DD or ?all=1' })
+    return
+  }
+  const deleted = chamberStore.deleteLogs({ date, all })
+  res.json({ ok: true, deleted })
 })
 
 // the page polls these to notice a new build; they must never come from a cache

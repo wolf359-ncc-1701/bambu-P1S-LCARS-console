@@ -12,6 +12,8 @@ export type ChamberSample = {
   bed: number       // printer heatbed °C (NaN if unlinked)
   bedZ: number      // estimated bed Z drop mm
   guard: 0 | 1 | 2  // 0=normal, 1=ptc cooling, 2=cutoff
+  phase?: string
+  mode?: string
 }
 
 export type HistWindowKey = '5m' | '15m' | '1h' | '3h'
@@ -274,3 +276,109 @@ export const deserializeHistory = (raw: string | null | undefined, now = Date.no
     return []
   }
 }
+
+export type ChamberHistoryStats = {
+  min: number
+  max: number
+  avg: number
+  span: number
+  halfSpan: number
+  rmse: number | null
+  holdCount: number
+  dutyAvg: number
+  cutoffs: number
+  count: number
+  firstTs: number
+  lastTs: number
+}
+
+export const computeChamberStats = (samples: ChamberSample[]): ChamberHistoryStats | null => {
+  if (!samples.length) return null
+  let min = Infinity
+  let max = -Infinity
+  let tempSum = 0
+  let dutySum = 0
+  let sqErrSum = 0
+  let holdCount = 0
+  let cutoffs = 0
+  let prevGuard: 0 | 1 | 2 = 0
+  let firstTs = Infinity
+  let lastTs = -Infinity
+
+  for (const s of samples) {
+    if (!Number.isFinite(s.t) || !Number.isFinite(s.temp)) continue
+    if (s.t < firstTs) firstTs = s.t
+    if (s.t > lastTs) lastTs = s.t
+    if (s.temp < min) min = s.temp
+    if (s.temp > max) max = s.temp
+    tempSum += s.temp
+    dutySum += Number.isFinite(s.duty) ? s.duty : 0
+    const isHoldSample = s.mode === 'hold' || (Number.isFinite(s.target) && !Number.isFinite(s.startT))
+    if (isHoldSample && Number.isFinite(s.target)) {
+      const d = s.temp - s.target
+      sqErrSum += d * d
+      holdCount++
+    }
+    if (s.guard === 2 && prevGuard !== 2) cutoffs++
+    prevGuard = s.guard
+  }
+
+  if (!Number.isFinite(min)) return null
+  const count = samples.length
+  const span = Number((max - min).toFixed(1))
+  return {
+    min: Number(min.toFixed(1)),
+    max: Number(max.toFixed(1)),
+    avg: Number((tempSum / count).toFixed(2)),
+    span,
+    halfSpan: Number((span / 2).toFixed(1)),
+    rmse: holdCount > 0 ? Number(Math.sqrt(sqErrSum / holdCount).toFixed(2)) : null,
+    holdCount,
+    dutyAvg: Math.round((dutySum / count) * 100),
+    cutoffs,
+    count,
+    firstTs,
+    lastTs,
+  }
+}
+
+/** Splits sorted samples into contiguous telemetry sessions wherever a gap exceeds maxGapMs. */
+export const splitSampleSegments = (samples: ChamberSample[], maxGapMs: number): ChamberSample[][] => {
+  if (!samples.length) return []
+  const segments: ChamberSample[][] = []
+  let current: ChamberSample[] = [samples[0]]
+  for (let i = 1; i < samples.length; i++) {
+    const prev = samples[i - 1]
+    const cur = samples[i]
+    if (cur.t - prev.t > maxGapMs) {
+      if (current.length) segments.push(current)
+      current = [cur]
+    } else {
+      current.push(cur)
+    }
+  }
+  if (current.length) segments.push(current)
+  return segments
+}
+
+const p2 = (n: number) => String(n).padStart(2, '0')
+
+export const formatTimeTick = (epochMs: number, spanMs: number): string => {
+  const d = new Date(epochMs)
+  const hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`
+  if (spanMs <= 26 * 3600_000) return hm
+  return `${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${hm}`
+}
+
+export const formatScrubTime = (epochMs: number): string => {
+  const d = new Date(epochMs)
+  return `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`
+}
+
+export const formatByteSize = (bytes: number): string => {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+

@@ -37,6 +37,7 @@ export const ui = reactive({
   noticeSeq: 0,
   confirm: { show: false, title: '', body: '', ok: '', cancel: '', tone: 'o' } as ConfirmState,
   keypad: { show: false, title: '', sub: '', value: '', fresh: false, min: 0, max: 300, unit: '°C', maxLen: 3, decimals: 0, presets: [] } as KeypadState,
+  chamberHistory: false,
   ackedError: 0,
   // autopilot: set by the shell after two minutes without input
   autoActive: false,
@@ -54,6 +55,9 @@ export const notice = (message: string, tone: 'c' | 'o' | 'r' = 'c') => {
   window.clearTimeout(noticeTimer)
   noticeTimer = window.setTimeout(() => { ui.notice = '' }, 3600)
 }
+
+export const openChamberHistory = () => { ui.chamberHistory = true }
+export const closeChamberHistory = () => { ui.chamberHistory = false }
 
 export const confirmPanel = (opts: { title: string, body: string, ok: string, cancel: string, tone?: 'o' | 'r' | 'c' }) =>
   new Promise<boolean>((resolve) => {

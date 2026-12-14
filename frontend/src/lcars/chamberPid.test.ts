@@ -364,4 +364,144 @@ describe('chamberPid', () => {
     expect(Math.min(...tail)).toBeGreaterThan(51.5)
     expect(Math.max(...tail)).toBeLessThan(52.5)
   })
+
+  it('alwaysOnFan holds 53.0°C on the real 90°C-bed AHS plant with < 53.4°C peak and ±0.22°C steady ripple across 58->240mm Z descent', () => {
+    const ambient = 18.4
+    const bed = 90.0
+    const target = 53.0
+    let chamber = 46.0
+    let ptc = 46.0
+    let relay = false
+    let klixon = false
+    let klixonTrips = 0
+    let polled = Number(chamber.toFixed(1))
+    let minOnSeen = Infinity
+    let minOffSeen = Infinity
+    let switchedAt = -100_000
+    const pid = createChamberPid()
+    const trace: { t: number, chamber: number }[] = []
+
+    const clampBedPinch = (bedZ: number, b: number, c: number) => {
+      const bedAbsZ = P1S_GEOM.nozzleZ - bedZ
+      const frac = Math.max(0, Math.min(1, (P1S_GEOM.probeZ - bedAbsZ) / (P1S_GEOM.probeZ - 116)))
+      return frac * 0.016 * Math.max(0, b - c)
+    }
+
+    for (let sec = 0; sec <= 3600; sec++) {
+      const now = sec * 1000
+      const bedZ = 58 + (sec / 3600) * (240 - 58)
+      if (sec % 4 === 0) polled = Number(chamber.toFixed(1))
+      if (sec % 2 === 0) {
+        const out = pid.step(
+          { temp: polled, actualRelay: relay, now, printer: { bedTemp: bed, bedTarget: bed, bedZ } },
+          { target, ptcGuard: true, alwaysOnFan: true, ambient },
+        )
+        if (out.relay !== relay) {
+          const dwell = now - switchedAt
+          if (sec > 0) {
+            if (relay) minOnSeen = Math.min(minOnSeen, dwell)
+            else minOffSeen = Math.min(minOffSeen, dwell)
+          }
+          switchedAt = now
+          relay = out.relay
+        }
+      }
+
+      const heating = relay && !klixon
+      const bedRelProbe = bedZ - (P1S_GEOM.nozzleZ - P1S_GEOM.probeZ)
+      const bedToProbe = 0.48 + 0.52 * Math.exp(-bedRelProbe / 145)
+      const qBed = 0.00042 * bedToProbe * (bed - chamber)
+      chamber += (heating ? 0.030 : 0) + qBed - 0.00088 * (chamber - ambient)
+
+      const intakeWarm = clampBedPinch(bedZ, bed, chamber)
+      if (heating) {
+        ptc += (chamber + intakeWarm + 16.0 - ptc) * (1 - Math.exp(-1 / 48))
+        if (ptc >= 70.0) {
+          klixon = true
+          klixonTrips++
+        }
+      } else {
+        // Always-on turbo fan flushes PTC quickly with no dead-air soakback
+        ptc += (chamber + intakeWarm * 0.35 - ptc) * (1 - Math.exp(-1 / 22))
+        if (klixon && ptc <= 58.0) klixon = false
+      }
+      trace.push({ t: sec, chamber })
+    }
+
+    expect(klixonTrips).toBe(0)
+    if (minOnSeen !== Infinity) expect(minOnSeen).toBeGreaterThanOrEqual(MIN_ON_MS)
+    if (minOffSeen !== Infinity) expect(minOffSeen).toBeGreaterThanOrEqual(MIN_OFF_MS)
+    const peakAll = Math.max(...trace.map(s => s.chamber))
+    expect(peakAll).toBeLessThan(53.4)
+    const tail = trace.slice(-1800).map(s => s.chamber)
+    expect(Math.max(...tail) - target).toBeLessThan(0.22)
+    expect(target - Math.min(...tail)).toBeLessThan(0.22)
+  })
+
+  it('alwaysOnFan handles 25°C cold-start to 53.0°C and mid-run 95°C bed ramp safely below 55°C WiFi cliff', () => {
+    const ambient = 22
+    let top = 25
+    let lower = 24
+    let ptc = 25
+    let relay = false
+    let klixon = false
+    let klixonTrips = 0
+    let polled = 25.0
+    const pid = createChamberPid()
+    const trace: { t: number, top: number }[] = []
+
+    for (let sec = 0; sec <= 2400; sec++) {
+      const now = sec * 1000
+      const bed = sec < 900 ? 25 : Math.min(95, 25 + (sec - 900) * 0.6)
+      const bedTarget = sec < 900 ? 0 : 95
+      const bedZ = 58
+      if (sec % 4 === 0) polled = Number(top.toFixed(1))
+      if (sec % 2 === 0) {
+        const out = pid.step(
+          { temp: polled, actualRelay: relay, now, printer: { bedTemp: bed, bedTarget, bedZ } },
+          { target: 53.0, ptcGuard: true, alwaysOnFan: true, ambient },
+        )
+        relay = out.relay
+      }
+
+      const bedToTop = 0.35 + 0.65 * Math.exp(-bedZ / 115)
+      const ptcToTop = 0.65
+      const heating = relay && !klixon
+      const qBedTop = 0.00050 * bedToTop * (bed - top)
+      const qBedLow = 0.00032 * (bed - lower)
+      const loss = 0.00090 * (top - ambient)
+      const mix = 0.018
+
+      top += (heating ? 0.095 * ptcToTop : 0) + qBedTop - loss + mix * (lower - top)
+      lower += (heating ? 0.095 * (1.0 - 0.35 * ptcToTop) : 0) + qBedLow - 0.0008 * (lower - ambient) + mix * (top - lower)
+      if (heating) {
+        ptc += (lower + 16.0 - ptc) * (1 - Math.exp(-1 / 48))
+        if (ptc >= 70.0) { klixon = true; klixonTrips++ }
+      } else {
+        ptc += (lower - ptc) * (1 - Math.exp(-1 / 22))
+        if (klixon && ptc <= 58.0) klixon = false
+      }
+      trace.push({ t: sec, top })
+    }
+
+    expect(klixonTrips).toBe(0)
+    expect(Math.max(...trace.map(s => s.top)) - 53.0).toBeLessThan(0.40)
+    const tail = trace.slice(-400).map(s => s.top)
+    expect(Math.max(...tail) - 53.0).toBeLessThan(0.22)
+    expect(53.0 - Math.min(...tail)).toBeLessThan(0.22)
+  })
+
+  it('suppresses dead-air soakFlush in alwaysOnFan mode when slightly above 53.0°C', () => {
+    const pid = createChamberPid()
+    let now = 0
+    for (let i = 0; i < 10; i++) {
+      pid.step({ temp: 52.8, actualRelay: true, now }, { target: 53.0, ptcGuard: true, alwaysOnFan: true })
+      now += 4000
+    }
+    for (let i = 0; i < 6; i++) {
+      const out = pid.step({ temp: 53.1, actualRelay: false, now }, { target: 53.0, ptcGuard: true, alwaysOnFan: true })
+      expect(out.relay).toBe(false)
+      now += 4000
+    }
+  })
 })

@@ -72,7 +72,9 @@
           <LBtn slop="3 1 3 1" class="br b2" :label="t('x.ch_sim')" tone="g2" shape="pr" :active="brokerDraft === 'sim'" @press="brokerDraft = 'sim'" />
         </div>
         <div class="kv"><span class="k">{{ t('x.address') }}</span><span class="v url">{{ brokerUrl(brokerDraft) }}</span></div>
+        <div class="kv"><span class="k">{{ t('x.ch_log_store') }}</span><span class="v num">{{ logSummary }}</span></div>
         <div v-if="macDraft && !macOk" class="cap c-o4 mac-bad">{{ t('x.ch_mac_bad') }}</div>
+        <LBtn class="dx1" :label="t('x.ch_hist_open')" tone="c2" shape="pl" @press="openChamberHistory()" />
         <LBtn class="pa1" :label="t('x.ch_save')" tone="o3" shape="pr" dot :disabled="demo.on || !macOk && macDraft !== ''" @press="saveChamber" />
       </template>
 
@@ -255,11 +257,13 @@ import { refreshPrinter, usePrinterStore } from '../../stores/printer'
 import { getCurrentDevice, getDevices, setCurrentDevice, updateDevice, type DeviceConnectionMode } from '../../utils/device'
 import { detectLocale, getLocalePreference, setLocalePreference, type LocalePreference } from '../../i18n'
 import { MAC_RE, brokerUrl, chamber as ch, chamberLive, saveChamberConfig, type ChamberBroker } from '../chamber'
+import { formatByteSize } from '../chamberHistory'
+import { chamberLogState, fetchChamberLogFiles } from '../chamberLog'
 import { usePlant } from '../systems'
 import { setSound, sound } from '../sfx'
 import { brightPref, chargePref, dimPref, fxPref, setBright, setCharge, setFxRes, type FxRes, kiosk, setDimPref } from '../kiosk'
 import { stage } from '../stage'
-import { confirmPanel, notice, run, useStrobe } from '../ui'
+import { confirmPanel, notice, openChamberHistory, run, useStrobe } from '../ui'
 import { demo, startDemo, stopDemo } from '../demo'
 import { alignIsSet, alignSummary, resetAlign, startAlign } from '../align'
 import { cam, setCamEnabled, setCamWait, setSnapInterval } from '../camera'
@@ -383,6 +387,14 @@ const saveChamber = () => {
   saveChamberConfig({ mac: macOk.value ? macDraft.value.trim() : '', broker: brokerDraft.value })
   notice(t(macOk.value ? 'x.linking' : 'x.done'), 'c')
 }
+const logSummary = computed(() => (
+  chamberLogState.fileCount > 0
+    ? `${chamberLogState.fileCount}${t('x.ch_days_u')} • ${formatByteSize(chamberLogState.totalBytes)}`
+    : t('x.ch_log_local')
+))
+watch(panel, (v) => {
+  if (v === 'chamber') void fetchChamberLogFiles()
+})
 
 /* ---- software ---- */
 const visibleModules = computed(() => (modules.value ?? []).filter(m => m.visible))
@@ -588,6 +600,7 @@ let clockTimer = 0
 onMounted(() => {
   ;(window as any).__P1ScreenGetDeviceInfo = getDeviceInfo
   clockTimer = window.setInterval(() => { clock.value++ }, 1000)
+  if (panel.value === 'chamber') void fetchChamberLogFiles()
 })
 onBeforeUnmount(() => {
   delete (window as any).__P1ScreenGetDeviceInfo

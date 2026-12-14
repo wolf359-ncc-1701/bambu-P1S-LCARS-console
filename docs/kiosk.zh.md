@@ -94,6 +94,34 @@ G-code 的来源：
 - **Node 后端**：写入 `logs/frontend.log`，超过 2 MB 时轮转，可通过 `GET /api/log` 查看。
 - **Android 壳**：写入应用私有目录的 `logs/frontend.log`，超过 1 MB 时轮转。在同一局域网的电脑上打开 `http://<手机IP>:8888/api/log` 就能查看。
 
+## 仓温日志库与 ADB 调优
+
+控制台会将每一次仓温采样（每 4 秒一次或继电器/保护状态跳变时立即记录）批量写入本地每日 JSONL 日志库（默认保留最近 90 天或总计 64 MB），供控制台「历史曲线」界面及远程 PID 调优 agent 读取：
+
+- **Android 壳落盘路径**（位于外部应用私有目录，调试版与正式版均无需 root 即可直接 `adb` 访问）：
+  `/sdcard/Android/data/com.bambulab.p1screen/files/chamber-logs/chamber-YYYY-MM-DD.jsonl`
+- **Node 后端落盘路径**：
+  `logs/chamber/chamber-YYYY-MM-DD.jsonl`
+
+远程 agent 常用提取与在线查看命令：
+
+```bash
+# 查看手机上已记录的所有仓温日志文件
+adb shell ls -lh /sdcard/Android/data/com.bambulab.p1screen/files/chamber-logs/
+
+# 整目录拉取到本地做离线 PID 分析
+adb pull /sdcard/Android/data/com.bambulab.p1screen/files/chamber-logs/ ./chamber-logs/
+
+# 查看当日最后 100 条 JSONL 遥测记录
+adb shell tail -n 100 /sdcard/Android/data/com.bambulab.p1screen/files/chamber-logs/chamber-YYYY-MM-DD.jsonl
+
+# 局域网 HTTP 接口（手机 8888 / Node 8889 均一致）
+curl http://<手机IP>:8888/api/chamber-log/files
+curl "http://<手机IP>:8888/api/chamber-log?date=YYYY-MM-DD&format=jsonl"
+```
+
+单条 JSONL 主要字段：`ts`、`iso`、`temp`（当前仓温）、`target`、`startT`、`stopT`、`ptc`、`ptcIn`、`relay`、`duty`、`rawDuty`、`dutyCap`、`phase`、`err`、`rate`、`bed`、`bedTarget`、`bedZ`、`bedComp`、`cFan`、`aFan`、`guard`、`cutoffs`、`mode`、`fanOn`（1=常开风扇 / 0=并联风扇）、`ptcGuard`。
+
 ## 无线调试
 
 手机先用数据线连电脑一次，打开无线 ADB：

@@ -77,7 +77,8 @@
                 <span v-for="i in 20" :key="i" class="pid-t" :class="dutyTickClass(i - 1)" :style="{ left: `${(i - 1) * 15}px` }"></span>
               </div>
             </div>
-            <LBtn class="guard body-t" :disabled="!live" :label="t('x.ch_ptc_guard')" :tone="ch.hold.ptcGuard ? 'c3' : 'g2'" shape="pl" slop="2 0 2 0" :dot="ch.hold.ptcGuard" :active="ch.hold.ptcGuard" @press="togglePtcGuard" />
+            <LBtn class="fan body-t" :disabled="!live" :label="t(ch.hold.alwaysOnFan ? 'x.ch_fan_always' : 'x.ch_fan_parallel')" :tone="ch.hold.alwaysOnFan ? 'c3' : 'g2'" shape="pl" slop="2 0 2 0" :dot="ch.hold.alwaysOnFan" :active="ch.hold.alwaysOnFan" @press="toggleAlwaysOnFan" />
+            <LBtn class="guard body-t" :disabled="!live" :label="t('x.ch_ptc_short')" :tone="ch.hold.ptcGuard ? 'c3' : 'g2'" slop="2 0 2 0" :dot="ch.hold.ptcGuard" :active="ch.hold.ptcGuard" @press="togglePtcGuard" />
             <div class="hold-stat body-t">{{ t('x.ch_hold_err') }} <span class="num">{{ errText }}</span> • <span :class="ch.relay ? 'c-o4' : 'c-g5'">{{ t(ch.relay ? 'x.ch_relay_on' : 'x.ch_relay_off') }}</span></div>
             <div class="note body-t">{{ t('x.ch_hold_note') }}</div>
           </template>
@@ -138,7 +139,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
-  chamber as ch, chamberLive, clearChamberTimer, savePlan, setChamberHold, setChamberHoldTarget,
+  chamber as ch, chamberLive, clearChamberTimer, savePlan, setChamberAlwaysOnFan, setChamberHold, setChamberHoldTarget,
   setChamberMode, setChamberPoll, setChamberPtcGuard, setChamberRelay, setChamberAfterPrint,
   setChamberStart, setChamberStop, setChamberTimer, setChamberWork,
 } from '../../chamber'
@@ -261,11 +262,16 @@ const keyHold = async () => {
     presets: [
       { label: 'PLA', value: 35 },
       { label: 'PETG', value: 42 },
-      { label: 'ABS', value: 55 },
-      { label: 'PC', value: 60 },
+      { label: 'ABS', value: 53 },
+      { label: 'MAX', value: 55 },
     ],
   })
   if (v !== null) commitHold(v)
+}
+const toggleAlwaysOnFan = () => {
+  const next = !ch.hold.alwaysOnFan
+  setChamberAlwaysOnFan(next)
+  notice(`${t(next ? 'x.ch_fan_always' : 'x.ch_fan_parallel')}`, next ? 'c' : 'o')
 }
 const togglePtcGuard = () => {
   const next = !ch.hold.ptcGuard
@@ -397,8 +403,9 @@ svg.view.hand > *, svg.view.hand g > * { opacity: 0 !important; }
 .pid-t.dt-on { background: var(--o4); }
 .pid-t.dt-wait { background: var(--c3); }
 .pid-t.dt-cap { background: #4a3a1c; }
-.guard { position: absolute; left: 0; top: 94px; width: 148px; height: 26px; font-size: 12px; }
-.hold-stat { position: absolute; left: 152px; top: 94px; width: 148px; height: 26px; background: var(--g1); border-radius: 0 13px 13px 0; padding: 0 12px 0 8px; font-size: 12px; line-height: 26px; color: var(--g6); text-align: right; white-space: nowrap; overflow: hidden; }
+.fan { position: absolute; left: 0; top: 94px; width: 92px; height: 26px; font-size: 11px; }
+.guard { position: absolute; left: 94px; top: 94px; width: 92px; height: 26px; font-size: 11px; }
+.hold-stat { position: absolute; left: 188px; top: 94px; width: 112px; height: 26px; background: var(--g1); border-radius: 0 13px 13px 0; padding: 0 10px 0 6px; font-size: 11px; line-height: 26px; color: var(--g6); text-align: right; white-space: nowrap; overflow: hidden; }
 .relay { position: absolute; top: 6px; width: 146px; height: 56px; font-size: 18px; }
 .r1 { left: 0; }
 .r2 { left: 150px; }
