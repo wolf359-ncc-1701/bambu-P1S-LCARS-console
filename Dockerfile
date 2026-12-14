@@ -1,4 +1,4 @@
-FROM node:23-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:24-alpine AS builder
 WORKDIR /app
 ARG TAG_NAME=unknown
 ENV TAG_NAME=$TAG_NAME
@@ -12,7 +12,8 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:23-alpine AS runner
+# Node 22 also publishes the arm/v7 variant used by our Raspberry Pi image.
+FROM node:22-alpine AS runner
 WORKDIR /app
 
 LABEL org.opencontainers.image.source="https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console"

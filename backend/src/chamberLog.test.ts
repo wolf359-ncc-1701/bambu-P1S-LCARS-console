@@ -102,3 +102,24 @@ describe('backend chamberLog store', () => {
     expect(store.listFiles().files).toHaveLength(0)
   })
 })
+
+it('preserves Z=0, short protection events and real gaps in a flat archive', () => {
+  const { store } = makeTempStore()
+  const ts = 1_800_000_000_000
+  store.appendEntries(Array.from({ length: 250 }, (_, i) => ({
+    ts: ts + i * 4000 + (i > 180 ? 65000 : 0), temp: 53, bedZ: 0, guard: i === 15 ? 2 : 0,
+  })))
+  const res = store.queryJson({ max: 40 })
+  expect(res.samples.length).toBeLessThanOrEqual(40)
+  expect(res.samples[0].bedZ).toBe(0)
+  expect(res.samples.some(s => s.guard === 2)).toBe(true)
+  expect(res.samples.filter(s => s.gapBefore)).toHaveLength(1)
+})
+
+it('weights power by observed time and counts cutoff transitions chronologically', () => {
+  const { store } = makeTempStore()
+  const ts = 1_800_000_000_000
+  store.appendEntries([{ ts, temp: 53, guard: 2, duty: 1 },
+    { ts: ts + 10000, temp: 53, guard: 2 }, { ts: ts + 2000, temp: 53, duty: 0 }])
+  expect(store.queryJson({}).stats).toMatchObject({ dutyAvg: 20, cutoffs: 2 })
+})

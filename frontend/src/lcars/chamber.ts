@@ -35,7 +35,7 @@ const AFTER_KEY = 'lcars_chamber_after_v2'
 type StopIntent = {
   serial: string, heater: string, job: string, ended: number, due: number, sent: number
 }
-const APP_VER = String(import.meta.env?.APP_VERSION ?? '')
+const APP_VER = String(import.meta.env.APP_VERSION ?? '')
 
 const read = <T>(key: string, fallback: T): T => {
   try {
@@ -58,12 +58,14 @@ const loadHistory = (): ChamberSample[] => {
 }
 
 const readHold = (): HoldConfig => {
-  const raw = read<Partial<HoldConfig>>(HOLD_KEY, {})
+  const raw = read<Partial<HoldConfig>>(HOLD_KEY, {}) ?? {}
+  // Older installations used the parallel fan model. Never infer a wiring change on upgrade.
+  const alwaysOnFan = raw.alwaysOnFan ?? (raw.on === undefined && raw.target === undefined)
   return {
     on: Boolean(raw.on),
-    target: clampHoldTarget(typeof raw.target === 'number' ? raw.target : 53),
+    target: clampHoldTarget(typeof raw.target === 'number' ? raw.target : 53, alwaysOnFan),
     ptcGuard: raw.ptcGuard === undefined ? true : Boolean(raw.ptcGuard),
-    alwaysOnFan: raw.alwaysOnFan === undefined ? true : Boolean(raw.alwaysOnFan),
+    alwaysOnFan,
   }
 }
 const saveHold = () => {
@@ -206,8 +208,10 @@ const recordSample = (now = Date.now()) => {
   })
   if (!ok) return
   chamberHistory.value = histBuf.slice()
+  const local = new Date(now)
   enqueueChamberLog({
     ts: now,
+    date: new Date(now - local.getTimezoneOffset() * 60000).toISOString().slice(0, 10),
     temp: chamber.temp,
     target: Number.isFinite(target) ? target : null,
     startT: Number.isFinite(startT) ? startT : null,
@@ -386,7 +390,7 @@ export const setChamberHold = (on: boolean, target?: number) => {
   if (on && (chamber.unit !== 'C' || intent?.due)) return
   if (on) chamber.stopStatus = 'idle'
   chamber.hold.on = on
-  if (target !== undefined) chamber.hold.target = clampHoldTarget(target)
+  if (target !== undefined) chamber.hold.target = clampHoldTarget(target, chamber.hold.alwaysOnFan)
   saveHold()
   schedulePoll()
   void flushChamberLogs(false)
@@ -410,7 +414,7 @@ export const setChamberHold = (on: boolean, target?: number) => {
 
 export const setChamberHoldTarget = (t: number) => {
   if (printer.isDemo) return
-  chamber.hold.target = clampHoldTarget(t)
+  chamber.hold.target = clampHoldTarget(t, chamber.hold.alwaysOnFan)
   saveHold()
   if (chamber.hold.on) runHold()
 }
@@ -425,6 +429,7 @@ export const setChamberPtcGuard = (on: boolean) => {
 export const setChamberAlwaysOnFan = (on: boolean) => {
   if (printer.isDemo) return
   chamber.hold.alwaysOnFan = on
+  chamber.hold.target = clampHoldTarget(chamber.hold.target, on)
   saveHold()
   if (chamber.hold.on) runHold()
 }

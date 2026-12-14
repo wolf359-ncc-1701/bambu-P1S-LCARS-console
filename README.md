@@ -1,18 +1,17 @@
 # Bambu P1S LCARS Console
 
-[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.11](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.11) · [MIT](./LICENSE)
+[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.12](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.12) · [MIT](./LICENSE)
 
 An always-on landscape console for the Bambu Lab P1S, based on [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen). The five sections cover job status and camera, engineering, AMS, print files and timelapses, and settings. Select the condition indicator for the alert log.
 
 ![Simulated print](./screenshot/lcars-en-home.png)
+![Simulated chamber history](./screenshot/lcars-en-history.png)
 ![Simulated chamber telemetry](./screenshot/lcars-en-curve.png)
 ![Simulated filament alert](./screenshot/lcars-en-alert.png)
 
 ## Install
 
-Choose a [release asset](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest). After upgrading, re-enable automatic heater shutdown during the desired job. Older settings cannot identify a specific print.
-
-For older WebViews (Chrome 66–76), use the supplementary lcars-server-V1.3.11-Chrome66.zip package. It includes the matching web.zip and version.json in dist/web.
+Choose a [release asset](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest). Read the [upgrade notes](docs/V1.3.12.md) before using chamber control. The standard bundle includes older WebView compatibility fixes. Check the fan model against your hardware before enabling HOLD.
 
 - **Android** APKs ending in -preview use an independent package ID and a temporary debug signature. Use the same ID and signing key as your installed APK for an in-place update.
 - **Web** Extract lcars-server.zip. Use Node.js 22 or newer and run `node server.cjs` in the extracted folder, or open start.cmd on Windows. Visit `http://HOST:8889/` in landscape.

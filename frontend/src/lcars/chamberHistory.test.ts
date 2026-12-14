@@ -137,3 +137,11 @@ describe('chamberHistory', () => {
     expect(formatScrubTime(t0)).toMatch(/^\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
   })
 })
+
+it('preserves protection events even when they are not temperature peaks', () => {
+  const samples = Array.from({ length: 3600 }, (_, i) =>
+    makeSample(1000 + 4000 * i + (i > 700 ? 65000 : 0), 53, { guard: i === 8 ? 2 : 0 }))
+  const small = downsampleSamples(samples, 100)
+  expect(small.filter(s => s.guard === 2)).toHaveLength(1)
+  expect(splitSampleSegments(small, Infinity)).toHaveLength(2)
+})

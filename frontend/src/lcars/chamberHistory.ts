@@ -12,6 +12,7 @@ export type ChamberSample = {
   bed: number       // printer heatbed °C (NaN if unlinked)
   bedZ: number      // estimated bed Z drop mm
   guard: 0 | 1 | 2  // 0=normal, 1=ptc cooling, 2=cutoff
+  gapBefore?: boolean
   phase?: string
   mode?: string
 }
@@ -46,6 +47,8 @@ export const appendSample = (buf: ChamberSample[], raw: ChamberSample): boolean 
   }
   const s: ChamberSample = {
     t: Math.round(raw.t),
+    mode: raw.mode,
+    phase: raw.phase,
     temp: r1(raw.temp),
     target: r1(raw.target),
     startT: r1(raw.startT),
@@ -67,33 +70,41 @@ export const appendSample = (buf: ChamberSample[], raw: ChamberSample): boolean 
 
 /** Min/max-preserving chronological bucket downsampling so peaks and valleys never wash out. */
 export const downsampleSamples = (samples: ChamberSample[], maxPts = 110): ChamberSample[] => {
-  if (samples.length <= maxPts || maxPts < 4) return samples.slice()
+  if (samples.length <= maxPts || maxPts < 4) {
+    return samples.map((s, i) => i && s.t - samples[i - 1].t > 30_000 ? { ...s, gapBefore: true } : s)
+  }
   const first = samples[0]
   const last = samples[samples.length - 1]
-  const buckets = Math.max(2, Math.floor((maxPts - 2) / 2))
-  const t0 = first.t
-  const span = Math.max(1, last.t - t0)
+  // Budget for both temperature extrema and the strongest protection event per bucket.
+  const buckets = Math.max(1, Math.floor((maxPts - 2) / 3))
+  const span = Math.max(1, last.t - first.t)
   const out: ChamberSample[] = [first]
   let idx = 1
+  let previous = 0
+  const keep = (index: number) => {
+    let gap = false
+    for (let i = previous + 1; i <= index; i++) {
+      if (samples[i].gapBefore || samples[i].t - samples[i - 1].t > 30_000) gap = true
+    }
+    previous = index
+    out.push(gap ? { ...samples[index], gapBefore: true } : samples[index])
+  }
   for (let b = 0; b < buckets && idx < samples.length - 1; b++) {
-    const endT = t0 + ((b + 1) / buckets) * span
-    let lo: ChamberSample | null = null
-    let hi: ChamberSample | null = null
-    let loIdx = -1
-    let hiIdx = -1
+    const endT = first.t + ((b + 1) / buckets) * span
+    const start = idx
+    let lo = idx, hi = idx, event = idx
     while (idx < samples.length - 1 && (b === buckets - 1 || samples[idx].t <= endT)) {
-      const s = samples[idx]
-      if (!lo || s.temp < lo.temp) { lo = s; loIdx = idx }
-      if (!hi || s.temp > hi.temp) { hi = s; hiIdx = idx }
+      if (samples[idx].temp < samples[lo].temp) lo = idx
+      if (samples[idx].temp > samples[hi].temp) hi = idx
+      if (samples[idx].guard > samples[event].guard) event = idx
       idx++
     }
-    if (lo && hi) {
-      if (loIdx === hiIdx) out.push(lo)
-      else if (loIdx < hiIdx) { out.push(lo); out.push(hi) }
-      else { out.push(hi); out.push(lo) }
-    }
+    if (idx === start) continue
+    const chosen = new Set([lo, hi])
+    if (samples[event].guard) chosen.add(event)
+    Array.from(chosen).sort((a, b) => a - b).forEach(keep)
   }
-  out.push(last)
+  keep(samples.length - 1)
   return out
 }
 
@@ -139,16 +150,16 @@ export const buildChamberChart = (
   const tStart = opts.now - opts.windowMs
   const inWin = samples.filter(s => s.t >= tStart && s.t <= tEnd)
   // Preserve both sides of gaps and target changes even when the temperature is flat.
-  const keep = new Set(downsampleSamples(inWin, opts.maxPts ?? 110))
+  const keep = new Set(downsampleSamples(inWin, opts.maxPts ?? 110).map(s => s.t))
   for (let i = 1; i < inWin.length; i++) {
     const a = inWin[i - 1], b = inWin[i]
     if (b.t - a.t > GAP_MS || !Object.is(a.target, b.target) ||
         Number.isFinite(a.ptc) !== Number.isFinite(b.ptc)) {
-      keep.add(a)
-      keep.add(b)
+      keep.add(a.t)
+      keep.add(b.t)
     }
   }
-  const pts = inWin.filter(s => keep.has(s))
+  const pts = inWin.filter(s => keep.has(s.t))
 
   const xTicks = [0, 1 / 3, 2 / 3, 1].map((frac) => {
     const t = Math.round(tStart + frac * opts.windowMs)
@@ -241,7 +252,7 @@ export const serializeHistory = (samples: ChamberSample[]): string => {
     s.duty,
     numOrNull(s.bed),
     s.bedZ,
-    s.guard,
+    s.guard, s.mode, s.phase,
   ])
   return JSON.stringify(tuples)
 }
@@ -268,6 +279,8 @@ export const deserializeHistory = (raw: string | null | undefined, now = Date.no
         duty: Math.max(0, Math.min(1, r2(Number(row[6]) || 0))),
         bed: r1(orNaN(row[7])),
         bedZ: Math.max(0, Math.round(Number.isFinite(row[8]) ? Number(row[8]) : 40)),
+        mode: typeof row[10] === 'string' ? row[10] : undefined,
+        phase: typeof row[11] === 'string' ? row[11] : undefined,
         guard: row[9] === 2 ? 2 : row[9] === 1 ? 1 : 0,
       })
     }
@@ -301,7 +314,9 @@ export const computeChamberStats = (samples: ChamberSample[]): ChamberHistorySta
   let sqErrSum = 0
   let holdCount = 0
   let cutoffs = 0
-  let prevGuard: 0 | 1 | 2 = 0
+  let prev: ChamberSample | undefined
+  let observed = 0
+  let count = 0
   let firstTs = Infinity
   let lastTs = -Infinity
 
@@ -312,19 +327,23 @@ export const computeChamberStats = (samples: ChamberSample[]): ChamberHistorySta
     if (s.temp < min) min = s.temp
     if (s.temp > max) max = s.temp
     tempSum += s.temp
-    dutySum += Number.isFinite(s.duty) ? s.duty : 0
-    const isHoldSample = s.mode === 'hold' || (Number.isFinite(s.target) && !Number.isFinite(s.startT))
+    count++
+    const gap = !prev || s.gapBefore || s.t - prev.t > GAP_MS
+    if (prev && !gap && s.t > prev.t && Number.isFinite(prev.duty)) {
+      dutySum += prev.duty * (s.t - prev.t)
+      observed += s.t - prev.t
+    }
+    const isHoldSample = s.mode === 'hold' || (!s.mode && Number.isFinite(s.target) && !Number.isFinite(s.startT))
     if (isHoldSample && Number.isFinite(s.target)) {
       const d = s.temp - s.target
       sqErrSum += d * d
       holdCount++
     }
-    if (s.guard === 2 && prevGuard !== 2) cutoffs++
-    prevGuard = s.guard
+    if (s.guard === 2 && (gap || prev?.guard !== 2)) cutoffs++
+    prev = s
   }
 
   if (!Number.isFinite(min)) return null
-  const count = samples.length
   const span = Number((max - min).toFixed(1))
   return {
     min: Number(min.toFixed(1)),
@@ -334,7 +353,7 @@ export const computeChamberStats = (samples: ChamberSample[]): ChamberHistorySta
     halfSpan: Number((span / 2).toFixed(1)),
     rmse: holdCount > 0 ? Number(Math.sqrt(sqErrSum / holdCount).toFixed(2)) : null,
     holdCount,
-    dutyAvg: Math.round((dutySum / count) * 100),
+    dutyAvg: Math.round((observed ? dutySum / observed : samples[0].duty) * 100),
     cutoffs,
     count,
     firstTs,
@@ -350,7 +369,7 @@ export const splitSampleSegments = (samples: ChamberSample[], maxGapMs: number):
   for (let i = 1; i < samples.length; i++) {
     const prev = samples[i - 1]
     const cur = samples[i]
-    if (cur.t - prev.t > maxGapMs) {
+    if (cur.gapBefore || cur.t - prev.t > maxGapMs) {
       if (current.length) segments.push(current)
       current = [cur]
     } else {

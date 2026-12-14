@@ -66,7 +66,7 @@
             <div class="setrow" style="top: 0">
               <div class="sl-n">{{ t('x.ch_hold_t') }}</div>
               <div class="sl-v num c-o5" role="button" tabindex="0" @click="keyHold" @keydown.enter="keyHold">{{ ch.hold.target.toFixed(1) }}°</div>
-              <LSlider class="sl" :value="ch.hasData ? ch.temp : 0" :target="ch.hold.target" :max="70" :step="1" :n="20" :w="200" :h="24" :disabled="!live" :aria="t('x.ch_hold_t')" @commit="commitHold" />
+              <LSlider class="sl" :value="ch.hasData ? ch.temp : 0" :target="ch.hold.target" :max="holdLimit" :step="1" :n="20" :w="200" :h="24" :disabled="!live" :aria="t('x.ch_hold_t')" @commit="commitHold" />
             </div>
             <div class="pid">
               <div class="pid-hd body-t">
@@ -144,6 +144,7 @@ import {
   setChamberStart, setChamberStop, setChamberTimer, setChamberWork,
 } from '../../chamber'
 import { anchors, useCamera } from '../../plant3d'
+import { WIFI_CEIL_TEMP } from '../../chamberPid'
 import { demo } from '../../demo'
 import { stage } from '../../stage'
 import { pad2, usePlant } from '../../systems'
@@ -243,10 +244,12 @@ const fail = (m: string) => t('x.failed', { message: m })
 const setMode = (auto: boolean) => run(t(auto ? 'x.ch_mode_auto' : 'x.ch_mode_manual'), () => setChamberMode(auto), fail)
 const enterHold = () => {
   setChamberHold(true)
+  if (!ch.hold.on) return
   notice(`${t('x.ch_mode_hold')} • ${ch.hold.target.toFixed(1)}°`, 'c')
 }
+const holdLimit = computed(() => ch.hold.alwaysOnFan ? WIFI_CEIL_TEMP : 68)
 const commitHold = (v: number) => {
-  const clamped = Number(Math.max(20, Math.min(68, v)).toFixed(1))
+  const clamped = Number(Math.max(20, Math.min(holdLimit.value, v)).toFixed(1))
   setChamberHoldTarget(clamped)
   notice(`${t('x.ch_hold_t')} ${clamped.toFixed(1)}°`, 'o')
 }
@@ -257,13 +260,13 @@ const keyHold = async () => {
     sub: t('x.ch_heater'),
     value: ch.hold.target,
     min: 20,
-    max: 68,
+    max: holdLimit.value,
     decimals: 1,
     presets: [
       { label: 'PLA', value: 35 },
       { label: 'PETG', value: 42 },
       { label: 'ABS', value: 53 },
-      { label: 'MAX', value: 55 },
+      { label: 'MAX', value: holdLimit.value },
     ],
   })
   if (v !== null) commitHold(v)
@@ -332,7 +335,7 @@ const addPlan = async () => {
     notice(t('x.ch_time_bad'), 'r')
     return
   }
-  const temp = await keypad({ title: t('x.ch_plan_temp'), sub: t('x.ch_heater'), value: 45, min: 5, max: 80, decimals: 1 })
+  const temp = await keypad({ title: t('x.ch_plan_temp'), sub: t('x.ch_heater'), value: 45, min: ch.hold.on ? 20 : 5, max: ch.hold.on ? holdLimit.value : 80, decimals: 1 })
   if (temp === null) return
   savePlan([...ch.plan, { id: Date.now(), hh, mm, temp, daily: true, on: true, last: '' }])
 }

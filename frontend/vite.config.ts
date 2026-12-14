@@ -120,6 +120,8 @@ export default defineConfig({
     }
   },
   build: {
+    // Bound parallel minification when Gradle and the legacy build share memory.
+    terserOptions: { maxWorkers: 2 },
     assetsInlineLimit: 1024 * 20,
     outDir: path.resolve(__dirname, '../dist/web'),
     emptyOutDir: true

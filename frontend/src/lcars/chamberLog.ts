@@ -103,6 +103,7 @@ const pointToSample = (raw: Record<string, unknown>): ChamberSample | null => {
   const g = Number(raw.guard)
   return {
     t: Math.round(t),
+    gapBefore: raw.gapBefore === true,
     temp,
     target: orNaN(raw.target),
     startT: orNaN(raw.startT),
@@ -242,6 +243,19 @@ const canHttpFetch = () =>
   typeof location !== 'undefined' &&
   /^https?:$/i.test(location.protocol)
 
+// A stalled log server must not hold the history screen or block all future batches.
+const logRequest = async (url: string, options: RequestInit) => {
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), 12000)
+  try {
+    const response = await fetch(url, { ...options, signal: abort.signal })
+    if (!response.ok) throw new Error('chamber log ' + response.status)
+    return await response.json()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const bindLifecycleFlush = () => {
   if (listenersBound || typeof window === 'undefined' || typeof document === 'undefined') return
   if (typeof document.addEventListener !== 'function' || typeof window.addEventListener !== 'function') return
@@ -254,9 +268,10 @@ const bindLifecycleFlush = () => {
   })
 }
 
-const scheduleFlush = () => {
+const scheduleFlush = (retry = false) => {
   if (typeof window === 'undefined' || !canHttpFetch()) return
-  if (outbox.length >= FLUSH_BATCH_SIZE) {
+  if (flushing) return
+  if (!retry && outbox.length >= FLUSH_BATCH_SIZE) {
     if (flushTimer) {
       window.clearTimeout(flushTimer)
       flushTimer = 0
@@ -291,31 +306,34 @@ export const flushChamberLogs = async (keepalive = false): Promise<boolean> => {
   if (flushing) return flushing
   if (!outbox.length || !canHttpFetch()) return false
 
-  const batch = outbox.slice(0, 400)
+  const batch = outbox.slice(0, keepalive ? 60 : 250)
   const payload = JSON.stringify({ entries: batch })
   const useKeepalive = keepalive && payload.length < 48_000
 
+  let accepted = false
   flushing = (async () => {
     try {
-      const resp = await fetch('/api/chamber-log', {
+      const data = await logRequest('/api/chamber-log', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: payload,
         keepalive: useKeepalive,
       })
-      if (!resp.ok) return false
-      const data = await resp.json().catch(() => null) as { storageDir?: string } | null
-      outbox.splice(0, batch.length)
+      if (data?.ok !== true || data.written !== batch.length) return false
+      accepted = true
+      // The bounded queue may have evicted old rows while the request was in flight.
+      const sent = new Set(batch)
+      outbox = outbox.filter(row => !sent.has(row))
       chamberLogState.pending = outbox.length
       chamberLogState.available = true
       chamberLogState.lastSyncAt = Date.now()
       if (data?.storageDir) chamberLogState.storageDir = data.storageDir
-      if (outbox.length > 0 && !keepalive) scheduleFlush()
       return true
     } catch {
       return false
     } finally {
       flushing = null
+      if (outbox.length) scheduleFlush(!accepted || keepalive)
     }
   })()
   return flushing
@@ -324,9 +342,7 @@ export const flushChamberLogs = async (keepalive = false): Promise<boolean> => {
 export const fetchChamberLogFiles = async (): Promise<ChamberLogFileInfo[]> => {
   if (!canHttpFetch()) return []
   try {
-    const resp = await fetch('/api/chamber-log/files', { cache: 'no-store' })
-    if (!resp.ok) return []
-    const data = await resp.json() as { storageDir?: string, totalBytes?: number, files?: ChamberLogFileInfo[] }
+    const data = await logRequest('/api/chamber-log/files', { cache: 'no-store' }) as { storageDir?: string, totalBytes?: number, files?: ChamberLogFileInfo[] }
     const files = Array.isArray(data.files) ? data.files : []
     chamberLogState.available = true
     chamberLogState.storageDir = String(data.storageDir ?? '')
@@ -387,14 +403,13 @@ export const fetchChamberLogQuery = async (opts: {
       if (typeof opts.from === 'number' && Number.isFinite(opts.from)) params.set('from', String(Math.round(opts.from)))
       if (typeof opts.to === 'number' && Number.isFinite(opts.to)) params.set('to', String(Math.round(opts.to)))
 
-      const resp = await fetch(`/api/chamber-log?${params.toString()}`, { cache: 'no-store' })
-      if (resp.ok) {
-        const data = await resp.json() as {
-          storageDir?: string
-          total?: number
-          samples?: Record<string, unknown>[]
-          stats?: ChamberHistoryStats | null
-        }
+      const data = await logRequest('/api/chamber-log?' + params.toString(), { cache: 'no-store' }) as {
+        storageDir?: string
+        total?: number
+        samples?: Record<string, unknown>[]
+        stats?: ChamberHistoryStats | null
+      }
+      if (Array.isArray(data?.samples) && data.samples.length) {
         chamberLogState.available = true
         if (data.storageDir) chamberLogState.storageDir = data.storageDir
         const serverSamples = Array.isArray(data.samples)
@@ -415,7 +430,7 @@ export const fetchChamberLogQuery = async (opts: {
         const combined = mergeChamberSamples([serverSamples, newerLocal])
         return {
           samples: downsampleSamples(combined, maxPts),
-          stats: data.stats ?? computeChamberStats(combined),
+          stats: data.total === serverSamples.length ? computeChamberStats(combined) : data.stats ?? null,
           total: Math.max(serverSamples.length, Number(data.total ?? 0)) + newerLocal.length,
           storageDir: chamberLogState.storageDir,
           source: 'server',

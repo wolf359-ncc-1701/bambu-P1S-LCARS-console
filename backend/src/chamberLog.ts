@@ -73,6 +73,7 @@ export type ChamberLogPoint = {
   bed: number | null
   bedZ: number
   guard: 0 | 1 | 2
+  gapBefore?: boolean
   phase?: string
   mode?: string
 }
@@ -111,7 +112,7 @@ export const sanitizeChamberEntry = (raw: unknown): { date: string, record: Cham
   const o = raw as Record<string, unknown>
   const tsRaw = Number(o.ts ?? o.t)
   const temp = r(o.temp, 10)
-  if (!Number.isFinite(tsRaw) || tsRaw <= 0 || temp === null) return null
+  if (!Number.isFinite(tsRaw) || tsRaw <= 0 || tsRaw > 8640000000000000 || temp === null) return null
   const ts = Math.round(tsRaw)
   const guardRaw = Number(o.guard)
   const guard: 0 | 1 | 2 = guardRaw === 2 ? 2 : guardRaw === 1 ? 1 : 0
@@ -169,7 +170,7 @@ const parseRecordLine = (line: string): ChamberLogPoint | null => {
       relay: Number(o.relay) === 1 ? 1 : 0,
       duty: clamp(r(o.duty, 100) ?? 0, 0, 1),
       bed: r(o.bed, 10),
-      bedZ: clamp(Math.round(Number(o.bedZ ?? 40) || 40), 0, 256),
+      bedZ: clamp(r(o.bedZ, 1) ?? 40, 0, 256),
       guard,
       ...(o.phase ? { phase: cleanStr(o.phase, 16) } : {}),
       ...(o.mode ? { mode: cleanStr(o.mode, 16) } : {}),
@@ -180,33 +181,41 @@ const parseRecordLine = (line: string): ChamberLogPoint | null => {
 }
 
 const downsamplePoints = (samples: ChamberLogPoint[], maxPts: number): ChamberLogPoint[] => {
-  if (samples.length <= maxPts || maxPts < 4) return samples.slice()
+  if (samples.length <= maxPts || maxPts < 4) {
+    return samples.map((s, i) => i && s.t - samples[i - 1].t > 30_000 ? { ...s, gapBefore: true } : s)
+  }
   const first = samples[0]
   const last = samples[samples.length - 1]
-  const buckets = Math.max(2, Math.floor((maxPts - 2) / 2))
-  const t0 = first.t
-  const span = Math.max(1, last.t - t0)
+  // Budget for both temperature extrema and the strongest protection event per bucket.
+  const buckets = Math.max(1, Math.floor((maxPts - 2) / 3))
+  const span = Math.max(1, last.t - first.t)
   const out: ChamberLogPoint[] = [first]
   let idx = 1
+  let previous = 0
+  const keep = (index: number) => {
+    let gap = false
+    for (let i = previous + 1; i <= index; i++) {
+      if (samples[i].gapBefore || samples[i].t - samples[i - 1].t > 30_000) gap = true
+    }
+    previous = index
+    out.push(gap ? { ...samples[index], gapBefore: true } : samples[index])
+  }
   for (let b = 0; b < buckets && idx < samples.length - 1; b++) {
-    const endT = t0 + ((b + 1) / buckets) * span
-    let lo: ChamberLogPoint | null = null
-    let hi: ChamberLogPoint | null = null
-    let loIdx = -1
-    let hiIdx = -1
+    const endT = first.t + ((b + 1) / buckets) * span
+    const start = idx
+    let lo = idx, hi = idx, event = idx
     while (idx < samples.length - 1 && (b === buckets - 1 || samples[idx].t <= endT)) {
-      const s = samples[idx]
-      if (!lo || s.temp < lo.temp) { lo = s; loIdx = idx }
-      if (!hi || s.temp > hi.temp) { hi = s; hiIdx = idx }
+      if (samples[idx].temp < samples[lo].temp) lo = idx
+      if (samples[idx].temp > samples[hi].temp) hi = idx
+      if (samples[idx].guard > samples[event].guard) event = idx
       idx++
     }
-    if (lo && hi) {
-      if (loIdx === hiIdx) out.push(lo)
-      else if (loIdx < hiIdx) { out.push(lo); out.push(hi) }
-      else { out.push(hi); out.push(lo) }
-    }
+    if (idx === start) continue
+    const chosen = new Set([lo, hi])
+    if (samples[event].guard) chosen.add(event)
+    Array.from(chosen).sort((a, b) => a - b).forEach(keep)
   }
-  out.push(last)
+  keep(samples.length - 1)
   return out
 }
 
@@ -261,12 +270,12 @@ export const createChamberLogStore = (dir: string) => {
     if (!written) return { written: 0, storageDir }
 
     fs.mkdirSync(storageDir, { recursive: true })
-    pruneRetention()
     for (const [date, lines] of byDate.entries()) {
       if (!CHAMBER_DATE_RE.test(date)) continue
       const file = path.join(storageDir, `chamber-${date}.jsonl`)
       fs.appendFileSync(file, `${lines.join(EOL)}${EOL}`, 'utf8')
     }
+    pruneRetention()
     return { written, storageDir }
   }
 
@@ -324,15 +333,12 @@ export const createChamberLogStore = (dir: string) => {
         if (pt.temp < min) min = pt.temp
         if (pt.temp > max) max = pt.temp
         tempSum += pt.temp
-        dutySum += pt.duty
-        const isHoldSample = pt.mode === 'hold' || (pt.target !== null && pt.startT === null)
+        const isHoldSample = pt.mode === 'hold' || (!pt.mode && pt.target !== null && pt.startT === null)
         if (isHoldSample && pt.target !== null) {
           const d = pt.temp - pt.target
           sqErrSum += d * d
           holdCount++
         }
-        if (pt.guard === 2 && prevGuard !== 2) cutoffs++
-        prevGuard = pt.guard
       }
     }
 
@@ -341,6 +347,18 @@ export const createChamberLogStore = (dir: string) => {
     }
 
     points.sort((a, b) => a.t - b.t)
+    let observed = 0
+    for (let i = 0; i < points.length; i++) {
+      const prev = points[i - 1]
+      const pt = points[i]
+      const dt = prev ? pt.t - prev.t : 0
+      if (prev && dt <= 30_000) {
+        observed += dt
+        dutySum += dt * prev.duty
+      }
+      if (pt.guard === 2 && (prevGuard !== 2 || dt > 30_000)) cutoffs++
+      prevGuard = pt.guard
+    }
     const span = Number((max - min).toFixed(1))
     const count = points.length
     const stats: ChamberLogStats = {
@@ -351,7 +369,7 @@ export const createChamberLogStore = (dir: string) => {
       halfSpan: Number((span / 2).toFixed(1)),
       rmse: holdCount > 0 ? Number(Math.sqrt(sqErrSum / holdCount).toFixed(2)) : null,
       holdCount,
-      dutyAvg: Math.round((dutySum / count) * 100),
+      dutyAvg: Math.round((observed ? dutySum / observed : points[0].duty) * 100),
       cutoffs,
       count,
       firstTs,

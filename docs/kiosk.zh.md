@@ -96,14 +96,14 @@ G-code 的来源：
 
 ## 仓温日志库与 ADB 调优
 
-控制台会将每一次仓温采样（每 4 秒一次或继电器/保护状态跳变时立即记录）批量写入本地每日 JSONL 日志库（默认保留最近 90 天或总计 64 MB），供控制台「历史曲线」界面及远程 PID 调优 agent 读取：
+控制台会将每一次仓温采样（普通采样最短间隔 4 秒，继电器或保护状态跳变时最短间隔 2 秒）批量写入本地每日 JSONL 日志库（最多 90 个日文件，总计最多 64 MiB，先达到的限制生效），用于控制台的历史曲线与离线分析。
 
 - **Android 壳落盘路径**（位于外部应用私有目录，调试版与正式版均无需 root 即可直接 `adb` 访问）：
   `/sdcard/Android/data/com.bambulab.p1screen/files/chamber-logs/chamber-YYYY-MM-DD.jsonl`
 - **Node 后端落盘路径**：
   `logs/chamber/chamber-YYYY-MM-DD.jsonl`
 
-远程 agent 常用提取与在线查看命令：
+以下示例适用于主应用包名。预览版包名末尾另有 .preview。只有运行 Android 壳或配套 Node 服务，才能使用日志接口。
 
 ```bash
 # 查看手机上已记录的所有仓温日志文件

@@ -31,7 +31,7 @@
       <!-- Overlays + live/scrub readout -->
       <div class="chh-bar2" :style="{ width: `${vw}px` }">
         <button type="button" class="ov-b ov-l body-t" :class="{ on: showBed, 'ov-bed': showBed }" @click="showBed = !showBed">{{ t('x.ch_bed') }}</button>
-        <button type="button" class="ov-b ov-m body-t" :class="{ on: showPtc, 'ov-ptc': showPtc }" @click="showPtc = !showPtc">PTC</button>
+        <button type="button" class="ov-b ov-m body-t" :class="{ on: showPtc, 'ov-ptc': showPtc }" @click="showPtc = !showPtc">~PTC</button>
         <button type="button" class="ov-b ov-r num" :class="{ on: showWifi, 'ov-wifi': showWifi }" @click="showWifi = !showWifi">55°</button>
 
         <div class="chh-ro ell" :style="{ width: `${Math.max(120, vw - 118)}px` }" @click="scrubIdx = -1">
@@ -40,7 +40,7 @@
             <span class="c-o5 num">{{ scrubPt.temp.toFixed(1) }}°</span>
             <span v-if="Number.isFinite(scrubPt.target)" class="c-g5 num"> / {{ scrubPt.target.toFixed(1) }}°</span>
             <span class="c-o4 num"> • {{ Math.round(scrubPt.duty * 100) }}%</span>
-            <span v-if="Number.isFinite(scrubPt.bed)" class="c-g6 num"> • {{ Math.round(scrubPt.bed) }}° Z{{ Math.round(scrubPt.bedZ) }}</span>
+            <span v-if="Number.isFinite(scrubPt.bed)" class="c-g6 num"> • {{ Math.round(scrubPt.bed) }}° Z~{{ Math.round(scrubPt.bedZ) }}</span>
           </template>
           <template v-else-if="loading">
             <span class="c-c4 body-t">{{ t('x.ch_loading') }}</span>
@@ -201,7 +201,7 @@
       </div>
       <div class="kpi" style="left: 65px; top: 28px; border-color: var(--o3)">
         <div class="kl body-t">{{ t('x.ch_span') }}</div>
-        <div class="kv num c-o5">{{ activeStats ? `±${activeStats.halfSpan.toFixed(1)}°` : '--' }}</div>
+        <div class="kv num c-o5">{{ activeStats ? `${activeStats.span.toFixed(1)}°` : '--' }}</div>
       </div>
 
       <div class="kpi" style="left: 0; top: 56px; border-color: var(--c4)">
@@ -250,7 +250,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { chamberHistory } from '../chamber'
 import {
@@ -335,7 +335,7 @@ const reload = async () => {
   const mine = ++seq
   loading.value = true
   try {
-    await fetchChamberLogFiles()
+    void fetchChamberLogFiles()
     let from: number | undefined
     let to: number | undefined
     if (panWindow.value) {
@@ -510,10 +510,16 @@ const segments = computed(() => splitSampleSegments(samples.value, gapThreshMs.v
 const toPolys = (pick: (s: ChamberSample) => number) => {
   const out: string[] = []
   for (const seg of segments.value) {
-    const valid = seg.filter(s => Number.isFinite(pick(s)))
-    if (valid.length >= 2) {
-      out.push(valid.map(s => `${xOf(s.t)},${yOf(pick(s))}`).join(' '))
+    let path: string[] = []
+    for (const sample of seg) {
+      const v = pick(sample)
+      if (Number.isFinite(v)) path.push(xOf(sample.t) + ',' + yOf(v))
+      else {
+        if (path.length >= 2) out.push(path.join(' '))
+        path = []
+      }
     }
+    if (path.length >= 2) out.push(path.join(' '))
   }
   return out
 }
@@ -576,7 +582,7 @@ const pickScrub = (e: PointerEvent) => {
       best = i
     }
   }
-  scrubIdx.value = best
+  scrubIdx.value = bestDist <= Math.max(30_000, viewSpan.value * 0.015) ? best : -1
 }
 const onPtrDown = (e: PointerEvent) => {
   dragging = true
@@ -597,7 +603,7 @@ const headerBadge = computed(() => {
 
 const storageSummary = computed(() => {
   if (dataSource.value === 'server' && chamberLogState.storageDir) {
-    return `ADB ${chamberLogState.storageDir} • ${totalSamples.value} • ${formatByteSize(chamberLogState.totalBytes)}`
+    return `${chamberLogState.storageDir} • ${totalSamples.value} • ${formatByteSize(chamberLogState.totalBytes)}`
   }
   return `${t('x.ch_log_local')} • ${totalSamples.value}`
 })
@@ -609,22 +615,21 @@ const onKey = (e: KeyboardEvent) => {
   }
 }
 
-watch(
-  () => chamberHistory.value.length,
-  () => {
-    if (isLiveTail.value && !loading.value) void reload()
-  },
-)
-
 let poll = 0
+const previousFocus = document.activeElement as HTMLElement | null
 onMounted(() => {
   window.addEventListener('keydown', onKey)
+  document.querySelector<HTMLButtonElement>('.chh-back')?.focus()
   void reload()
   poll = window.setInterval(() => {
     if (!document.hidden && isLiveTail.value && !loading.value) void reload()
   }, 15_000)
 })
 onBeforeUnmount(() => {
+  seq++
+  window.requestAnimationFrame(() => {
+    if (previousFocus?.isConnected && document.activeElement === document.body) previousFocus.focus()
+  })
   window.removeEventListener('keydown', onKey)
   window.clearInterval(poll)
 })

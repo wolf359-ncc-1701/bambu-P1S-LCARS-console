@@ -170,3 +170,53 @@ it('does not run Celsius HOLD from a Fahrenheit report', () => {
   expect(api.chamber.hold.on).toBe(false)
   expect(sim.broker.publish).not.toHaveBeenCalled()
 })
+
+it('limits always-on HOLD and isolates the wiring choice from simulation', () => {
+  api.setChamberAlwaysOnFan(false)
+  api.setChamberHoldTarget(62)
+  expect(api.chamber.hold.target).toBe(62)
+  sim.isDemo = true
+  api.setChamberAlwaysOnFan(true)
+  expect(api.chamber.hold.alwaysOnFan).toBe(false)
+  sim.isDemo = false
+  api.setChamberAlwaysOnFan(true)
+  expect(api.chamber.hold.target).toBe(55)
+  api.setChamberHoldTarget(62)
+  expect(api.chamber.hold.target).toBe(55)
+})
+
+it('preserves the parallel fan model on upgrade and defaults new setups to 53', async () => {
+  expect(api.chamber.hold.target).toBe(53)
+  expect(api.chamber.hold.alwaysOnFan).toBe(true)
+  api.stopChamber()
+  storage.set('lcars_chamber_hold', JSON.stringify({ on: true, target: 58, ptcGuard: true }))
+  await prepare()
+  expect(api.chamber.hold.alwaysOnFan).toBe(false)
+  expect(api.chamber.hold.target).toBe(58)
+})
+
+it('stops the always-on model at the configured WiFi reference even during minimum dwell', async () => {
+  const { createChamberPid } = await import('./chamberPid')
+  const controller = createChamberPid()
+  controller.reset(54, true, 10000)
+  const result = controller.step({ temp: 55, actualRelay: true, now: 11000 },
+    { target: 65, ptcGuard: true, alwaysOnFan: true })
+  expect(result.relay).toBe(false)
+  expect(result.duty).toBe(0)
+})
+
+it('does not discard pending logs on an incomplete acknowledgement and drains the backlog', async () => {
+  const log = await import('./chamberLog')
+  vi.stubGlobal('location', { protocol: 'https:' })
+  const fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, written: 0 }) })
+    .mockImplementation(async (_url, init) => ({
+      ok: true, json: async () => ({ ok: true, written: JSON.parse(init.body).entries.length }),
+    }))
+  vi.stubGlobal('fetch', fetch)
+  await log.flushChamberLogs()
+  expect(log.chamberLogState.pending).toBe(1)
+  for (let i = 0; i < 515; i++) log.enqueueChamberLog({ ts: 1000 + i, temp: 53 } as any)
+  await vi.advanceTimersByTimeAsync(22000)
+  expect(log.chamberLogState.pending).toBe(0)
+  expect(fetch.mock.calls.slice(1).reduce((total, args) => total + JSON.parse(args[1].body).entries.length, 0)).toBe(516)
+})

@@ -73,8 +73,8 @@ export const CUTOFF_COOLDOWN_MS = 28_000
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
-export const clampHoldTarget = (v: number) =>
-  Number(clamp(Number.isFinite(v) ? v : 53, MIN_HOLD_TEMP, MAX_HOLD_TEMP).toFixed(1))
+export const clampHoldTarget = (v: number, alwaysOnFan = false) =>
+  Number(clamp(Number.isFinite(v) ? v : 53, MIN_HOLD_TEMP, alwaysOnFan ? WIFI_CEIL_TEMP : MAX_HOLD_TEMP).toFixed(1))
 
 export const estimateBedZ = (opts: {
   gcodeState?: string
@@ -147,7 +147,7 @@ export class ChamberPidController {
   }
 
   step(input: ChamberPidInput, cfg: ChamberPidConfig): ChamberPidOut {
-    const target = clampHoldTarget(cfg.target)
+    const target = clampHoldTarget(cfg.target, cfg.alwaysOnFan)
     const alwaysOnFan = Boolean(cfg.alwaysOnFan)
     const ambient = Number.isFinite(cfg.ambient) ? (cfg.ambient as number) : 22
     const now = input.now
@@ -381,14 +381,14 @@ export class ChamberPidController {
     }
 
     const rawDuty = clamp(uFF + uP + this.integral + uD, 0, 1)
-    const duty = inCutoff || this.ptcCooling ? 0 : Math.min(rawDuty, dutyCap)
+    const overTemp = temp >= target + OVERTEMP_MARGIN || temp >= MAX_SAFE_TEMP || (alwaysOnFan && temp >= WIFI_CEIL_TEMP)
+    const duty = overTemp || inCutoff || this.ptcCooling ? 0 : Math.min(rawDuty, dutyCap)
 
     /* ---- 7. Sigma-Delta time-proportional relay modulator ---- */
     if (dt > 0) {
       this.pulseDebt = clamp(this.pulseDebt + (duty - (this.desiredRelay ? 1 : 0)) * dt, -10, 10)
     }
 
-    const overTemp = temp >= target + OVERTEMP_MARGIN || temp >= MAX_SAFE_TEMP
     if (overTemp || inCutoff) {
       if (this.desiredRelay) {
         this.desiredRelay = false

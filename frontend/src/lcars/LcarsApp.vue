@@ -95,7 +95,7 @@
     </nav>
 
     <!-- ===== content ===== -->
-    <main v-show="!redAlert" class="content" :style="{ width: `${532 + stage.wing}px` }">
+    <main v-show="!redAlert && !ui.chamberHistory" class="content" :style="{ width: `${532 + stage.wing}px` }">
       <RouterView v-slot="{ Component }">
         <component :is="Component" :key="routeKey" />
       </RouterView>
@@ -103,7 +103,7 @@
 
     <LRedAlert v-if="redAlert" />
     <LDemo v-if="demo.on" />
-    <LChamberHistory v-if="ui.chamberHistory" />
+    <LChamberHistory v-if="ui.chamberHistory && !redAlert" />
     <LKeypad v-if="ui.keypad.show" />
     <LConfirm v-if="ui.confirm.show" />
     <LStandby v-if="standby.on" @wake="touched()" />
@@ -212,6 +212,9 @@ watch(() => route.path, () => {
 const mood = computed(() => (activeKey.value === 'control' ? 'warm' : 'slate'))
 // the alert emblem makes way on the alert log itself; the frame stays red
 const redAlert = computed(() => condition.value === 'red' && ui.ackedError !== device.value?.print_error && route.path !== '/alerts')
+watch(redAlert, visible => {
+  if (visible) closeChamberHistory()
+})
 const alertState = computed(() => (condition.value === 'red' ? 'red' : condition.value === 'yellow' ? 'yellow' : undefined))
 const alertCount = computed(() => device.value?.hms?.length ?? 0)
 

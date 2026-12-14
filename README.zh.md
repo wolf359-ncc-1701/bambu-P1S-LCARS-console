@@ -1,18 +1,19 @@
 # Bambu P1S LCARS Console
 
-[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.11](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.11) · [MIT](./LICENSE)
+[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.12](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.12) · [MIT](./LICENSE)
 
 面向横屏常驻设备的 P1S 控制台，基于 [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen)。主页显示打印进度、设备线框和摄像头。打印控制、AMS、文件及设置分列在左侧。点击顶部状态可查看告警记录。
 
 ![模拟打印主页](./screenshot/lcars-zh-home.png)
+![模拟仓温历史](./screenshot/lcars-zh-history.png)
 ![模拟仓温曲线](./screenshot/lcars-zh-curve.png)
 ![模拟缺料告警](./screenshot/lcars-zh-alert.png)
 
 ## 安装
 
-从 [发布页](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest) 选择下列一种方式。新版本涉及仓温任务，请先阅读[升级说明](docs/V1.3.11.md)。
+从 [发布页](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest) 选择下列一种方式。新版本涉及仓温任务，请先阅读[升级说明](docs/V1.3.12.md)。
 
-旧版 WebView（Chrome 66 至 76）请使用补充包 lcars-server-V1.3.11-Chrome66.zip，配套的 web.zip 与 version.json 在压缩包内的 dist/web 目录中。
+本版已包含 Chrome 66 和 76 的兼容修复。仓温曲线可按日回看。首次使用前请核对风扇接线对应的模型，切换模型不会改变实际接线。
 
 - **Android**　文件名含 -preview 的 APK 为独立调试包，不能覆盖原应用。更新现有安装请使用相同包名、签名的 APK。保留原应用数据。
 - **Web 服务**　解压 lcars-server.zip，安装 Node.js 22 或更高版本，在解压目录运行 `node server.cjs`。Windows 可双击 start.cmd。浏览器打开 `http://主机地址:8889/`，建议横屏全屏使用。

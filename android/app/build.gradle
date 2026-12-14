@@ -10,8 +10,8 @@ android {
     applicationId 'com.bambulab.p1screen'
     minSdk 21
     targetSdk 34
-    versionCode 10311
-    versionName (System.getenv("APP_VERSION_NAME") ?: "V1.3.11")
+    versionCode 10312
+    versionName (System.getenv("APP_VERSION_NAME") ?: "V1.3.12")
   }
 
   signingConfigs {

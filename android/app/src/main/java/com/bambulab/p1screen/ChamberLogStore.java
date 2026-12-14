@@ -146,7 +146,6 @@ public final class ChamberLogStore {
       if (!logDir.isDirectory() && !logDir.mkdirs()) {
         throw new IOException("Cannot create chamber log directory: " + logDir);
       }
-      pruneRetention();
       for (Map.Entry<String, StringBuilder> ent : byDate.entrySet()) {
         String d = ent.getKey();
         if (!DATE_RE.matcher(d).matches()) continue;
@@ -155,6 +154,7 @@ public final class ChamberLogStore {
           out.write(ent.getValue().toString().getBytes(StandardCharsets.UTF_8));
         }
       }
+      pruneRetention();
     }
 
     JSONObject res = new JSONObject();
@@ -217,15 +217,12 @@ public final class ChamberLogStore {
           if (pt.temp < min) min = pt.temp;
           if (pt.temp > max) max = pt.temp;
           tempSum += pt.temp;
-          dutySum += pt.duty;
-          boolean isHoldSample = "hold".equals(pt.mode) || (!Double.isNaN(pt.target) && Double.isNaN(pt.startT));
+          boolean isHoldSample = "hold".equals(pt.mode) || ((pt.mode == null || pt.mode.isEmpty()) && !Double.isNaN(pt.target) && Double.isNaN(pt.startT));
           if (isHoldSample && !Double.isNaN(pt.target)) {
             double d = pt.temp - pt.target;
             sqErrSum += d * d;
             holdCount++;
           }
-          if (pt.guard == 2 && prevGuard != 2) cutoffs++;
-          prevGuard = pt.guard;
         }
       } catch (IOException ignored) {
       }
@@ -247,6 +244,18 @@ public final class ChamberLogStore {
       }
     });
 
+    long observed = 0;
+    Point prev = null;
+    for (Point pt : points) {
+      long dt = prev == null ? 0 : pt.t - prev.t;
+      if (prev != null && dt <= 30000L) {
+        observed += dt;
+        dutySum += dt * prev.duty;
+      }
+      if (pt.guard == 2 && (prevGuard != 2 || dt > 30000L)) cutoffs++;
+      prevGuard = pt.guard;
+      prev = pt;
+    }
     int count = points.size();
     double span = roundScale(max - min, 10.0);
     JSONObject stats = new JSONObject();
@@ -261,7 +270,7 @@ public final class ChamberLogStore {
       stats.put("rmse", JSONObject.NULL);
     }
     stats.put("holdCount", holdCount);
-    stats.put("dutyAvg", Math.round((dutySum / count) * 100.0));
+    stats.put("dutyAvg", Math.round((observed > 0 ? dutySum / observed : points.get(0).duty) * 100.0));
     stats.put("cutoffs", cutoffs);
     stats.put("count", count);
     stats.put("firstTs", firstTs);
@@ -281,6 +290,7 @@ public final class ChamberLogStore {
       putNumOrNull(obj, "bed", Double.isNaN(p.bed) ? null : p.bed);
       obj.put("bedZ", p.bedZ);
       obj.put("guard", p.guard);
+      if (p.gapBefore) obj.put("gapBefore", true);
       if (!p.phase.isEmpty()) obj.put("phase", p.phase);
       if (!p.mode.isEmpty()) obj.put("mode", p.mode);
       samplesArr.put(obj);
@@ -407,10 +417,13 @@ public final class ChamberLogStore {
 
   private static List<Point> downsample(List<Point> samples, int maxPts) {
     int n = samples.size();
-    if (n <= maxPts || maxPts < 4) return samples;
+    if (n <= maxPts || maxPts < 4) {
+      for (int i = 1; i < n; i++) samples.get(i).gapBefore = samples.get(i).t - samples.get(i - 1).t > 30000L;
+      return samples;
+    }
     Point first = samples.get(0);
     Point last = samples.get(n - 1);
-    int buckets = Math.max(2, (maxPts - 2) / 2);
+    int buckets = Math.max(1, (maxPts - 2) / 3);
     long t0 = first.t;
     long span = Math.max(1L, last.t - t0);
     List<Point> out = new ArrayList<>(maxPts);
@@ -418,29 +431,30 @@ public final class ChamberLogStore {
     int idx = 1;
     for (int b = 0; b < buckets && idx < n - 1; b++) {
       double endT = t0 + ((double) (b + 1) / (double) buckets) * (double) span;
-      Point lo = null;
-      Point hi = null;
-      int loIdx = -1;
-      int hiIdx = -1;
+      int start = idx, lo = idx, hi = idx, event = idx;
       while (idx < n - 1 && (b == buckets - 1 || samples.get(idx).t <= endT)) {
-        Point s = samples.get(idx);
-        if (lo == null || s.temp < lo.temp) { lo = s; loIdx = idx; }
-        if (hi == null || s.temp > hi.temp) { hi = s; hiIdx = idx; }
+        Point p = samples.get(idx);
+        if (p.temp < samples.get(lo).temp) lo = idx;
+        if (p.temp > samples.get(hi).temp) hi = idx;
+        if (p.guard > samples.get(event).guard) event = idx;
         idx++;
       }
-      if (lo != null && hi != null) {
-        if (loIdx == hiIdx) {
-          out.add(lo);
-        } else if (loIdx < hiIdx) {
-          out.add(lo);
-          out.add(hi);
-        } else {
-          out.add(hi);
-          out.add(lo);
-        }
+      for (int i = start; i < idx; i++) {
+        if (i == lo || i == hi || (i == event && samples.get(i).guard > 0)) out.add(samples.get(i));
       }
     }
     out.add(last);
+    int selected = 1;
+    boolean gap = false;
+    for (int i = 1; i < n; i++) {
+      Point p = samples.get(i);
+      if (p.t - samples.get(i - 1).t > 30000L) gap = true;
+      if (p == out.get(selected)) {
+        p.gapBefore = gap;
+        gap = false;
+        selected++;
+      }
+    }
     return out;
   }
 
@@ -557,6 +571,7 @@ public final class ChamberLogStore {
     double bed;
     int bedZ;
     int guard;
+    boolean gapBefore;
     String phase;
     String mode;
   }
