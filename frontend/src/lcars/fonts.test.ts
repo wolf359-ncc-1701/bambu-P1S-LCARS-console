@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { messages } from '../i18n'
-import { zhHant, zhHantHints } from '../i18n/zhHant'
+import { zhHant, zhHantHints, zhHantVoice } from '../i18n/zhHant'
+import commands from './voice/commands.json'
+import natural from './voice/natural.json'
 import hints from '../assets/hints.json'
 import { lcarsMessages } from './i18n'
 import coverage from './fonts/cjk-coverage.json'
@@ -21,8 +23,8 @@ const lacking = (chars: string, font: keyof typeof coverage) => {
 }
 
 describe('chinese fonts', () => {
-  const sc = chinese([...strings(messages.zh), ...strings(lcarsMessages.zh), ...hints.zh])
-  const tc = chinese([...strings(zhHant), ...zhHantHints])
+  const sc = chinese([...strings(messages.zh), ...strings(lcarsMessages.zh), ...hints.zh, ...Object.values({ ...commands, ...natural }).map(row => row[0])])
+  const tc = chinese([...strings(zhHant), ...zhHantHints, ...strings(zhHantVoice)])
 
   it('the Traditional text is made from the current Simplified text', () => {
     const keys = (o: object) => Object.keys(o).sort()

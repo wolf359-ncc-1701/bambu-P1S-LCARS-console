@@ -132,7 +132,7 @@
         <div class="note">{{ t('auto_recovery_desc') }}</div>
       </template>
 
-      <!-- ===== interface: display, standby, modes ===== -->
+      <!-- ===== interface: display, standby, battery, voice, modes ===== -->
       <template v-else>
         <div class="ph"><span class="lbl">{{ t('x.o_iface') }}</span></div>
         <LBtn
@@ -141,7 +141,7 @@
           class="seg s3"
           slop="0 1 2 1"
           :class="{ strobe: strobing === `if-${g}` }"
-          :style="{ left: `calc(100px + ${i} * (314px + var(--xw, 0px)) / 4)` }"
+          :style="{ left: `calc(100px + ${i} * (314px + var(--xw, 0px)) / ${IFACE.length})` }"
           :label="t(`x.if_${g}`)"
           tone="g2"
           :shape="i === 0 ? 'pl' : i === IFACE.length - 1 ? 'pr' : ''"
@@ -208,7 +208,8 @@
             <template v-if="kiosk.battery">
               <span class="num pw-lv" :class="kiosk.battery.level <= 15 ? 'c-r' : 'c-c5'">{{ kiosk.battery.level }}<span class="pw-u">%</span></span>
               <span class="num pw-t" :class="kiosk.hot ? 'c-y' : 'c-o5'">{{ kiosk.battery.temp.toFixed(1) }}°</span>
-              <span class="pw-s" :class="kiosk.battery.plugged ? 'c-c4' : 'c-g5'">{{ t(kiosk.battery.plugged ? 'x.b_chg' : 'x.b_nochg') }}</span>
+              <span class="pw-s" :class="kiosk.battery.charging ? 'c-c4' : 'c-g5'">{{ t(powerLabel) }}</span>
+              <span v-if="kiosk.battery.currentMa !== null" class="pw-ma num c-g5">{{ kiosk.battery.currentMa > 0 ? '+' : '' }}{{ kiosk.battery.currentMa }} mA</span>
             </template>
             <span v-else class="pw-s c-g5">{{ t('x.b_none') }}</span>
           </div>
@@ -218,18 +219,28 @@
                   :fill="kiosk.battery && (k - .5) * 5 <= kiosk.battery.level ? (k * 5 > chargePref.max || k * 5 <= chargePref.min ? 'var(--o4)' : 'var(--c3)') : 'var(--g1)'" />
             <path :d="`M${chargePref.min * gaugeW / 100} 0 V22 M${chargePref.max * gaugeW / 100 - 2} 0 V22`" stroke="var(--y4)" stroke-width="2" :opacity="chargePref.on ? 1 : .4" />
           </svg>
-          <LToggle class="pw-on" compact :on="chargePref.on" :label="t('x.k_chg')" @toggle="setCharge({ on: $event })" />
+          <LToggle class="pw-on" compact :disabled="demo.on || kiosk.guard === 'unavailable' || kiosk.guard === 'stopping'" :on="chargePref.on" :label="t('x.k_chg')" @toggle="setCharge({ on: $event })" />
+          <div class="pw-status" role="status" :class="guardColor">
+            <span>{{ t('x.guard_' + kiosk.guard) }}</span>
+            <LBtn v-if="kiosk.guard === 'denied' && kiosk.canRetryGuard" class="pw-retry" tone="o3" shape="pr" :disabled="demo.on" :label="t('x.guard_retry')" @press="retryCharge" />
+          </div>
           <div class="pw-r pw-r1">
             <span class="k">{{ t('x.k_chg_min') }}</span>
-            <LSlider class="pw-sl" :reach="4" :value="chargePref.min" :target="chargePref.min" :min="10" :max="80" :step="5" :n="14" :w="sliderW" :h="22" color="var(--y4)" unit="%" :aria="t('x.k_chg_min')" @commit="setCharge({ min: $event })" />
+            <LSlider class="pw-sl" :disabled="demo.on" :reach="4" :value="chargePref.min" :target="chargePref.min" :min="10" :max="80" :step="5" :n="14" :w="sliderW" :h="22" color="var(--y4)" unit="%" :aria="t('x.k_chg_min')" @commit="setCharge({ min: $event })" />
             <span class="num pw-v">{{ chargePref.min }}%</span>
           </div>
           <div class="pw-r pw-r2">
             <span class="k">{{ t('x.k_chg_max') }}</span>
-            <LSlider class="pw-sl" :reach="4" :value="chargePref.max" :target="chargePref.max" :min="30" :max="100" :step="5" :n="14" :w="sliderW" :h="22" color="var(--y4)" unit="%" :aria="t('x.k_chg_max')" @commit="setCharge({ max: $event })" />
+            <LSlider class="pw-sl" :disabled="demo.on" :reach="4" :value="chargePref.max" :target="chargePref.max" :min="30" :max="100" :step="5" :n="14" :w="sliderW" :h="22" color="var(--y4)" unit="%" :aria="t('x.k_chg_max')" @commit="setCharge({ max: $event })" />
             <span class="num pw-v">{{ chargePref.max }}%</span>
           </div>
+          <div v-if="kiosk.lastPause || kiosk.lastAllow" class="pw-events">
+            <span v-if="kiosk.lastPause">{{ t('x.guard_last_pause') }} <span class="num c-g6">{{ kiosk.lastPause }}</span></span>
+            <span v-if="kiosk.lastAllow">{{ t('x.guard_last_allow') }} <span class="num c-g6">{{ kiosk.lastAllow }}</span></span>
+          </div>
         </template>
+
+        <LVoicePanel v-else-if="iface === 'voice'" />
 
         <!-- modes: simulation and display alignment -->
         <template v-else>
@@ -249,7 +260,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import semverGt from 'semver/functions/gt'
 import { HomeFlagBit } from '@bambulab-p1screen/printer-api'
 import { client, connectPrinter, getPrinterConnectionMode } from '../../printer'
@@ -261,7 +272,7 @@ import { formatByteSize } from '../chamberHistory'
 import { chamberLogState, fetchChamberLogFiles } from '../chamberLog'
 import { usePlant } from '../systems'
 import { setSound, sound } from '../sfx'
-import { brightPref, chargePref, dimPref, fxPref, setBright, setCharge, setFxRes, type FxRes, kiosk, setDimPref } from '../kiosk'
+import { brightPref, chargePref, readBattery, retryCharge, dimPref, fxPref, setBright, setCharge, setFxRes, type FxRes, kiosk, setDimPref } from '../kiosk'
 import { stage } from '../stage'
 import { confirmPanel, notice, openChamberHistory, run, useStrobe } from '../ui'
 import { demo, startDemo, stopDemo } from '../demo'
@@ -274,6 +285,7 @@ import LBtn from '../components/LBtn.vue'
 import LSeg from '../components/LSeg.vue'
 import LSlider from '../components/LSlider.vue'
 import LToggle from '../components/LToggle.vue'
+import LVoicePanel from '../components/LVoicePanel.vue'
 
 const { t, locale } = useI18n()
 const router = useRouter()
@@ -427,9 +439,9 @@ const setRecovery = async (on: boolean) => {
   }
 }
 
-/* ---- interface: three pages ---- */
-type IfacePage = 'display' | 'standby' | 'power' | 'modes'
-const IFACE: IfacePage[] = ['display', 'standby', 'power', 'modes']
+/* ---- interface ---- */
+type IfacePage = 'display' | 'standby' | 'power' | 'voice' | 'modes'
+const IFACE: IfacePage[] = ['display', 'standby', 'power', 'voice', 'modes']
 const IFACE_KEY = 'lcars_ops_iface'
 const readIface = (): IfacePage => {
   try {
@@ -438,12 +450,28 @@ const readIface = (): IfacePage => {
   } catch { return 'display' }
 }
 const iface = ref<IfacePage>(readIface())
+const guardColor = computed(() => ['ready', 'paused'].includes(kiosk.guard) ? 'c-c4'
+  : ['off', 'unavailable'].includes(kiosk.guard) ? 'c-g5' : 'c-y')
+const powerLabel = computed(() => {
+  const b = kiosk.battery
+  if (b?.charging) return 'x.b_chg'
+  if ((b?.currentMa ?? 0) < 0) return 'x.b_discharge'
+  return b?.plugged ? 'x.b_plug' : 'x.b_nochg'
+})
 const openIface = (g: IfacePage) => {
   if (iface.value === g) return
   iface.value = g
   fire(`if-${g}`)
   try { sessionStorage.setItem(IFACE_KEY, g) } catch { /* private mode */ }
 }
+const route = useRoute()
+watch(() => route.query.turn, () => {
+  const target = route.query.v
+  if (route.path === '/setting' && (target === 'voice' || target === 'power')) {
+    openPanel('iface')
+    openIface(target)
+  }
+}, { immediate: true })
 
 /* simulation: confirmed, since it takes the real printer off the console */
 const setSim = async (on: boolean) => {
@@ -599,7 +627,10 @@ const clock = ref(0)
 let clockTimer = 0
 onMounted(() => {
   ;(window as any).__P1ScreenGetDeviceInfo = getDeviceInfo
-  clockTimer = window.setInterval(() => { clock.value++ }, 1000)
+  clockTimer = window.setInterval(() => {
+    clock.value++
+    if (panel.value === 'iface' && iface.value === 'power') readBattery()
+  }, 1000)
   if (panel.value === 'chamber') void fetchChamberLogFiles()
 })
 onBeforeUnmount(() => {
@@ -709,14 +740,17 @@ onBeforeUnmount(() => {
 .sb2 { position: absolute; left: 206px; top: 228px; width: 208px; height: 38px; }
 .dx1 { position: absolute; left: 0; top: 222px; width: 188px; height: 42px; }
 /* boxed in by the pane top and the first row (8 px below): 28 high, 30 to touch */
-.seg { position: absolute; top: 0; width: calc((314px + var(--xw, 0px)) / 4 - 2px); height: 28px; font-size: 13px; }
-.pw { position: absolute; left: 0; top: 40px; height: 30px; display: flex; align-items: baseline; }
+.seg { position: absolute; top: 0; width: calc((314px + var(--xw, 0px)) / 5 - 2px); height: 28px; font-size: 12px; }
+.pw { position: absolute; left: 0; top: 40px; width: calc(414px + var(--xw, 0px)); height: 30px; display: flex; align-items: baseline; }
 .pw .k { width: 64px; }
 .pw-lv { font-size: 28px; line-height: 30px; margin-right: 14px; }
 .pw-u { font-size: 15px; margin-left: 2px; }
 .pw-t { font-size: 18px; margin-right: 14px; }
 .pw-s { font-size: 15px; }
+.pw-ma { margin-left: auto; font-size: 16px; white-space: nowrap; text-transform: none; }
 .pw-g { position: absolute; left: 0; top: 76px; }
+.pw-status { position: absolute; right: 0; top: 110px; display: flex; align-items: center; height: 34px; font-size: 14px; }
+.pw-retry { width: 86px; height: 34px; margin-left: 8px; font-size: 13px; }
 .pw-on { position: absolute; left: 0; top: 110px; width: calc(220px + var(--xw, 0px) / 2); }
 .pw-r { position: absolute; left: 0; width: calc(414px + var(--xw, 0px)); height: 34px; }
 .pw-r1 { top: 160px; }
@@ -724,6 +758,8 @@ onBeforeUnmount(() => {
 .pw-r .k { position: absolute; left: 0; top: 9px; }
 .pw-sl { position: absolute; left: 64px; top: 6px; }
 .pw-v { position: absolute; right: 0; top: 7px; font-size: 16px; color: var(--y4); }
+.pw-events { position: absolute; left: 0; right: 0; top: 246px; height: 20px; display: flex; justify-content: space-between; align-items: center; font-size: 12px; white-space: nowrap; color: var(--g5); }
+.pw-events .num { margin-left: 5px; color: var(--g6); }
 .mo1 { position: absolute; left: 0; top: 76px; width: calc(414px + var(--xw, 0px)); }
 .al-sum { font-size: 14px !important; }
 .mo-note { position: absolute; left: 0; top: 114px; width: calc(414px + var(--xw, 0px)); text-transform: none; line-height: 15px; }

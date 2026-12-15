@@ -250,7 +250,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { chamberHistory } from '../chamber'
 import {
@@ -265,10 +265,9 @@ import {
 import { chamberLogState, fetchChamberLogFiles, fetchChamberLogQuery } from '../chamberLog'
 import { WIFI_CEIL_TEMP } from '../chamberPid'
 import { stage } from '../stage'
-import { closeChamberHistory } from '../ui'
+import { closeChamberHistory, ui, type ChamberHistoryRange as RangeKey } from '../ui'
 import LBtn from './LBtn.vue'
 
-type RangeKey = '1h' | '6h' | '24h' | '7d' | 'all'
 const RANGES: readonly { k: RangeKey, ms: number }[] = [
   { k: '1h', ms: 3600_000 },
   { k: '6h', ms: 6 * 3600_000 },
@@ -290,7 +289,7 @@ const DOCK = 128
 const vw = computed(() => w.value - DOCK - 8)
 const X1 = computed(() => vw.value - 30)
 
-const rangeKey = ref<RangeKey>('all')
+const rangeKey = ref<RangeKey>(ui.chamberHistoryRange)
 const selectedDate = ref('')
 const panWindow = ref<{ from: number, to: number } | null>(null)
 const showBed = ref(false)
@@ -369,9 +368,11 @@ const reload = async () => {
 const selectRange = (k: RangeKey) => {
   selectedDate.value = ''
   panWindow.value = null
+  scrubIdx.value = -1
   rangeKey.value = k
   void reload()
 }
+watch(() => ui.chamberHistorySeq, () => selectRange(ui.chamberHistoryRange))
 
 const selectDate = (d: string) => {
   panWindow.value = null

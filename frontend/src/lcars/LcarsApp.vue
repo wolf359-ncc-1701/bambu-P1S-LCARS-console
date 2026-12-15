@@ -64,6 +64,9 @@
       <span class="pill-t">{{ t(autoOn ? (autoActive ? 'x.auto_on' : 'x.auto_idle') : 'x.auto_off') }}</span>
     </button>
     <div class="clock num">{{ clock }}</div>
+    <div v-if="computer.enabled" class="voice-tag" :class="{ listening: computer.state === 'listening' }" :aria-label="t('x.v_' + computer.state)" role="status">
+      <i></i>{{ computer.state === 'listening' ? 'COMPUTER' : 'MIC' }}
+    </div>
     <div class="notice ell" :class="`nt-${ui.noticeTone}`" :key="ui.noticeSeq">
       <template v-if="ui.notice">{{ ui.notice }}</template>
       <template v-else><span class="c-g5">{{ linkLine }}</span></template>
@@ -104,6 +107,10 @@
     <LRedAlert v-if="redAlert" />
     <LDemo v-if="demo.on" />
     <LChamberHistory v-if="ui.chamberHistory && !redAlert" />
+    <LVoiceBrief v-if="ui.voiceBrief && !blocked && !ui.chamberHistory" :mode="ui.voiceBrief" @close="ui.voiceBrief = null" />
+    <Transition v-if="!blocked" name="vox">
+      <LVoiceWindow v-if="voiceWindow.phase !== 'hidden'" :frame="{ ...voiceWindow }" />
+    </Transition>
     <LKeypad v-if="ui.keypad.show" />
     <LConfirm v-if="ui.confirm.show" />
     <LStandby v-if="standby.on" @wake="touched()" />
@@ -128,7 +135,7 @@ import { closeChamberHistory, notice, ui } from './ui'
 import { dropGcode, ensureGcode, gcodeIndex } from './gcode'
 import { isNight } from './night'
 import { chamber, chamberPrintReport, onChamberAfterPrint, startChamber } from './chamber'
-import { initKiosk, kiosk, setLight, wake, wakeScreen, type Light } from './kiosk'
+import { chargePref, initKiosk, kiosk, setLight, wake, wakeScreen, type Light } from './kiosk'
 import { AFTER_JOB_MS, STANDBY_AFTER_MS, enterStandby, exitStandby, standby } from './standby'
 import { tlDownload, resetTransfers, mediaSource } from './timelapse/downloads'
 import { archiveKey, ftpQueue } from './thumbnail'
@@ -139,6 +146,8 @@ import { same } from './i18n'
 import LBtn from './components/LBtn.vue'
 import LLights from './components/LLights.vue'
 import LChamberHistory from './components/LChamberHistory.vue'
+import LVoiceWindow from './components/LVoiceWindow.vue'
+import LVoiceBrief from './components/LVoiceBrief.vue'
 import LKeypad from './components/LKeypad.vue'
 import LConfirm from './components/LConfirm.vue'
 import LRedAlert from './components/LRedAlert.vue'
@@ -148,12 +157,14 @@ import LDemo from './components/LDemo.vue'
 import LAlign from './components/LAlign.vue'
 import { demo } from './demo'
 import { align } from './align'
+import { computer, connectVoice, phrase, voiceWindow } from './voice/bridge'
+import { voiceAction } from './voice/actions'
 
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const stageStyle = useStageFit()
-const { device, modules, condition, connected, active } = usePlant()
+const { device, modules, condition, connected, active, printing } = usePlant()
 
 const F = {
   upper: elbow({ x: 4, y: 4, w: 236, h: 52, bar: 8, stem: 92, R: 20, r: 10, corner: 'bl' }),
@@ -197,14 +208,17 @@ watch(selectedPrinter, () => {
 const routeKey = computed(() => route.path === '/files' ? route.path + selectedPrinter.value : route.path)
 
 const go = (item: NavItem) => {
+  ui.voiceBrief = null
   if (ui.chamberHistory) closeChamberHistory()
   if (route.path !== item.path) router.replace(item.path)
 }
 const goAlerts = () => {
+  ui.voiceBrief = null
   if (ui.chamberHistory) closeChamberHistory()
   if (route.path !== '/alerts') router.push('/alerts')
 }
 watch(() => route.path, () => {
+  ui.voiceBrief = null
   if (ui.chamberHistory) closeChamberHistory()
 })
 
@@ -370,6 +384,7 @@ const touched = (e?: Event) => {
 }
 // every press flashes the control under the finger at once, then counts as a touch
 const down = (e: PointerEvent) => {
+  if (standby.on) return // the overlay handles waking and consumes both taps
   hitFrom(e.target)
   touched(e)
 }
@@ -382,7 +397,7 @@ const toggleAuto = () => {
 const BOOT_AT = Date.now()
 const REFRESH_AFTER_MS = 12 * 3600 * 1000
 const mayReload = () => !active.value && !demo.on && !align.editing && ui.hold === 0 &&
-  !ui.keypad.show && !ui.confirm.show && !ui.chamberHistory && condition.value !== 'red' &&
+  !ui.keypad.show && !ui.confirm.show && !ui.chamberHistory && !ui.voiceBrief && voiceWindow.phase === 'hidden' && condition.value !== 'red' &&
   !chamber.hold.on && !chamber.afterPrint && !chamber.timer && !tlDownload.name &&
   !tlDownload.queue.length && !ftpQueue.value && route.path === '/home'
 const autoTick = () => {
@@ -390,7 +405,7 @@ const autoTick = () => {
   if (document.hidden) return
   // aligning the display: nothing may take the screen away, and it counts as use
   // (its controls are outside the stage, so their touches do not reach touched())
-  if (align.editing || ui.hold > 0) {
+  if (align.editing || ui.hold > 0 || ui.voiceBrief || voiceWindow.phase !== 'hidden') {
     lastInput = Date.now()
     return
   }
@@ -416,6 +431,15 @@ const autoTick = () => {
 }
 
 const booting = ref(true)
+const blocked = computed(() => booting.value || align.editing || standby.on || redAlert.value ||
+  ui.keypad.show || ui.confirm.show)
+watch(blocked, on => { if (on) ui.voiceBrief = null })
+watch(alertState, state => { if (state) ui.voiceBrief = null })
+let briefTimer: number | undefined
+watch(() => ui.voiceBrief, mode => {
+  window.clearTimeout(briefTimer)
+  if (mode && mode !== 'night') briefTimer = window.setTimeout(() => { ui.voiceBrief = null }, 20_000)
+})
 
 /* ---- standby, backlight and screen ----
    A red alert, or a yellow one in its first ten minutes, keeps the console fully lit and
@@ -468,6 +492,15 @@ const lightPolicy = computed<Light>(() => {
   return 'ambient'
 })
 watch(lightPolicy, l => setLight(l))
+
+// Without root, give a visible reminder once per threshold crossing.
+watch(() => {
+  const b = kiosk.battery
+  if (kiosk.guard !== 'denied' || !chargePref.on || !b || b.level < 0) return ''
+  if (b.plugged && b.level >= chargePref.max) return 'x.guard_high'
+  if (!b.plugged && b.level <= chargePref.min) return 'x.guard_low'
+  return ''
+}, message => { if (message) notice(t(message), 'o') })
 
 /* ---- sound: events only, never telemetry ---- */
 // red alert sounds while the emblem is up; acknowledging it silences the klaxon
@@ -523,23 +556,41 @@ watch(autoActive, (on, was) => {
   quietHandback = false
 })
 
+let disconnectVoice: () => void = () => {}
 onMounted(() => {
   bindPrinterClient()
   startChamber()
   onChamberAfterPrint(ok => notice(t(ok ? 'x.ch_after_done' : 'x.ch_after_failed'), ok ? 'o' : 'r'))
-  voice.allowed = () => lang.value === 'en'
+  // The legacy English announcements include the word “computer”.
+  voice.allowed = () => lang.value === 'en' && !computer.enabled
   initSound(() => autoActive.value || Date.now() - lastInput > 60000)
   // backlight stays up while the printer works, an alert is up or someone was here lately
   initKiosk(() => lightPolicy.value)
   quiet.active = () => isNight()
   // a hand waved over the proximity sensor counts as a touch (Android shell)
   ;(window as any).__P1ScreenOnWave = () => touched()
+  ;(window as any).__P1ScreenOnWake = () => { if (standby.on) touched() }
+  disconnectVoice = connectVoice({
+    wake: () => {
+      if (autoActive.value) quietHandback = true
+      touched()
+    },
+    perform: voiceAction(router, { device, connected, active, printing, condition }),
+    notify: (result, id, details) => {
+      if (!blocked.value) return
+      if (result === 'ok' && id) {
+        notice([phrase(id, lang.value), details].filter(Boolean).join(' · '))
+      } else if (result !== 'ok') notice(t('x.v_' + result), result === 'failed' ? 'o' : 'c')
+    },
+  })
   initUpdates(() => Date.now() - lastInput > 600000 && mayReload())
   tickClock()
   clockTimer = window.setInterval(() => { if (!document.hidden) tickClock() }, 1000)
   autoTimer = window.setInterval(autoTick, 5000)
 })
 onBeforeUnmount(() => {
+  disconnectVoice()
+  window.clearTimeout(briefTimer)
   window.clearTimeout(pendingTimer)
   alertStop(false)
   unbindPrinterClient()
@@ -617,6 +668,9 @@ onBeforeUnmount(() => {
 @keyframes aPill { 0%, 9%, 16%, 39%, 46%, 100% { opacity: 1 } 10%, 15%, 40%, 45% { opacity: .2 } }
 
 .clock { position: absolute; left: 332px; top: 5px; font-size: 18px; line-height: 20px; color: var(--g5); }
+.voice-tag { position: absolute; left: 407px; top: 7px; display: flex; align-items: center; height: 18px; color: var(--c4); font-size: 11px; letter-spacing: .04em; }
+.voice-tag i { width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; background: currentColor; }
+.voice-tag.listening { color: var(--y4); }
 .notice {
   position: absolute;
   left: 104px;

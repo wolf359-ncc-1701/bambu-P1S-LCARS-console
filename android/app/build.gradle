@@ -10,8 +10,9 @@ android {
     applicationId 'com.bambulab.p1screen'
     minSdk 21
     targetSdk 34
-    versionCode 10312
-    versionName (System.getenv("APP_VERSION_NAME") ?: "V1.3.12")
+    // Public tag V1.3.5 follows V1.3.12. Android upgrades use this increasing code.
+    versionCode 10313
+    versionName (System.getenv("APP_VERSION_NAME") ?: "V1.3.5")
   }
 
   signingConfigs {
@@ -73,6 +74,7 @@ def webAssets = tasks.register('stageWebAssets', Sync) {
   into layout.buildDirectory.dir('generated/lcarsAssets')
 }
 preBuild.dependsOn webAssets
+apply from: rootProject.file('voice/engine.gradle')
 
 tasks.register('copyApkToDist', Copy) {
   from layout.buildDirectory.dir("outputs/apk")

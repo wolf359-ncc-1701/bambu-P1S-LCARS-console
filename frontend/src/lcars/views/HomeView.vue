@@ -199,7 +199,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { CurrentStage, FanType, GcodeState } from '@bambulab-p1screen/printer-api'
 import { client } from '../../printer'
 import { usePrintState } from '../printStatus'
@@ -395,6 +395,10 @@ const showCam = computed(() => {
   void device.value // re-read the link with each report
   return cam.enabled && connected.value && !!lanTarget()
 })
+const route = useRoute()
+watch(() => route.fullPath, () => {
+  if (route.path === '/home') camBig.value = route.query.v === 'camera' && showCam.value
+}, { immediate: true })
 watch(showCam, (on) => {
   if (!on) camBig.value = false
   else camShownAt.value = Date.now()

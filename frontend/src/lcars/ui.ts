@@ -3,6 +3,9 @@
 import { onBeforeUnmount, reactive, ref } from 'vue'
 import { defaultKeypadMaxLen, formatKeypadInit } from './keypad'
 import { play } from './sfx'
+import type { BriefMode } from './voice/brief'
+
+export type ChamberHistoryRange = '1h' | '6h' | '24h' | '7d' | 'all'
 
 type ConfirmState = {
   show: boolean
@@ -37,7 +40,10 @@ export const ui = reactive({
   noticeSeq: 0,
   confirm: { show: false, title: '', body: '', ok: '', cancel: '', tone: 'o' } as ConfirmState,
   keypad: { show: false, title: '', sub: '', value: '', fresh: false, min: 0, max: 300, unit: '°C', maxLen: 3, decimals: 0, presets: [] } as KeypadState,
+  voiceBrief: null as BriefMode | null,
   chamberHistory: false,
+  chamberHistoryRange: 'all' as ChamberHistoryRange,
+  chamberHistorySeq: 0,
   ackedError: 0,
   // autopilot: set by the shell after two minutes without input
   autoActive: false,
@@ -56,7 +62,13 @@ export const notice = (message: string, tone: 'c' | 'o' | 'r' = 'c') => {
   noticeTimer = window.setTimeout(() => { ui.notice = '' }, 3600)
 }
 
-export const openChamberHistory = () => { ui.chamberHistory = true }
+export const openChamberHistory = (range: ChamberHistoryRange = 'all') => {
+  ui.voiceBrief = null
+  ui.chamberHistoryRange = range
+  // Repeating a range also exits date selection, pan, zoom and scrubbing.
+  ui.chamberHistorySeq++
+  ui.chamberHistory = true
+}
 export const closeChamberHistory = () => { ui.chamberHistory = false }
 
 export const confirmPanel = (opts: { title: string, body: string, ok: string, cancel: string, tone?: 'o' | 'r' | 'c' }) =>

@@ -1,17 +1,24 @@
 # Bambu P1S LCARS Console
 
-[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.12](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.12) · [MIT](./LICENSE)
+[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.5](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.5) · [MIT](./LICENSE)
 
 面向横屏常驻设备的 P1S 控制台，基于 [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen)。主页显示打印进度、设备线框和摄像头。打印控制、AMS、文件及设置分列在左侧。点击顶部状态可查看告警记录。
 
 ![模拟打印主页](./screenshot/lcars-zh-home.png)
+![模拟打印任务中询问剩余时间](./screenshot/lcars-zh-voice.png)
 ![模拟仓温历史](./screenshot/lcars-zh-history.png)
 ![模拟仓温曲线](./screenshot/lcars-zh-curve.png)
 ![模拟缺料告警](./screenshot/lcars-zh-alert.png)
 
+## Android 语音控制
+
+进入「设置 → 界面 → 语音」，打开麦克风并允许录音。说 **电脑** 或 **Computer**，听到双音后，试试「帮我看一下这单还得多久才好」。屏幕右侧会显示实时字幕和剩余时间。识别在手机本地完成，麦克风默认关闭。
+
+[语音指南](docs/kiosk.zh.md)列出了双语口令、追问和撤销的用法。也可以[下载离线口令手册](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/download/V1.3.5/LCARS-voice-zh.html)，搜索示例和试听提示音。旧版 Android 壳需要更新 APK 才能使用本机识别。
+
 ## 安装
 
-从 [发布页](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest) 选择下列一种方式。新版本涉及仓温任务，请先阅读[升级说明](docs/V1.3.12.md)。
+从[发布页](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest)选择安装方式。**V1.3.5 发布于 V1.3.12 之后**，Android 版本码为 10313。旧版可能需要手动下载，请先阅读[升级说明](docs/V1.3.5.md)。
 
 本版已包含 Chrome 66 和 76 的兼容修复。仓温曲线可按日回看。首次使用前请核对风扇接线对应的模型，切换模型不会改变实际接线。
 

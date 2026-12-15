@@ -1,0 +1,368 @@
+b ú y ào :3.1 #0.12 @veto
+b ù y òng :3.1 #0.12 @veto
+q ǐng b ié :3.1 #0.12 @veto
+b ié z ài :3.1 #0.12 @veto
+b ù x iǎng :3.1 #0.12 @veto
+D UW1 N AA1 T :3.1 #0.12 @veto
+N EH1 V ER0 :3.1 #0.12 @veto
+N AA1 T N AW1 :3.1 #0.12 @veto
+DH AH0 L AY1 T S AA1 R :3.1 #0.12 @veto
+b ú y òng :3.1 #0.12 @veto
+DH AH0 L AY1 T S ER0 :3.1 #0.12 @veto
+j ìn zh ǐ :3.8 #0.1 @veto
+b ú y ào d ǎ k āi :3.1 #0.1 @veto
+b ú y ào g uān b ì :3.1 #0.1 @veto
+b ú y ào k āi :3.1 #0.1 @veto
+b ú y ào g uān :3.1 #0.1 @veto
+b ù y ào d ǎ k āi :3.1 #0.1 @veto
+b ù y ào g uān b ì :3.1 #0.1 @veto
+b ù y ào k āi :3.1 #0.1 @veto
+b ù y ào g uān :3.1 #0.1 @veto
+b ú y òng d ǎ k āi :3.1 #0.1 @veto
+b ú y òng g uān b ì :3.1 #0.1 @veto
+b ú y òng k āi :3.1 #0.1 @veto
+b ú y òng g uān :3.1 #0.1 @veto
+b ié d ǎ k āi :3.1 #0.1 @veto
+b ié g uān b ì :3.1 #0.1 @veto
+b ié k āi :3.1 #0.1 @veto
+b ié g uān :3.1 #0.1 @veto
+j ìn zh ǐ d ǎ k āi :3.1 #0.1 @veto
+j ìn zh ǐ g uān b ì :3.1 #0.1 @veto
+j ìn zh ǐ k āi :3.1 #0.1 @veto
+j ìn zh ǐ g uān :3.1 #0.1 @veto
+D OW1 N T OW1 P AH0 N :2.5 #0.23 @veto
+D OW1 N T T ER1 N :2.5 #0.23 @veto
+D OW1 N T K L OW1 S :2.5 #0.23 @veto
+D OW1 N T M Y UW1 T :2.5 #0.23 @veto
+D OW1 N T P L EY1 :2.5 #0.23 @veto
+D OW1 N T P AO1 Z :2.5 #0.23 @veto
+D OW1 N T SH OW1 :2.5 #0.23 @veto
+D OW1 N T EH0 N EY1 B AH0 L :2.5 #0.23 @veto
+D OW1 N T D IH0 S EY1 B AH0 L :2.5 #0.23 @veto
+D OW1 N T G OW1 :2.5 #0.23 @veto
+D OW1 N T S T AA1 P :2.5 #0.23 @veto
+D UW1 N AA1 T OW1 P AH0 N :2.5 #0.23 @veto
+D UW1 N AA1 T T ER1 N :2.5 #0.23 @veto
+D UW1 N AA1 T K L OW1 S :2.5 #0.23 @veto
+D UW1 N AA1 T M Y UW1 T :2.5 #0.23 @veto
+D UW1 N AA1 T P L EY1 :2.5 #0.23 @veto
+D UW1 N AA1 T P AO1 Z :2.5 #0.23 @veto
+D UW1 N AA1 T SH OW1 :2.5 #0.23 @veto
+D UW1 N AA1 T EH0 N EY1 B AH0 L :2.5 #0.23 @veto
+D UW1 N AA1 T D IH0 S EY1 B AH0 L :2.5 #0.23 @veto
+D UW1 N AA1 T G OW1 :2.5 #0.23 @veto
+D UW1 N AA1 T S T AA1 P :2.5 #0.23 @veto
+f ǎn h uí zh ǔ y è @home
+M EY1 N S K R IY1 N @home
+h uí d ào zh ǔ y è @home
+x iǎn sh ì zh ǔ y è @home
+f ǎn h uí sh ǒu y è @home
+G OW1 HH OW1 M @home
+R IH0 T ER1 N HH OW1 M @home
+SH OW1 HH OW1 M @home
+d ǎ y ìn j ìn d ù @progress
+P R IH1 N T P R AA1 G R EH2 S @progress
+d ǎ y ìn zh uàng t ài @progress
+ch á k àn j ìn d ù @progress
+P R IH1 N T S T AE1 T AH0 S @progress
+S T AE1 T AH0 S R IY0 P AO1 R T @progress
+sh èng y ú sh í j iān @remaining
+T AY1 M R IH0 M EY1 N IH0 NG @remaining
+h ái y ào d uō j iǔ @remaining
+T AY1 M L EH1 F T @remaining
+d ǎ y ìn k òng zh ì @control
+EH1 N JH AH0 N IH1 R IH0 NG @control
+k òng zh ì m iàn b ǎn @control
+d ǎ k āi k òng zh ì m iàn b ǎn @control
+P R IH1 N T ER0 K AH0 N T R OW1 L Z @control
+ch á k àn w ēn d ù @temperature
+SH OW1 T EH1 M P R AH0 CH ER0 Z @temperature
+w ēn d ù m iàn b ǎn @temperature
+p ēn t óu w ēn d ù @temperature
+ch á k àn p ēn t óu w ēn d ù @temperature
+TH ER1 M AH0 L K AH0 N T R OW1 L @temperature
+N AA1 Z AH0 L T EH1 M P R AH0 CH ER0 @temperature
+r è ch uáng w ēn d ù @bed
+B EH1 D T EH1 M P R AH0 CH ER0 @bed
+ch á k àn r è ch uáng w ēn d ù @bed
+r è ch uáng d uō sh ǎo d ù @bed
+B EH1 D S T AE1 T AH0 S @bed
+f ēng sh àn m iàn b ǎn @fans
+F AE1 N K AH0 N T R OW1 L Z @fans
+ch á k àn f ēng sh àn @fans
+SH OW1 F AE1 N Z @fans
+d ǎ y ìn s ù d ù @speed
+P R IH1 N T S P IY1 D @speed
+s ù d ù m iàn b ǎn @speed
+S P IY1 D K AH0 N T R OW1 L Z @speed
+ch á k àn c āng w ēn @chamber
+CH EY1 M B ER0 T EH1 M P R AH0 CH ER0 @chamber
+d ǎ k āi c āng w ēn @chamber
+x iǎn sh ì c āng w ēn @chamber
+c āng w ēn m iàn b ǎn @chamber
+CH EY1 M B ER0 K AH0 N T R OW1 L Z @chamber
+c āng w ēn l ì sh ǐ @history
+T EH1 M P R AH0 CH ER0 HH IH1 S T ER0 IY0 @history
+l ì sh ǐ q ū x iàn @history
+c āng w ēn q ū x iàn @history
+d ǎ k āi l ì sh ǐ q ū x iàn @history
+SH OW1 HH IH1 S T ER0 IY0 @history
+ch á k àn h ào c ái @filament
+SH OW1 F IH1 L AH0 M AH0 N T @filament
+d ǎ k āi h ào c ái @filament
+h ào c ái g uǎn l ǐ @filament
+SH OW1 AH0 EH1 M EH1 S @filament
+OW1 P AH0 N AH0 EH1 M EH1 S @filament
+d ǎ k āi w én j iàn @files
+OW1 P AH0 N F AY1 L Z @files
+w én j iàn l iè b iǎo @files
+ch á k àn w én j iàn @files
+SH OW1 F AY1 L Z @files
+AE1 K S EH2 S L AY1 B R EH0 R IY2 @files
+ch á k àn j ǐng b ào @alerts
+SH OW1 AH0 L ER1 T S @alerts
+d ǎ k āi j ǐng b ào @alerts
+ch á k àn b ào j ǐng @alerts
+j ǐng b ào j ì l ù @alerts
+SH OW1 W AO1 R N IH0 NG Z @alerts
+d ǎ k āi sh è zh ì @settings
+OW1 P AH0 N S EH1 T IH0 NG Z @settings
+k òng zh ì t ái sh è zh ì @settings
+j ìn r ù sh è zh ì @settings
+K AA1 N S OW0 L S EH1 T IH0 NG Z @settings
+sh ǒu j ī d iàn l iàng @battery
+B AE1 T ER0 IY0 S T AE1 T AH0 S @battery
+d iàn ch í zh uàng t ài @battery
+ch á k àn d iàn l iàng @battery
+ch ōng d iàn b ǎo h ù @battery
+SH OW1 B AE1 T ER0 IY0 @battery
+B AE1 T ER0 IY0 L EH1 V AH0 L @battery
+d iàn ch í w ēn d ù @batteryTemp
+B AE1 T ER0 IY0 T EH1 M P R AH0 CH ER0 @batteryTemp
+sh ǒu j ī w ēn d ù @batteryTemp
+ch á k àn d iàn ch í w ēn d ù @batteryTemp
+F OW1 N T EH1 M P R AH0 CH ER0 @batteryTemp
+y ǔ y īn sh è zh ì @voice
+V OY1 S K AH0 N T R OW1 L Z @voice
+y ǔ y īn k òng zh ì @voice
+zh ǐ l ìng l iè b iǎo @voice
+y ǔ y īn zh ǐ l ìng @voice
+L IH1 S T K AH0 M AE1 N D Z @voice
+V OY1 S K AH0 M AE1 N D Z @voice
+d ǎ k āi sh è x iàng t óu @camera
+AA1 N S K R IY1 N @camera
+x iǎn sh ì sh è x iàng t óu @camera
+d ǎ k āi x iàng j ī @camera
+ch á k àn h uà m iàn @camera
+sh è x iàng t óu q uán p íng @camera
+SH OW1 K AE1 M ER0 AH0 @camera
+OW1 P AH0 N K AE1 M ER0 AH0 @camera
+V Y UW1 S K R IY1 N @camera
+g uān b ì sh è x iàng t óu @cameraClose
+K L OW1 S K AE1 M ER0 AH0 @cameraClose
+g uān b ì x iàng j ī @cameraClose
+t uì ch ū q uán p íng @cameraClose
+HH AY1 D K AE1 M ER0 AH0 @cameraClose
+sh í sh í h uà m iàn @live
+L AY1 V V Y UW1 @live
+sh í sh í m ó sh ì @live
+L AY1 V K AE1 M ER0 AH0 @live
+zh uā p āi m ó sh ì @snapshot
+S N AE1 P SH AA2 T M OW1 D @snapshot
+d ìng sh í zh uā p āi @snapshot
+S T IH1 L IH1 M AH0 JH @snapshot
+d ǎ k āi c āng d ēng @lightOn
+L AY1 T S AA1 N @lightOn
+k āi c āng d ēng @lightOn
+d ǎ k āi zh ào m íng @lightOn
+d ǎ k āi d ēng g uāng @lightOn
+T ER1 N AA1 N DH AH0 L AY1 T S @lightOn
+L AY1 T AA1 N @lightOn
+g uān b ì c āng d ēng @lightOff
+L AY1 T S AO1 F @lightOff
+g uān c āng d ēng @lightOff
+g uān b ì zh ào m íng @lightOff
+g uān b ì d ēng g uāng @lightOff
+T ER1 N AO1 F DH AH0 L AY1 T S @lightOff
+L AY1 T AO1 F @lightOff
+j ìn r ù d ài j ī @standby
+S T AE1 N D B AY1 @standby
+d ài j ī m ó sh ì @standby
+p íng m ù d ài j ī @standby
+d ài j ī h uà m iàn @standby
+S L IY1 P M OW1 D @standby
+h uàn x ǐng p íng m ù @wake
+W EY1 K AH1 P @wake
+d iǎn l iàng p íng m ù @wake
+t uì ch ū d ài j ī @wake
+S K R IY1 N AA1 N @wake
+d iào l iàng p íng m ù @brighter
+t iáo l iàng p íng m ù @brighter
+B R AY1 T N AH0 S AH1 P @brighter
+p íng m ù l iàng y ì d iǎn @brighter
+t í g āo l iàng d ù @brighter
+l iàng y ì d iǎn @brighter
+B R AY1 T ER0 @brighter
+d iào àn p íng m ù @dimmer
+t iáo àn p íng m ù @dimmer
+B R AY1 T N AH0 S D AW1 N @dimmer
+p íng m ù àn y ì d iǎn @dimmer
+j iàng d ī l iàng d ù @dimmer
+àn y ì d iǎn @dimmer
+D IH1 M ER0 @dimmer
+z ì d òng l iàng d ù @autoBright
+AO1 T OW0 B R AY1 T N AH0 S @autoBright
+h uī f ù l iàng d ù @autoBright
+AO2 T AH0 M AE1 T IH0 K B R AY1 T N AH0 S @autoBright
+z uì d ī l iàng d ù @lowBright
+M IH1 N AH0 M AH0 M B R AY1 T N AH0 S @lowBright
+d ī l iàng m ó sh ì @lowBright
+y è j iān l iàng d ù @lowBright
+D IH1 M DH AH0 L AY1 T S @lowBright
+y í b àn l iàng d ù @midBright
+HH AE1 F B R AY1 T N AH0 S @midBright
+zh ōng d ěng l iàng d ù @midBright
+l iàng d ù b ǎi f ēn zh ī w ǔ sh í @midBright
+z uì g āo l iàng d ù @fullBright
+F UH1 L B R AY1 T N AH0 S @fullBright
+z uì d à l iàng d ù @fullBright
+M AE1 K S AH0 M AH0 M B R AY1 T N AH0 S @fullBright
+d iào g āo y īn l iàng @volumeUp
+t iáo g āo y īn l iàng @volumeUp
+V AA1 L Y UW0 M AH1 P @volumeUp
+sh ēng y īn d à y ī d iǎn @volumeUp
+z ēng d à y īn l iàng @volumeUp
+y īn l iàng j iā d à @volumeUp
+L AW1 D ER0 @volumeUp
+d iào d ī y īn l iàng @volumeDown
+t iáo d ī y īn l iàng @volumeDown
+V AA1 L Y UW0 M D AW1 N @volumeDown
+sh ēng y īn x iǎo y ì d iǎn @volumeDown
+j iǎn x iǎo y īn l iàng @volumeDown
+y īn l iàng j iǎn x iǎo @volumeDown
+K W AY1 AH0 T ER0 @volumeDown
+sh ǒu j ī j ìng y īn @mute
+M Y UW1 T AA1 D IY0 OW2 @mute
+m éi t ǐ j ìng y īn @mute
+g uān b ì m éi t ǐ sh ēng y īn @mute
+M Y UW1 T S AW1 N D @mute
+h uī f ù y īn l iàng @unmute
+R IH0 S T AO1 R V AA1 L Y UW0 M @unmute
+q ǔ x iāo j ìng y īn @unmute
+h uī f ù sh ēng y īn @unmute
+S AW1 N D B AE1 K AA1 N @unmute
+j ì x ù b ō f àng @mediaPlay
+P L EY1 M Y UW1 Z IH0 K @mediaPlay
+b ō f àng y īn y uè @mediaPlay
+R IH0 Z UW1 M P L EY1 B AE2 K @mediaPlay
+z àn t íng b ō f àng @mediaPause
+P AO1 Z M Y UW1 Z IH0 K @mediaPause
+z àn t íng y īn y uè @mediaPause
+P AO1 Z P L EY1 B AE2 K @mediaPause
+P AO1 Z AA1 D IY0 OW2 @mediaPause
+x ià y ī sh ǒu g ē @mediaNext
+N EH1 K S T T R AE1 K @mediaNext
+x ià y ī sh ǒu @mediaNext
+N EH1 K S T S AO1 NG @mediaNext
+sh àng y ī sh ǒu g ē @mediaPrevious
+P R IY1 V IY0 AH0 S T R AE1 K @mediaPrevious
+sh àng y ī sh ǒu @mediaPrevious
+P R IY1 V IY0 AH0 S S AO1 NG @mediaPrevious
+x iàn z ài j ǐ d iǎn @time
+W AH1 T T AY1 M IH1 Z IH1 T @time
+b ào g ào sh í j iān @time
+d āng q ián sh í j iān @time
+K ER1 AH0 N T T AY1 M @time
+j īn t iān j ǐ h ào @date
+W AH1 T IH1 Z DH AH0 D EY1 T @date
+j īn t iān x īng q ī j ǐ @date
+d āng q ián r ì q ī @date
+K ER1 AH0 N T D EY1 T @date
+sh ǒu j ī sh è zh ì @phoneSettings
+S IH1 S T AH0 M S EH1 T IH0 NG Z @phoneSettings
+ān zh uó sh è zh ì @phoneSettings
+F OW1 N S EH1 T IH0 NG Z @phoneSettings
+w ú x iàn w ǎng l uò sh è zh ì @wifiSettings
+W AY1 R L IH0 S S EH1 T IH0 NG Z @wifiSettings
+w ǎng l uò sh è zh ì @wifiSettings
+N EH1 T W ER2 K S EH1 T IH0 NG Z @wifiSettings
+l án y á sh è zh ì @bluetoothSettings
+B L UW1 T UW2 TH S EH1 T IH0 NG Z @bluetoothSettings
+d ǎ k āi l án y á sh è zh ì @bluetoothSettings
+SH OW1 B L UW1 T UW2 TH @bluetoothSettings
+sh ēng y īn sh è zh ì @volumeSettings
+S AW1 N D S EH1 T IH0 NG Z @volumeSettings
+y īn l iàng sh è zh ì @volumeSettings
+AA1 D IY0 OW2 S EH1 T IH0 NG Z @volumeSettings
+p íng m ù sh è zh ì @displaySettings
+D IH0 S P L EY1 S EH1 T IH0 NG Z @displaySettings
+x iǎn sh ì sh è zh ì @displaySettings
+S K R IY1 N S EH1 T IH0 NG Z @displaySettings
+d iàn ch í sh è zh ì @batterySettings
+B AE1 T ER0 IY0 S EH1 T IH0 NG Z @batterySettings
+d iàn ch í y òng l iàng @batterySettings
+B AE1 T ER0 IY0 Y UW1 S AH0 JH @batterySettings
+d ǎ k āi n ào zh ōng @clockApp
+SH OW1 AH0 L AA1 R M Z @clockApp
+d ǎ k āi sh í zh ōng @clockApp
+AH0 L AA1 R M K L AA1 K @clockApp
+d ǎ k āi j ì s uàn q ì @calculator
+OW1 P AH0 N K AE1 L K Y AH0 L EY2 T ER0 @calculator
+q ǐ d òng j ì s uàn q ì @calculator
+K AE1 L K Y AH0 L EY2 T ER0 @calculator
+sh ǒu j ī p āi zh ào @phoneCamera
+F OW1 N K AE1 M ER0 AH0 @phoneCamera
+sh ǒu j ī x iàng j ī @phoneCamera
+S T AA1 R T F OW1 N K AE1 M ER0 AH0 @phoneCamera
+g uān b ì m ài k è f ēng @micOff
+S T AA1 P L IH1 S AH0 N IH0 NG @micOff
+t íng zh ǐ j iān t īng @micOff
+t íng zh ǐ sh ōu y īn @micOff
+M AY1 K R AH0 F OW2 N AO1 F @micOff
+k āi q ǐ t í sh ì y īn @cuesOn
+EH0 N EY1 B AH0 L CH AY1 M Z @cuesOn
+d ǎ k āi t í sh ì y īn @cuesOn
+q ǐ y òng t í sh ì y īn @cuesOn
+CH AY1 M Z AA1 N @cuesOn
+g uān b ì t í sh ì y īn @cuesOff
+D IH0 S EY1 B AH0 L CH AY1 M Z @cuesOff
+g uān d iào t í sh ì y īn @cuesOff
+q ǔ x iāo t í sh ì y īn @cuesOff
+CH AY1 M Z AO1 F @cuesOff
+k āi q ǐ y ǔ y īn h uí f ù @replyOn
+V OY1 S R IH0 P L AY1 Z AA1 N @replyOn
+q ǐ y òng y ǔ y īn h uí f ù @replyOn
+k āi q ǐ h uí f ù @replyOn
+EH0 N EY1 B AH0 L R IH0 P L AY1 Z @replyOn
+g uān b ì y ǔ y īn h uí f ù @replyOff
+V OY1 S R IH0 P L AY1 Z AO1 F @replyOff
+q ǔ x iāo y ǔ y īn h uí f ù @replyOff
+g uān b ì h uí f ù @replyOff
+D IH0 S EY1 B AH0 L R IH0 P L AY1 Z @replyOff
+q ǔ x iāo zh ǐ l ìng @cancel
+K AE1 N S AH0 L @cancel
+q ǔ x iāo c āo z uò @cancel
+m éi sh ì l e @cancel
+N EH1 V ER0 M AY1 N D @cancel
+B IH0 L EY1 DH AE1 T @cancel
+CH EY1 M B ER0 T EH1 M P ER0 AH0 CH ER0 @chamber
+CH EY1 M B ER0 T EH1 M P ER0 CH ER0 @chamber
+M IH1 N IH0 M AH0 M B R AY1 T N AH0 S @lowBright
+R IY0 S T AO1 R V AA1 L Y UW0 M @unmute
+P L EY1 M Y UW1 Z AH0 K @mediaPlay
+P AO1 Z M Y UW1 Z AH0 K @mediaPause
+P AA1 Z M Y UW1 Z IH0 K @mediaPause
+P AO1 S M Y UW1 Z IH0 K @mediaPause
+P AO1 Z M Y UW1 Z IY0 K @mediaPause
+b ù x ū y ào :2.8 #0.11 @veto
+D OW1 N T L AY1 T :3.2 #0.13 @veto
+N AA1 T L AY1 T :3.8 #0.09 @veto
+N AA1 T T ER1 N :3.0 #0.12 @veto
+N AA1 T ER1 N :3.1 #0.12 @veto
+N AA1 T L AY1 :3.2 #0.12 @veto
+sh ēng y īn d à y ì d iǎn :3.1 #0.09 @volumeUp
+w ǒ y ào :2.8 #0.14 @cancel
+w ǒ x iǎng :2.8 #0.14 @cancel
+n éng b ù n éng :2.8 #0.14 @cancel
+r è b ù r è :2.8 #0.14 @cancel
+k ě b ù k ě y ǐ :2.8 #0.14 @cancel

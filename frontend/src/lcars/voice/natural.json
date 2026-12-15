@@ -1,0 +1,18 @@
+{
+  "briefing": ["汇报态势", "Give me a briefing", "状态简报", "舰桥简报", "整体情况", "情况怎么样", "工作室概况", "全局状态", "汇报情况", "系统概览", "打印概览", "总体状态", "show overview", "give me an overview", "what is the status", "brief me"],
+  "diagnose": ["怎么了", "What's wrong", "什么情况", "有问题吗", "出什么事了", "怎么回事", "有异常吗", "哪里出问题了", "刚才怎么了", "what happened", "is everything okay", "any problems"],
+  "thermalReport": ["温度总览", "Thermal report", "温度怎么样", "各处温度", "所有温度", "温度情况", "温度简报", "现在多少度", "温度多少", "how hot is it", "temperature report", "all temperatures"],
+  "nightWatch": ["夜间值守", "Night watch", "进入夜间值守", "开夜班模式", "值守模式", "我要睡了", "夜班模式", "夜间看板", "进入值守模式", "night shift", "night watch mode"],
+  "eta": ["几点打完", "Finish time", "预计完成时间", "预计结束时间", "几点能好", "大概几点结束", "什么时候能打完", "几点完工", "when will it finish", "what time will it be done", "estimated completion time"],
+  "layer": ["打印到第几层", "Current layer", "打到第几层了", "当前层数", "打印层数", "现在第几层", "what layer are we on", "which layer"],
+  "remainingLayers": ["还剩几层", "Layers left", "剩余层数", "还有多少层", "还有几层", "how many layers are left", "layers remaining"],
+  "historyHour": ["一小时仓温", "Last hour", "最近一小时仓温", "过去一小时的仓温曲线", "近一个小时仓温", "chamber history for one hour"],
+  "historySix": ["六小时仓温", "Last six hours", "看六小时曲线", "过去六小时的仓温曲线", "chamber history for six hours"],
+  "historyDay": ["一天仓温", "Last 24 hours", "全天仓温曲线", "过去一天的仓温", "最近二十四小时仓温", "chamber history for a day"],
+  "historyWeek": ["一周仓温", "Last week", "七天仓温", "最近一周的仓温曲线", "近一周的温度趋势", "chamber history for a week"],
+  "brightnessLevel": ["亮度调到三成", "Brightness to 30 percent", "屏幕亮度调到百分之三十", "把屏幕调到三十", "set brightness to thirty percent"],
+  "volumeLevel": ["音量调到四成", "Volume to 40 percent", "媒体音量调到百分之四十", "把音量调到四十", "set volume to forty percent"],
+  "undo": ["撤销调整", "Undo adjustment", "撤销", "复原一下", "撤回刚才的调整", "恢复刚才的亮度", "恢复刚才的音量", "undo that", "undo"],
+  "goBack": ["回到上一页", "Go back", "返回上个页面", "刚才那个页面", "上一页", "刚才那个", "退回去", "previous page", "previous view"],
+  "dismiss": ["收起简报", "Dismiss report", "关闭简报", "退出值守", "退出夜班", "收起看板", "关闭历史曲线", "退出历史", "退出简报", "close report", "dismiss", "end night watch", "close history"]
+}

@@ -3,6 +3,8 @@ package com.bambulab.p1screen;
 import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
 import android.content.IntentFilter;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.PowerManager;
@@ -71,9 +73,35 @@ public final class MainActivity extends Activity {
   private Toast exitToast;
   private SharedPreferences prefs;
   private NativeBridge nativeBridge;
+  private ChargeGuard chargeGuard;
+  private VoiceControls voiceControls;
+  private PowerManager powerManager;
+  private boolean pausedForMicDialog;
+  // LG KnockON is handled by the touch controller while the panel is off.
+  // Only consume a real off -> on transition. A lit-screen tap never requests sleep.
+  private boolean panelWasOff;
+  // SCREEN_ON and onResume can arrive in either order. Give the console a brief
+  // chance to resume. A paused console has no authority to execute voice actions.
+  private final Runnable checkVoiceWake = () ->
+      voiceControls.checkWake(powerManager != null && powerManager.isInteractive());
+  private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+    @Override public void onReceive(Context context, Intent intent) {
+      if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+        mainHandler.removeCallbacks(checkVoiceWake);
+        panelWasOff = true;
+      } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+        mainHandler.removeCallbacks(checkVoiceWake);
+        mainHandler.postDelayed(checkVoiceWake, 300);
+        if (!panelWasOff) return;
+        panelWasOff = false;
+        if (webView != null && !inBackground) {
+          webView.evaluateJavascript("if(window.__P1ScreenOnWake)window.__P1ScreenOnWake()", null);
+        }
+      }
+    }
+  };
   private final Handler mainHandler = new Handler(Looper.getMainLooper());
   private WebUpdater webUpdater;
-  private PowerManager powerManager;
   private PowerManager.WakeLock cpuLock;
   private volatile boolean sleepAllowed = false;
   private SensorManager sensorManager;
@@ -114,6 +142,17 @@ public final class MainActivity extends Activity {
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
     prefs = getPreferences(MODE_PRIVATE);
+    chargeGuard = new ChargeGuard(this);
+    voiceControls = new VoiceControls(this, new VoiceControls.Sink() {
+      @Override public void send(String json) {
+        if (webView != null) webView.evaluateJavascript(
+            "if(window.__lcarsVoice)window.__lcarsVoice(" + json + ")", null);
+      }
+      @Override public void wake() { wakeScreenNow(); }
+    });
+    IntentFilter screenEvents = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+    screenEvents.addAction(Intent.ACTION_SCREEN_ON);
+    registerReceiver(screenReceiver, screenEvents);
     nativeBridge = new NativeBridge();
     if (nativeBridge.getForceLandscape()) {
       setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -204,6 +243,7 @@ public final class MainActivity extends Activity {
 
       @Override
       public void onPageStarted(WebView view, String url, Bitmap favicon) {
+        voiceControls.page(false);
         // a freshly installed build must confirm its boot, or it is rolled back; the clock
         // starts with the navigation, so a build that never finishes loading is caught too
         webUpdater.onPageLoaded(() -> mainHandler.post(() -> {
@@ -227,6 +267,7 @@ public final class MainActivity extends Activity {
       public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
         Log.e(APP_INFO_TAG, "WebView renderer gone (crashed=" + detail.didCrash() + "), recreating");
         if (view == webView) {
+          voiceControls.page(false);
           webView = null;
         }
         ViewGroup parent = (ViewGroup) view.getParent();
@@ -263,7 +304,10 @@ public final class MainActivity extends Activity {
   @Override
   protected void onResume() {
     super.onResume();
+    pausedForMicDialog = false;
     inBackground = false;
+    mainHandler.removeCallbacks(checkVoiceWake);
+    voiceControls.resume();
     registerProximity();
     if (sleepAllowed) applySleepAllowed(true);
     applyFullscreen();
@@ -275,9 +319,25 @@ public final class MainActivity extends Activity {
     super.onPause();
     // the screen went off by the console's own idle sleep: stay connected, so a new job
     // or an alert can switch it back on
-    if (sleepAllowed && !isFinishing() && powerManager != null && !powerManager.isInteractive()) {
-      return;
+    boolean ownStandby = sleepAllowed && !isFinishing() && powerManager != null && !powerManager.isInteractive();
+    voiceControls.pause(ownStandby);
+    if (ownStandby) return;
+    // The Android mic dialog pauses the Activity but leaves the console visible.
+    // Disconnecting here drops printer telemetry while the user is still reading it.
+    pausedForMicDialog = voiceControls.askingPermission() && !isFinishing();
+    if (!pausedForMicDialog) enterBackground();
+  }
+
+  @Override
+  protected void onStop() {
+    super.onStop();
+    if (pausedForMicDialog) {
+      pausedForMicDialog = false;
+      enterBackground();
     }
+  }
+
+  private void enterBackground() {
     // really in the background: no waves, and the CPU may sleep
     inBackground = true;
     unregisterProximity();
@@ -413,7 +473,34 @@ public final class MainActivity extends Activity {
     return isLocalHost && !"/api/getDeviceInfo".equals(uri.getPath());
   }
 
+  @Override
+  public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+    super.onRequestPermissionsResult(requestCode, permissions, results);
+    if (requestCode == VoiceControls.PERMISSION) {
+      voiceControls.grant(results.length == 1 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+    }
+  }
+
   public final class NativeBridge {
+    @JavascriptInterface
+    public void connectVoice() {
+      mainHandler.post(() -> voiceControls.page(true));
+    }
+
+    @JavascriptInterface
+    public void configureVoice(boolean on, boolean cues, boolean replies, boolean readouts) {
+      mainHandler.post(() -> voiceControls.configure(on, cues, replies, readouts));
+    }
+
+    @JavascriptInterface
+    public boolean claimVoice(int ticket, String action) {
+      return voiceControls.claim(ticket, action);
+    }
+
+    @JavascriptInterface
+    public void completeVoice(int ticket, boolean accepted, int reading) {
+      mainHandler.post(() -> voiceControls.complete(ticket, accepted, reading));
+    }
     @JavascriptInterface
     public boolean isAvailable() {
       return true;
@@ -466,6 +553,16 @@ public final class MainActivity extends Activity {
       });
     }
 
+    @JavascriptInterface
+    public void setChargeGuard(boolean on, int low, int high) {
+      chargeGuard.configure(on, low, high);
+    }
+
+    @JavascriptInterface
+    public void retryChargeGuard() {
+      chargeGuard.retry();
+    }
+
     /* Battery state from the sticky ACTION_BATTERY_CHANGED broadcast: level (%),
        temperature (deg C), whether it is plugged in. Used to back off effects when hot. */
     @JavascriptInterface
@@ -480,9 +577,25 @@ public final class MainActivity extends Activity {
         int temp = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
         int plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
         JSONObject o = new JSONObject();
-        o.put("level", scale > 0 && level >= 0 ? level * 100 / scale : -1);
+        o.put("level", ChargePolicy.percent(level, scale));
         o.put("temp", temp >= 0 ? temp / 10.0 : -1);
         o.put("plugged", plugged != 0);
+        int status = i.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
+        o.put("charging", status == BatteryManager.BATTERY_STATUS_CHARGING);
+        boolean stopped = status == BatteryManager.BATTERY_STATUS_DISCHARGING
+            || status == BatteryManager.BATTERY_STATUS_NOT_CHARGING
+            || status == BatteryManager.BATTERY_STATUS_FULL;
+        Integer currentMa = null;
+        try {
+          BatteryManager manager = (BatteryManager) getSystemService(BATTERY_SERVICE);
+          if (manager != null) currentMa = ChargePolicy.milliamps(
+              manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW));
+        } catch (RuntimeException ignored) {
+          // Some vendor builds expose the battery broadcast but no fuel gauge.
+        }
+        o.put("currentMa", currentMa);
+        o.put("status", status);
+        chargeGuard.describe(o, stopped, currentMa);
         return o.toString();
       } catch (Exception e) {
         return "";
@@ -688,6 +801,9 @@ public final class MainActivity extends Activity {
     mainHandler.removeCallbacksAndMessages(null);
     unregisterProximity();
     if (cpuLock != null && cpuLock.isHeld()) cpuLock.release();
+    unregisterReceiver(screenReceiver);
+    if (chargeGuard != null) chargeGuard.close();
+    if (voiceControls != null) voiceControls.close();
     if (webUpdater != null) webUpdater.shutdown();
     stopWebService();
     if (webView != null) {

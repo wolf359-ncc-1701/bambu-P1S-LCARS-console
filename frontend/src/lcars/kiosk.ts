@@ -17,17 +17,33 @@ import { isNight } from './night'
 type Bridge = {
   setBrightness?: (level: number) => void
   getBattery?: () => string
+  setChargeGuard?: (on: boolean, min: number, max: number) => void
+  retryChargeGuard?: () => void
   setSleepAllowed?: (allowed: boolean) => void
   wakeScreen?: () => void
 }
 const bridge = (): Bridge | null => ((window as any).P1ScreenBridge ?? null)
 
 export type Tier = 'high' | 'low'
+const GUARD_STATES = ['off', 'stopping', 'checking', 'ready', 'paused', 'limited', 'verifying',
+  'unconfirmed', 'denied', 'busy', 'failed', 'unsupported'] as const
+type GuardState = typeof GUARD_STATES[number] | 'unavailable'
+const chargeEvent = (at: number, level: number) => {
+  if (!Number.isSafeInteger(at) || at <= 0 || at > 8640000000000000
+    || !Number.isInteger(level) || level < 0 || level > 100) return null
+  const d = new Date(at)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${two(d.getMonth() + 1)}/${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())} · ${level}%`
+}
 
 export const kiosk = reactive({
   tier: 'high' as Tier,
   hot: false,
-  battery: null as null | { level: number, temp: number, plugged: boolean },
+  battery: null as null | { level: number, temp: number, plugged: boolean, charging: boolean, currentMa: number | null },
+  guard: 'unavailable' as GuardState,
+  canRetryGuard: false,
+  lastPause: null as string | null,
+  lastAllow: null as string | null,
   dimmed: false,
   canDim: false,
   light: 'full' as Light,
@@ -67,18 +83,22 @@ export const setBright = (p: Partial<{ auto: boolean, level: number }>) => {
   pushBrightness()
 }
 
-/* ---- charge protection: keep the cell between min and max percent. Only the preference
-   for now; the switch that cuts the charger's power comes later. ---- */
+/* Preferences migrate the range only. The old toggle never controlled hardware. */
 const CHARGE_KEY = 'lcars_charge'
 export const CHARGE_GAP = 10 // max stays at least this far above min
+const validWindow = (min: number, max: number) => Number.isInteger(min) && Number.isInteger(max)
+  && min >= 10 && min <= 80 && max >= 30 && max <= 100 && max - min >= CHARGE_GAP
 export const chargePref = reactive((() => {
   try {
     const v = JSON.parse(localStorage.getItem(CHARGE_KEY) || 'null')
-    if (v && typeof v.on === 'boolean' && typeof v.min === 'number' && typeof v.max === 'number') return { on: v.on, min: v.min, max: v.max }
+    if (v && validWindow(v.min, v.max)) return { on: false, min: Number(v.min), max: Number(v.max) }
   } catch { /* ignore */ }
   return { on: false, min: 40, max: 80 }
 })())
 export const setCharge = (p: Partial<{ on: boolean, min: number, max: number }>) => {
+  const b = bridge()
+  if (p.on && !b?.setChargeGuard) return
+  if ((p.min !== undefined && !Number.isFinite(p.min)) || (p.max !== undefined && !Number.isFinite(p.max))) return
   if (p.on !== undefined) chargePref.on = p.on
   if (p.min !== undefined) {
     chargePref.min = Math.max(10, Math.min(90 - CHARGE_GAP, Math.round(p.min)))
@@ -88,7 +108,27 @@ export const setCharge = (p: Partial<{ on: boolean, min: number, max: number }>)
     chargePref.max = Math.max(20 + CHARGE_GAP, Math.min(100, Math.round(p.max)))
     if (chargePref.min > chargePref.max - CHARGE_GAP) chargePref.min = chargePref.max - CHARGE_GAP
   }
+  if (b?.setChargeGuard && (chargePref.on || p.on === false)) {
+    try {
+      if (p.on) kiosk.guard = 'checking'
+      b.setChargeGuard(chargePref.on, chargePref.min, chargePref.max)
+    } catch {
+      chargePref.on = false
+      kiosk.guard = 'failed'
+    }
+  }
   try { localStorage.setItem(CHARGE_KEY, JSON.stringify(chargePref)) } catch { /* private mode */ }
+}
+
+export const retryCharge = () => {
+  const b = bridge()
+  if (!chargePref.on || kiosk.guard !== 'denied' || !b?.retryChargeGuard) return
+  try {
+    kiosk.guard = 'checking'
+    b.retryChargeGuard()
+  } catch {
+    kiosk.guard = 'denied'
+  }
 }
 
 const DIM_KEY = 'lcars_dim'
@@ -165,19 +205,35 @@ const applyBrightness = (dim: boolean) => setLight(dim ? 'ambient' : 'full')
 
 /* ---- heat ---- */
 const HOT_ON = 42, HOT_OFF = 38
-const readBattery = () => {
+export const readBattery = () => {
   const b = bridge()
   if (!b?.getBattery) return
   try {
     const raw = b.getBattery()
-    if (!raw) return
     const o = JSON.parse(raw)
-    if (typeof o?.temp !== 'number') return
-    kiosk.battery = { level: Number(o.level), temp: o.temp, plugged: !!o.plugged }
+    if (!Number.isFinite(o?.temp) || !Number.isInteger(o.level) || o.level < 0 || o.level > 100) {
+      throw new Error('Invalid battery sample')
+    }
+    const currentMa = Number.isInteger(o.currentMa) && Math.abs(o.currentMa) <= 20000 ? o.currentMa : null
+    kiosk.battery = { level: o.level, temp: o.temp, plugged: o.plugged === true, charging: o.charging === true, currentMa }
+    kiosk.canRetryGuard = !!b.retryChargeGuard
+    if (b.setChargeGuard) {
+      kiosk.guard = GUARD_STATES.includes(o.guard) ? o.guard : 'unconfirmed'
+      kiosk.lastPause = chargeEvent(o.pauseAt, o.pauseLevel)
+      kiosk.lastAllow = chargeEvent(o.allowAt, o.allowLevel)
+      chargePref.on = o.guardOn === true
+      if (chargePref.on && validWindow(o.low, o.high)) {
+        chargePref.min = o.low
+        chargePref.max = o.high
+      }
+    }
     if (o.temp >= HOT_ON) kiosk.hot = true
     else if (o.temp > 0 && o.temp <= HOT_OFF) kiosk.hot = false
     retier()
-  } catch { /* malformed */ }
+  } catch {
+    kiosk.battery = null
+    if (chargePref.on && kiosk.guard !== 'denied') kiosk.guard = 'unconfirmed'
+  }
 }
 
 /* ---- frame-time governor: animated renderers report the gap between their animation

@@ -89,7 +89,9 @@ def collect():
             # comments are not shown
             s = re.sub(r'/\*.*?\*/|//[^\n]*|<!--.*?-->', '', read(f), flags=re.S)
             code += s
-    sc_ui = cjk(zh + x + ''.join(hints)) | cjk(code)
+    voice = json.loads(read(os.path.join(SRC_DIR, 'lcars', 'voice', 'commands.json')))
+    voice.update(json.loads(read(os.path.join(SRC_DIR, 'lcars', 'voice', 'natural.json'))))
+    sc_ui = cjk(zh + x + ''.join(hints) + ''.join(row[0] for row in voice.values())) | cjk(code)
     tc_ui = cjk(hant) | cjk(code)
 
     hms = ''

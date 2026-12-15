@@ -1,7 +1,6 @@
 /* LCARS console dialect, recomposed for a 640x360 phone stage.
-   Rules kept for old Android WebViews (Chrome 57+): no flex gap, no inset, no
-   backdrop-filter, no box-shadow, no blur. Colour changes are instant; only
-   opacity and transform ever transition. */
+   Use explicit spacing and positioning on old Android WebViews. The temporary
+   voice window opts in to backdrop blur only when supported. */
 
 /* Chinese (OFL, see fonts/OFL-*.txt): labels in WD-XL Lubrifont, body text in Glow Sans
    Condensed, Simplified and Traditional, made by scripts/build-cjk-fonts.py with their
@@ -50,9 +49,17 @@ html, body, #app {
   width: 100%;
   height: 100%;
   margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
   overflow: hidden;
   background: #000;
 }
+
+/* The original desktop shell centers an 800px device mockup. The LCARS
+   stage already fits the viewport, including calibrated bezel insets. */
+body { display: block; }
 
 .lcars {
   position: absolute;

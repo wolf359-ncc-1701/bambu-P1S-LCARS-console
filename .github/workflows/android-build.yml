@@ -52,6 +52,17 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run lint && npm run typecheck
+      - name: Test voice commands and charging policy without a device
+        run: |
+          src=android/app/src/main/java/com/bambulab/p1screen
+          classes="$RUNNER_TEMP/console-tests"
+          mkdir -p "$classes"
+          javac --release 8 -encoding UTF-8 -d "$classes" \
+            "$src"/{VoiceLanguage,VoiceSession,VoiceTurn,VoiceVolume}.java android/tests/Voice*Test.java
+          for name in VoiceLanguage VoiceSession VoiceTurn VoiceVolume VoiceEndpoint; do
+            java -ea -cp "$classes" "com.bambulab.p1screen.${name}Test"
+          done
+          python3 android/tests/test_charge_guard.py
       - name: Select signing variant
         env:
           STORE: ${{ secrets.SIGNING_KEY_STORE_BASE64 }}
@@ -78,8 +89,9 @@ jobs:
       - name: Package server and update bundle
         run: |
           node tools/package-server.mjs
+          cp docs/LCARS-voice-zh.html dist/assets/
           cd dist/assets
-          sha256sum *.apk *.zip version.json > SHA256SUMS.txt
+          sha256sum *.apk *.zip *.html version.json > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: lcars-distribution
@@ -97,4 +109,7 @@ jobs:
             echo >> "$RUNNER_TEMP/notes.md"
             echo 'Android 为独立预览包，使用本次 CI 的临时调试签名。仅供新装体验，不能覆盖 G7 原版，也不保证可覆盖以往预览版。' >> "$RUNNER_TEMP/notes.md"
           fi
-          gh release create "$TAG_NAME" dist/assets/* --verify-tag --title "P1S LCARS Console $TAG_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          options=(--title "P1S LCARS Console $TAG_NAME")
+          # This tag follows V1.3.12 despite sorting below it by version.
+          if [[ "$TAG_NAME" == V1.3.5 ]]; then options=(--title "$TAG_NAME" --latest); fi
+          gh release create "$TAG_NAME" dist/assets/* --verify-tag "${options[@]}" --notes-file "$RUNNER_TEMP/notes.md"

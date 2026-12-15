@@ -1,17 +1,24 @@
 # Bambu P1S LCARS Console
 
-[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.12](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.12) · [MIT](./LICENSE)
+[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.5](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.5) · [MIT](./LICENSE)
 
 An always-on landscape console for the Bambu Lab P1S, based on [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen). The five sections cover job status and camera, engineering, AMS, print files and timelapses, and settings. Select the condition indicator for the alert log.
 
 ![Simulated print](./screenshot/lcars-en-home.png)
+![Voice command asking for the remaining print time, using simulated data](./screenshot/lcars-en-voice.png)
 ![Simulated chamber history](./screenshot/lcars-en-history.png)
 ![Simulated chamber telemetry](./screenshot/lcars-en-curve.png)
 ![Simulated filament alert](./screenshot/lcars-en-alert.png)
 
+## Voice on Android
+
+In the voice panel under interface settings, enable the microphone and grant recording permission. Say **Computer**, wait for the two notes, then ask **How long until the print is done?** You can also wake the console with **电脑**. The right-hand panel shows the live transcript and the result. Recognition runs on the device. The microphone is off by default.
+
+The [voice guide](docs/kiosk.zh.md) includes English and Chinese examples. Installing the web bundle alone cannot add speech recognition to an older Android app.
+
 ## Install
 
-Choose a [release asset](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest). Read the [upgrade notes](docs/V1.3.12.md) before using chamber control. The standard bundle includes older WebView compatibility fixes. Check the fan model against your hardware before enabling HOLD.
+Choose a [release asset](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest). **V1.3.5 follows V1.3.12** and uses Android version code 10313. Older versions may need a manual download. Read the [upgrade notes](docs/V1.3.5.md) and check the fan model against your hardware before enabling HOLD.
 
 - **Android** APKs ending in -preview use an independent package ID and a temporary debug signature. Use the same ID and signing key as your installed APK for an in-place update.
 - **Web** Extract lcars-server.zip. Use Node.js 22 or newer and run `node server.cjs` in the extracted folder, or open start.cmd on Windows. Visit `http://HOST:8889/` in landscape.

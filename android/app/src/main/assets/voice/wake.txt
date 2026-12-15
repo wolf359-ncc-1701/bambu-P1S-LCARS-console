@@ -1,0 +1,15 @@
+K AH0 M P Y UW1 T ER0 @computer
+K AH0 M P Y UW1 T IH0 NG @ignore
+K AH0 M Y UW1 T ER0 @ignore
+d iàn n ǎo :1.4 #0.31 @diannao
+d iàn l ào t iě @ignore
+d iàn n iǔ :1.65 #0.30 @ignore
+d iàn n uǎn @ignore
+d iàn n ào zh ōng :1.65 #0.30 @ignore
+b iàn l ǎo :1.65 #0.30 @ignore
+d iàn l iàng @ignore
+d iàn ch í @ignore
+d iǎn l iàng @ignore
+K AH1 M P IY1 T ER0 @ignore
+d iàn l ào :1.65 #0.30 @ignore
+d iàn n ào :1.65 #0.34 @ignore

@@ -1,8 +1,8 @@
 <template>
   <!-- The standby screen: black, sparse, and slowly drifting so nothing sits on the same
        pixels for long. The hologram on the left; on the right the clock, the job's key
-       numbers and the G-code around the line being printed. Any touch wakes the console. -->
-  <div class="sb" :style="{ width: `${stage.w}px` }" role="button" tabindex="0" :aria-label="t('x.sb_wake')" @pointerdown.prevent.stop="wake" @keydown.prevent="emit('wake')">
+       numbers and the G-code around the line being printed. A sleeping console wakes on a double tap. -->
+  <div class="sb" :style="{ width: `${stage.w}px` }" role="button" tabindex="0" :aria-label="t(kiosk.light === 'sleep' ? 'x.sb_double' : 'x.sb_wake')" @pointerdown.prevent.stop="wake" @keydown.prevent="emit('wake')">
     <div class="sb-in" :style="{ transform: `translate(${drift[0]}px, ${drift[1]}px)` }">
       <LHoloPrinter
         v-if="holo"
@@ -52,7 +52,7 @@
         <!-- the G-code being run, read along as on the home page -->
         <LCodeElbow v-if="printing" class="sb-code" standby :w="codeW" :h="112" />
       </div>
-      <div class="sb-hint cap">{{ t('x.sb_wake') }}</div>
+      <div class="sb-hint cap">{{ t(kiosk.light === 'sleep' ? 'x.sb_double' : 'x.sb_wake') }}</div>
     </div>
   </div>
 </template>
@@ -63,6 +63,7 @@ import { useI18n } from 'vue-i18n'
 import { etaAt, usePlant, t0 } from '../systems'
 import { usePrintState } from '../printStatus'
 import { usePlantModel } from '../plantModel'
+import { kiosk } from '../kiosk'
 import { stage } from '../stage'
 import { holoSupported } from '../holo/gl'
 import { BUILD, type Cam } from '../plant3d'
@@ -142,7 +143,15 @@ const freshen = () => {
 }
 /* The wake press would otherwise land on whatever control lies under the standby screen:
    it closes on pointerdown, and the browser still sends the click of that tap. */
-const wake = () => {
+let firstTap: { x: number, y: number, time: number } | null = null
+const wake = (event: PointerEvent) => {
+  if (!event.isPrimary) return
+  if (kiosk.light === 'sleep') {
+    const { clientX: x, clientY: y, timeStamp: time } = event
+    const previous = firstTap
+    firstTap = { x, y, time }
+    if (!previous || time - previous.time > 420 || Math.hypot(x - previous.x, y - previous.y) > 64) return
+  }
   const swallow = (e: Event) => {
     e.preventDefault()
     e.stopPropagation()

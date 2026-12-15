@@ -1,0 +1,74 @@
+// These are the upstream release digests. The APK never downloads code or models on the phone.
+def cache = rootProject.file('.gradle/lcars-voice')
+def runtime = new File(cache, 'sherpa-onnx-static-link-onnxruntime-1.13.8.aar')
+def archive = new File(cache, 'sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2')
+def speech = new File(cache, 'sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05.tar.bz2')
+def source = 'https://github.com/k2-fsa/sherpa-onnx/releases/download'
+def sha = { File target ->
+  def digest = java.security.MessageDigest.getInstance('SHA-256')
+  target.withInputStream { input ->
+    def buf = new byte[65536]
+    int len
+    while ((len = input.read(buf)) > 0) digest.update(buf, 0, len)
+  }
+  digest.digest().encodeHex().toString()
+}
+def offline = gradle.startParameter.offline
+def fetch = { File file, String tag, String expected ->
+  if (!file.isFile()) {
+    if (offline) throw new GradleException("Offline voice dependency not cached: ${file}")
+    file.parentFile.mkdirs()
+    File partial = new File(file.parentFile, file.name + '.part')
+    def conn = new URI("${source}/${tag}/${file.name}").toURL().openConnection()
+    conn.connectTimeout = 30000
+    conn.readTimeout = 90000
+    conn.inputStream.withCloseable { stream -> partial.withOutputStream { out -> out << stream } }
+    if (sha(partial) != expected) throw new GradleException("Voice download checksum mismatch: ${file.name}")
+    java.nio.file.Files.move(partial.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+  }
+  if (sha(file) != expected) throw new GradleException("Bad cached voice dependency: ${file}")
+}
+def deps = tasks.register('prepareVoiceRuntime') {
+  outputs.files(runtime, archive, speech)
+  doLast {
+    fetch(runtime, 'v1.13.8', 'b22c3fc1b6a45666d28892bb2f7694beeb77a8362d7ebd77c1a5431ec9435471')
+    fetch(archive, 'kws-models', '68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6')
+    fetch(speech, 'asr-models', 'bdf2c0f2474d34bf479871b0f298c74a6f6bf15f24a492dc5401aa3041811915')
+  }
+}
+def model = tasks.register('stageVoiceModel', Sync) {
+  dependsOn deps
+  from({ tarTree(resources.bzip2(archive)) }) {
+    include '*/tokens.txt', '*/encoder-*-chunk-8-left-64.int8.onnx',
+        '*/decoder-*-chunk-8-left-64.onnx', '*/joiner-*-chunk-8-left-64.int8.onnx'
+    eachFile { f -> f.path = 'voice/' + (f.name.endsWith('.onnx') ? f.name.split('-')[0] + '.onnx' : f.name) }
+    includeEmptyDirs = false
+  }
+  from({ tarTree(resources.bzip2(speech)) }) {
+    include '*/tokens.txt', '*/encoder.int8.onnx', '*/decoder.onnx', '*/joiner.int8.onnx'
+    eachFile { f -> f.path = 'voice/natural/' + f.name }
+    includeEmptyDirs = false
+  }
+  from(rootProject.file('../frontend/src/lcars/voice')) {
+    include 'commands.json', 'natural.json'
+    into 'voice'
+  }
+  into layout.buildDirectory.dir('generated/voiceAssets')
+}
+dependencies {
+  implementation files(runtime).builtBy(deps)
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/voiceAssets').get().asFile)
+android.buildTypes.release.proguardFiles(rootProject.file('voice/keep.pro'))
+preBuild.dependsOn model
+
+// Optional single-ABI build for the G7. Keep normal release builds universal.
+if (project.findProperty('lcarsArm64') == 'true') {
+  android.defaultConfig.ndk.abiFilters.add('arm64-v8a')
+}
+
+// Only an explicit replay build gets test input. No recordings in the console APK.
+if (project.hasProperty('lcarsVoiceFixtures')) {
+  android.defaultConfig.testInstrumentationRunner = 'com.bambulab.p1screen.VoiceReplay'
+  android.sourceSets.androidTest.assets.srcDir(file(project.property('lcarsVoiceFixtures')))
+}
