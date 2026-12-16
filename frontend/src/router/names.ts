@@ -2,6 +2,7 @@
    every original page (and its libraries) into the startup bundle. */
 export const ROUTE_NAME = {
   HOME: 'home',
+  HOME_SECTION: 'p1s-section',
   HOME_FILES: 'home-files',
   CONTROL: 'control',
   CONTROL_MOTION: 'control-motion',

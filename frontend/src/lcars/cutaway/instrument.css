@@ -1,0 +1,64 @@
+/* Shared by the fitted console and the offline plate. All geometry is in SVG,
+   all input is native HTML. Keep the transform on their common ancestor. */
+.p1-cutaway {
+  position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  overflow: hidden; background: #000; isolation: isolate;
+  font-family: var(--lfont, Antonio, 'Arial Narrow', 'Microsoft YaHei', sans-serif);
+  font-weight: 400; font-synthesis: none;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none; user-select: none;
+}
+.p1-ink { display: block; pointer-events: none; }
+.p1-ink text { font-family: inherit; }
+.p1-ink .p1-small { font-family: var(--lfont-body, inherit); }
+.p1-cutaway .p1-key {
+  position: absolute; display: block; cursor: pointer; opacity: 1;
+  margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  appearance: none; -webkit-appearance: none; touch-action: manipulation;
+}
+.p1-cutaway .p1-key:disabled { display: none; }
+.p1-cutaway .p1-key:active { background: rgba(189, 244, 255, .12); }
+.p1-cutaway .p1-key:focus { outline: 2px solid #edfbff; outline-offset: -2px; }
+.p1-cutaway .p1-key:focus:not(:focus-visible) { outline: none; }
+.p1-announcer { position: absolute; clip: rect(0 0 0 0); width: 1px; height: 1px; overflow: hidden; }
+.p1-switch { color: #7a859f; }
+.p1-switch.p1-selected { color: #64c5eb; }
+.p1-expanded [data-switch=depth], .p1-expanded [data-switch=glass] { color: #3e485f; }
+.p1-register { color: #58637a; }
+.p1-register .p1-digits, .p1-meter .p1-selected { fill: #79cef1; }
+.p1-register.p1-unavailable .p1-digits { fill: #97a4bb; }
+.p1-register .p1-digits { font-weight: 400; }
+.p1-lead { color: #71c9e6; opacity: .78; }
+.p1-lead[data-state=off] { color: #abb4cb; opacity: .74; }
+.p1-register.p1-selected, .p1-lead.p1-selected { color: #ff9e76; opacity: 1; }
+.p1-register.p1-selected .p1-digits,
+.p1-register.p1-selected .p1-meter .p1-selected { fill: currentColor; }
+.p1-register[data-state=caution] .p1-status { fill: #ffc386; }
+.p1-register[data-state=alert] .p1-status { fill: #ff6357; }
+.p1-register[data-state=alert], .p1-lead[data-state=alert] { color: #ff6357; }
+.p1-register:not(.p1-selected) .p1-wedge,
+.p1-register:not(.p1-selected) .p1-regmark,
+.p1-lead:not(.p1-selected) .p1-active-only,
+.p1-cutaway:not(.p1-show-optics) .p1-optical,
+.p1-cutaway:not(.p1-show-glass) .p1-glass,
+.p1-section:not(.p1-selected), .p1-mini:not(.p1-selected),
+.p1-cutaway:not(.p1-expanded) .p1-details, .p1-expanded .p1-overview,
+.p1-flow:not(.p1-blowing) { display: none; }
+.p1-flow { opacity: .78; }
+.p1-pulse { opacity: 0; }
+.p1-show-depth .p1-zone:not(.p1-selected) { opacity: .43; filter: blur(1.15px); }
+.p1-show-depth .p1-zone[data-zone=rear] { opacity: .32; filter: blur(1.8px); }
+.p1-show-depth .p1-lead:not(.p1-selected) { opacity: .42; }
+[data-tier=low] .p1-show-depth .p1-zone:not(.p1-selected) { filter: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .p1-lead.p1-selected .p1-pulse { animation: p1-transmit .34s ease-out both; }
+  .p1-section.p1-selected, .p1-mini.p1-selected { animation: p1-resolve .2s ease-out both; }
+  .p1-zone { transition: opacity .22s ease-out; }
+  .p1-switch, .p1-register { transition: color .14s ease-out; }
+}
+@keyframes p1-transmit {
+  0% { opacity: 1; stroke: #fff; stroke-dasharray: .19 1; stroke-dashoffset: .19; }
+  86% { opacity: 1; stroke: #fff; stroke-dasharray: .19 1; stroke-dashoffset: -.81; }
+  100% { opacity: 0; stroke-dasharray: .19 1; stroke-dashoffset: -1; }
+}
+@keyframes p1-resolve { from { opacity: .3; } to { opacity: 1; } }

@@ -10,6 +10,7 @@
     @pointerdown.capture="down"
     @keydown.capture="touched"
   >
+    <div v-show="!inSection || redAlert" class="shell">
     <!-- ===== frame: two elbowed frames, cut bars, notches. Static, drawn once. ===== -->
     <svg ref="frameEl" class="frame" :width="stage.w" height="360" :viewBox="`0 0 ${stage.w} 360`" aria-hidden="true">
       <path class="fa" :d="F.upper" />
@@ -51,6 +52,10 @@
       <span class="stem-model">{{ model }}</span>
       <span class="stem-sub">{{ deviceName }}</span>
     </div>
+    <button
+      v-if="hasSection && !redAlert" class="section-entry" type="button"
+      :aria-label="'P1S ' + sectionCopy('title')" @click="showSection"
+    ><span>{{ sectionCopy('open') }}</span></button>
     <div class="stem-code">{{ stemCode }}</div>
     <LLights class="bar-lights" :n="7" :seed="3" :period="[1.6, 4]" />
     <LLights class="bar-lights2" :n="5" :seed="8" :period="[2.5, 7]" :palette="['var(--g5)', 'var(--c4)']" />
@@ -96,16 +101,17 @@
         @press="go(item)"
       />
     </nav>
+    </div>
 
     <!-- ===== content ===== -->
-    <main v-show="!redAlert && !ui.chamberHistory" class="content" :style="{ width: `${532 + stage.wing}px` }">
+    <main v-show="!redAlert && !ui.chamberHistory" class="content" :class="{ full: inSection }" :style="{ width: `${inSection ? stage.w : 532 + stage.wing}px` }">
       <RouterView v-slot="{ Component }">
         <component :is="Component" :key="routeKey" />
       </RouterView>
     </main>
 
     <LRedAlert v-if="redAlert" />
-    <LDemo v-if="demo.on" />
+    <LDemo v-if="demo.on && (!inSection || redAlert)" />
     <LChamberHistory v-if="ui.chamberHistory && !redAlert" />
     <LVoiceBrief v-if="ui.voiceBrief && !blocked && !ui.chamberHistory" :mode="ui.voiceBrief" @close="ui.voiceBrief = null" />
     <Transition v-if="!blocked" name="vox">
@@ -123,6 +129,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { ROUTE_NAME } from '../router/names'
 import { autoLink, client, connectPrinter, getPrinterConnectionMode, lanTarget } from '../printer'
 import { bindPrinterClient, unbindPrinterClient } from '../stores/printer'
 import { getCurrentDevice } from '../utils/device'
@@ -131,6 +138,7 @@ import { elbow } from './geom'
 import { loadHms } from './hms'
 import { stage, useStageFit } from './stage'
 import { usePlant } from './systems'
+import { language, translate } from './cutaway/lexicon'
 import { closeChamberHistory, notice, ui } from './ui'
 import { dropGcode, ensureGcode, gcodeIndex } from './gcode'
 import { isNight } from './night'
@@ -239,6 +247,18 @@ const model = computed(() => {
   const ota = modules.value?.find(m => m.name === 'ota')
   return (ota?.product_name || 'P1S').replace(/^Bambu Lab /, '')
 })
+const sectionCopy = computed(() => translate(language(lang.value)))
+const inSection = computed(() => route.name === ROUTE_NAME.HOME_SECTION)
+const hasSection = computed(() => /^P1S$/i.test(model.value) && ['/home', '/control'].includes(route.path))
+const showSection = () => {
+  ui.voiceBrief = null
+  play('nav')
+  router.push('/home/section')
+}
+// A deep link must never put another printer's readings on a P1S drawing.
+watch([inSection, model], ([open, name]) => {
+  if (open && !/^P1S$/i.test(name)) router.replace('/home')
+}, { immediate: true })
 const deviceName = computed(() => {
   void device.value // re-read after a device switch
   return getCurrentDevice()?.name ?? ''
@@ -425,7 +445,7 @@ const autoTick = () => {
   }
   if (!autoOn.value) return
   if (idle < AUTO_IDLE_MS) return
-  if (ui.keypad.show || ui.confirm.show || ui.chamberHistory) return
+  if (ui.keypad.show || ui.confirm.show || ui.chamberHistory || inSection.value) return
   autoActive.value = true
   if (route.path !== '/home' && !route.path.startsWith('/setting/device')) router.replace('/home')
 }
@@ -620,6 +640,16 @@ onBeforeUnmount(() => {
   color: #000;
 }
 .stem-model { display: block; font-size: 22px; font-weight: 300; line-height: 22px; }
+.section-entry {
+  position: absolute; left: 4px; top: 4px; width: 92px; height: 43px;
+  margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer;
+  color: var(--c5); font: 500 11px/16px var(--lfont);
+}
+.section-entry span {
+  position: absolute; left: 5px; top: 7px; width: 40px;
+  background: #061522; border-radius: 0 8px 8px 0;
+}
+.section-entry:active span { background: var(--c4); color: #000; }
 .stem-sub { display: block; font-size: 11px; font-weight: 600; line-height: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-transform: none; }
 .stem-code { position: absolute; left: 8px; top: 304px; width: 84px; text-align: right; font-size: 11px; font-weight: 600; color: var(--fb); }
 .bar-lights { position: absolute; left: 392px; top: 48px; }
@@ -706,4 +736,5 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 .content > * { pointer-events: auto; }
+.content.full { left: 0; top: 0; height: 360px; }
 </style>

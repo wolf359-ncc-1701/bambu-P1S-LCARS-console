@@ -9,6 +9,7 @@ import StoresView from './views/StoresView.vue'
 export const lcarsRoutes: RouteRecordRaw[] = [
   { path: '/', redirect: '/home' },
   { path: '/home', name: ROUTE_NAME.HOME, component: HomeView },
+  { path: '/home/section', name: ROUTE_NAME.HOME_SECTION, component: () => import('./views/CutawayView.vue') },
   { path: '/control', name: ROUTE_NAME.CONTROL, component: EngineeringView },
   { path: '/control/align', name: ROUTE_NAME.CONTROL_MOTION, redirect: { path: '/control', query: { m: 'align' } } },
   { path: '/ams', name: ROUTE_NAME.FILAMENT, component: StoresView },
