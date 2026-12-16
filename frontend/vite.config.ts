@@ -20,18 +20,19 @@ const getGitText = (command: string) => {
   }
 }
 
-// the release tag from CI, else the nearest git tag (v0.13.1-lcars.1), so a local build shows it too
-const tag = process.env.TAG_NAME?.trim() || getGitText('git describe --tags --abbrev=0') || 'dev'
+// Keep preview builds independent of the nearest production tag.
+const preview = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../preview.json'), 'utf8'))
+const tag = preview.version
 // LEGACY=0 drops the nomodule bundle for old WebViews (Chrome 57 on Android 7). A modern
 // phone (LG G7 on Android 13+) never loads it anyway; leaving it out only speeds up builds.
 const withLegacy = process.env.LEGACY !== '0'
 const commitHash = getGitText('git rev-parse --short=7 HEAD')
-// one id per build: the page compares it with /version.json to find out it is stale
-const buildId = `${commitHash || 'local'}-${Date.now().toString(36)}`
+// one id per build: the page compares it with /v2-version.json to find out it is stale
+const buildId = `v2-${commitHash || 'local'}-${Date.now().toString(36)}`
 
-/* After a build: version.json (the build id) and web.zip (the whole build, for the Android
+/* After a build: v2-version.json (the build id) and v2-web.zip (the whole build, for the Android
    shell's updater, which installs a build only as a complete, checksummed unit). The zip
-   carries its own version.json without the checksum, so the installed copy serves the
+   carries its own v2-version.json without the checksum, so the installed copy serves the
    build id from the same place. */
 const webBundle = (): Plugin => {
   // only a build that wrote its files is packed: a failed build must not stamp the old files
@@ -50,16 +51,16 @@ const webBundle = (): Plugin => {
           const full = path.join(dir, e.name)
           const rel = path.relative(out, full).split(path.sep).join('/')
           if (e.isDirectory()) walk(full)
-          else if (rel !== 'web.zip' && rel !== 'version.json') files[rel] = fs.readFileSync(full)
+          else if (rel !== 'v2-web.zip' && rel !== 'v2-version.json') files[rel] = fs.readFileSync(full)
         }
       }
       walk(out)
       const built = new Date().toISOString()
-      files['version.json'] = Buffer.from(JSON.stringify({ version: buildId, built }))
+      files['v2-version.json'] = Buffer.from(JSON.stringify({ version: buildId, channel: preview.channel, release: tag, built }))
       const zip = zipSync(files, { level: 6 })
-      fs.writeFileSync(path.join(out, 'web.zip'), zip)
+      fs.writeFileSync(path.join(out, 'v2-web.zip'), zip)
       const sha256 = crypto.createHash('sha256').update(zip).digest('hex')
-      fs.writeFileSync(path.join(out, 'version.json'), JSON.stringify({ version: buildId, built, bundle: 'web.zip', size: zip.length, sha256 }))
+      fs.writeFileSync(path.join(out, 'v2-version.json'), JSON.stringify({ version: buildId, channel: preview.channel, release: tag, built, bundle: 'v2-web.zip', size: zip.length, sha256 }))
     },
   }
 }
@@ -110,11 +111,11 @@ export default defineConfig({
   },
   server: {
     host: true,
-    port: 8888,
+    port: 8898,
     proxy: {
-      '/api': 'http://localhost:8889',
+      '/api': 'http://localhost:8899',
       '/tls': {
-        target: 'ws://localhost:8889',
+        target: 'ws://localhost:8899',
         ws: true
       }
     }

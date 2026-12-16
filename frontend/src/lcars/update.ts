@@ -1,14 +1,14 @@
 /* Online updates of the console itself.
 
-   Every build carries its id (__BUILD_ID__) and writes it to /version.json. The page reads
-   /version.json from wherever it is served every few minutes; when the id there differs,
+   Every build carries its id (__BUILD_ID__) and writes it to /v2-version.json. The page reads
+   /v2-version.json from wherever it is served every few minutes; when the id there differs,
    a newer build is in place and the page reloads itself the next time nobody is using it.
 
    - Served by the Node backend: deploying a new dist/web is all it takes.
    - In the Android shell: the shell's updater fetches a new build from an update source
-     (Settings → Operations, or `adb shell am start ... --es webOrigin http://pc:8889`),
+     (Settings → Operations, or `adb shell am start ... --es webOrigin http://pc:8899`),
      checks its SHA-256, unpacks it beside the bundled one and switches over; the local
-     /version.json then changes and this module reloads the page. The page confirms each
+     /v2-version.json then changes and this module reloads the page. The page confirms each
      boot to the shell: a build that does not confirm within 20 s is rolled back. */
 import { reactive } from 'vue'
 
@@ -25,7 +25,7 @@ export const BUILD_ID = typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'dev'
 
 export const update = reactive({
   build: BUILD_ID,
-  served: '', // the id /version.json reports
+  served: '', // the id /v2-version.json reports
   pending: false,
   checkedAt: 0,
   // the Android updater's own report
@@ -37,13 +37,14 @@ const NATIVE_MS = 15 * 60 * 1000
 
 export const checkVersion = async () => {
   try {
-    const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' })
+    const r = await fetch(`v2-version.json?t=${Date.now()}`, { cache: 'no-store' })
     if (!r.ok) return
     const v = await r.json()
     update.checkedAt = Date.now()
-    if (typeof v?.version !== 'string') return
+    if (v?.channel !== 'p1s-v2' || typeof v.version !== 'string' ||
+        !/^v2-[a-z0-9][a-z0-9._-]{0,60}$/i.test(v.version)) return
     update.served = v.version
-    // a dev server has no version.json build id to compare with
+    // a dev server has no v2-version.json build id to compare with
     update.pending = BUILD_ID !== 'dev' && v.version !== BUILD_ID
   } catch { /* offline or a dev server */ }
 }

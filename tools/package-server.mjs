@@ -5,10 +5,10 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 
 const read = path => readFileSync(path)
-const manifest = JSON.parse(read('dist/web/version.json'))
-const web = read('dist/web/web.zip')
+const manifest = JSON.parse(read('dist/web/v2-version.json'))
+const web = read('dist/web/v2-web.zip')
 if (createHash('sha256').update(web).digest('hex') !== manifest.sha256 || web.length !== manifest.size) {
-  throw new Error('Web archive and version.json do not match')
+  throw new Error('Web archive and v2-version.json do not match')
 }
 const result = await build({
   entryPoints: ['backend/src/index.ts'], platform: 'node', target: 'node22',
@@ -18,7 +18,7 @@ const files = {
   'server.cjs': result.outputFiles[0].contents,
   'LICENSE': read('LICENSE'),
   'start.cmd': Buffer.from('@echo off\r\ncd /d "%~dp0"\r\nset NODE_ENV=production\r\nnode server.cjs\r\n'),
-  'README.txt': Buffer.from('Node.js 22+ required. Run node server.cjs from this folder or open start.cmd on Windows.\nDefault port 8889. Only use on a trusted local network.\n'),
+  'README.txt': Buffer.from('Node.js 22+ required. Run node server.cjs from this folder or open start.cmd on Windows.\nDefault port 8899. Only use on a trusted local network.\n'),
 }
 const add = dir => {
   for (const item of readdirSync(dir, { withFileTypes: true })) {
@@ -29,5 +29,5 @@ const add = dir => {
 }
 add('dist/web')
 mkdirSync('dist/assets', { recursive: true })
-writeFileSync('dist/assets/lcars-server.zip', zipSync(files, { level: 6 }))
-for (const name of ['version.json', 'web.zip']) writeFileSync('dist/assets/' + name, files['dist/web/' + name])
+writeFileSync('dist/assets/lcars-v2-server.zip', zipSync(files, { level: 6 }))
+for (const name of ['v2-version.json', 'v2-web.zip']) writeFileSync('dist/assets/' + name, files['dist/web/' + name])

@@ -5,6 +5,7 @@ import { i18n } from './i18n'
 import { client, connectPrinter, disconnectPrinter } from './printer'
 import { lcarsRoutes } from './lcars/routes'
 import { lcarsMessages } from './lcars/i18n'
+import { startDemo } from './lcars/demo'
 import { vAmb, vTick } from './lcars/ambient'
 import { getCurrentDevice } from './utils/device'
 import './styles/theme.css'
@@ -50,9 +51,11 @@ window.__P1ScreenOnAppLifecycle = (state: AppLifecycleState) => {
       window.clearTimeout(backgroundDisconnectTimer)
     }
     backgroundDisconnectTimer = window.setTimeout(() => {
+      backgroundDisconnectTimer = undefined
+      // The simulator has no socket. Closing it would strand the simulation UI on resume.
+      if (client.isDemo) return
       console.info('[AppLifecycle] background: disconnect printer')
       disconnectPrinter()
-      backgroundDisconnectTimer = undefined
     }, BACKGROUND_DISCONNECT_DELAY_MS)
     return
   }
@@ -101,4 +104,11 @@ window.addEventListener('contextmenu', (event) => {
   event.preventDefault()
 })
 
-connectCurrentPrinter()
+// V2 is installed independently. Fresh installs can exercise the diagram offline.
+// Never replace a saved connection or start a simulation on an unrelated deep link.
+if (!getCurrentDevice() && !document.documentElement.hasAttribute('data-chrome-layout-diff-fixture') &&
+    /^(#\/?|#\/home\/section)?$/.test(window.location.hash)) {
+  startDemo('section').catch(() => console.warn('Preview sample unavailable'))
+} else {
+  connectCurrentPrinter()
+}

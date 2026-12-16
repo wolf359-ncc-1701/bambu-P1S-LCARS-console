@@ -98,7 +98,7 @@
         <template v-if="hasUpdater">
           <div class="kv ku1">
             <span class="k">{{ t('x.k_upd_src') }}</span>
-            <input v-model="originDraft" class="inp num upd-i" spellcheck="false" autocomplete="off" maxlength="80" placeholder="http://192.168.1.10:8889" />
+            <input v-model="originDraft" class="inp num upd-i" spellcheck="false" autocomplete="off" maxlength="80" placeholder="http://192.168.1.10:8899" />
             <LBtn class="upd-set" :label="t('x.k_upd_set')" tone="g2" shape="pr" @press="saveOrigin" />
           </div>
           <div class="upd-s cap ell">{{ nativeLine }}</div>

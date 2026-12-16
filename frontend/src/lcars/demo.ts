@@ -391,7 +391,7 @@ export const demoState = () => state as Partial<DevicePrint>
 
 /* ---- on and off ---- */
 let starting = false
-export const startDemo = async () => {
+export const startDemo = async (sample?: 'section') => {
   if (demo.on || starting) return
   starting = true
   let fx: { print: State, module: State[] }
@@ -400,7 +400,7 @@ export const startDemo = async () => {
   } finally {
     starting = false
   }
-  if (demo.on) return
+  if (demo.on || (sample && getCurrentDevice())) return
   state = clone(fx.print)
   modules = fx.module.map(m => ({ ...clone(m), sn: DEMO_SERIAL }))
   Object.assign(state, {
@@ -414,7 +414,7 @@ export const startDemo = async () => {
   dryJobs.clear()
   Object.assign(job, { active: false, elapsed: 0 })
   demo.fast = false
-  demo.open = true
+  demo.open = !sample
   disconnectPrinter()
   link = {
     send: handle,
@@ -429,6 +429,19 @@ export const startDemo = async () => {
   demo.on = true
   setDemoPlate(PLATE)
   client.connectDemo(DEMO_SERIAL, link)
+  if (sample === 'section') {
+    // Enter a print in progress. All changes stay inside the simulator's own state.
+    startJob()
+    job.elapsed = 210
+    Object.assign(state, {
+      gcode_state: 'RUNNING', gcode_file_prepare_percent: '100',
+      nozzle_target_temper: job.nozzleTarget, nozzle_temper: job.nozzleTarget - 1,
+      bed_target_temper: job.bedTarget, bed_temper: job.bedTarget - 0.5,
+    })
+    runGcode('M106 P1 S179\nM106 P2 S102\nM106 P3 S26')
+    tickJob()
+    push()
+  }
   tickTimer = window.setInterval(tick, 1000)
 }
 

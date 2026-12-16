@@ -44,6 +44,7 @@ export function mountCutaway(host: HTMLElement, options: Options, view = default
   const { embedded, demo } = options
   const root = document.createElement('div')
   root.className = 'p1-cutaway'
+  root.tabIndex = -1
   root.setAttribute('role', 'group')
   root.setAttribute('aria-label', 'P1S ' + t('title') + ' ' + (demo ? t('demo') : t('read')))
   // Only geometry, a bounded numeric width and compile-time captions enter the SVG.
@@ -75,10 +76,9 @@ export function mountCutaway(host: HTMLElement, options: Options, view = default
     const { id } = row
     const reg = find(`[data-register="${id}"]`)
     const section = find(`[data-section="${id}"]`)
-    const select = () => choose(id)
-    const key = button(row.row, id, t(id), select)
+    const key = button(row.row, id, t(id), () => choose(id))
     // The duplicate target on the drawing shares the register's keyboard stop.
-    const point = button(row.touch, 'point-' + id, t(id), select)
+    const point = button(row.touch, 'point-' + id, t(id), () => choose(id, true))
     point.tabIndex = -1
     point.classList.add('p1-point')
     return {
@@ -88,11 +88,12 @@ export function mountCutaway(host: HTMLElement, options: Options, view = default
       meter: Array.from(reg.querySelectorAll('.p1-meter rect')),
       sectionValue: find('[data-detail-digits]', section), sectionState: find('[data-detail-status]', section),
       stream: root.querySelector(`[data-stream="${id}"]`),
+      zone: find(`[data-zone="${id}"]`),
       status: '', origin: '', spoken: '',
     }
   })
   for (const action of actions) {
-    const description = action === 'panel' && !embedded ? t('demo') : t(action)
+    const description = action === 'panel' && !embedded ? t('scenarios') : t(action)
     controls[action] = button(layout.actions[action], action, description, () => run(action))
   }
   const zones = Array.from(root.querySelectorAll<SVGGElement>('[data-zone]'))
@@ -102,7 +103,9 @@ export function mountCutaway(host: HTMLElement, options: Options, view = default
 
   function updateCaption() {
     const slot = selection[sequence.indexOf(view.selected)]
-    print(origin, t('status') + '   /   ' + slot.origin)
+    const missing = slot.reg.classList.contains('p1-unavailable')
+    const name = missing ? t(slot.id === 'chamber' ? 'external' : 'printer') : t('status')
+    print(origin, name + '   /   ' + slot.origin)
     print(mini, layout.rows[sequence.indexOf(view.selected)].code + '   /   ' + t(view.selected))
     if (embedded) attr(controls.panel, 'aria-label', t(view.selected) + ' ' + t('panel'))
     return slot.spoken
@@ -125,13 +128,18 @@ export function mountCutaway(host: HTMLElement, options: Options, view = default
       controls[name].disabled = view.enlarged && name !== 'optics'
     }
     const title = t(view.enlarged ? 'collapse' : 'enlarge')
+    const back = t(!embedded && !view.enlarged ? 'reset' : 'back')
+    print(find('[data-return]'), back)
+    attr(controls.back, 'aria-label', back)
     print(expand, title)
     attr(controls.enlarge, 'aria-label', title + ' ' + t(view.selected))
     attr(controls.enlarge, 'aria-expanded', String(view.enlarged))
     const spoken = updateCaption()
     if (announce) print(say, (view.enlarged ? t('section') : t('title')) + '   ' + spoken)
   }
-  function choose(id: CutawayId) {
+  function choose(id: CutawayId, fromDrawing = false) {
+    // The trace starts at the control the operator actually touched.
+    root.classList.toggle('p1-from-drawing', fromDrawing)
     view.selected = id
     options.onTap?.()
     render()
@@ -178,7 +186,8 @@ export function mountCutaway(host: HTMLElement, options: Options, view = default
       entry.spoken = f.text
       print(entry.number, f.digits)
       print(entry.state, f.condition)
-      print(entry.note, f.note)
+      print(entry.note, !f.ready ? (entry.id === 'chamber' ? t('external') : '') :
+        f.note === f.condition ? '' : f.note)
       print(entry.sectionValue, f.digits + ' ' + f.unit)
       print(entry.sectionState, f.note === f.condition ? f.note : f.note + '   /   ' + f.condition)
       for (const el of [entry.point, entry.key]) attr(el, 'aria-label', f.text)
@@ -186,6 +195,13 @@ export function mountCutaway(host: HTMLElement, options: Options, view = default
       entry.reg.classList.toggle('p1-unavailable', !f.ready)
       entry.meter.forEach((bar, i) => active(bar, f.ready && i < Math.round((input.value ?? 0) / 10)))
       if (entry.stream) entry.stream.classList.toggle('p1-blowing', f.ready && (input.value ?? 0) > 0)
+      // Only the soft reflected light follows the reported temperature. The
+      // metal edge and the selection cursor still identify an unpowered part.
+      if (entry.id === 'nozzle' || entry.id === 'bed') {
+        const span = entry.id === 'nozzle' ? 165 : 60
+        const intensity = f.ready ? Math.max(0, Math.min(1, ((input.value ?? 0) - 25) / span)) : 0
+        attr(entry.zone, 'style', '--p1-heat:' + intensity.toFixed(2))
+      }
     }
     updateCaption()
   }
@@ -194,7 +210,7 @@ export function mountCutaway(host: HTMLElement, options: Options, view = default
   root.addEventListener('keydown', onKey)
   return {
     update, view,
-    focus: () => selection[sequence.indexOf(view.selected)].key.focus(),
+    focus: () => root.focus(),
     destroy() {
       root.removeEventListener('keydown', onKey)
       root.remove()

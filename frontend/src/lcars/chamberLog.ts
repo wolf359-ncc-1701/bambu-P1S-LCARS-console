@@ -1,6 +1,6 @@
 /* Persistent chamber telemetry log client: mirrors every sample into IndexedDB for
    instant offline full-history viewing and batches compact JSONL records to
-   /api/chamber-log (Android external files dir on port 8888 / Node logs/chamber on 8889). */
+   /api/chamber-log (Android external files dir on port 8898 / Node logs/chamber on 8899). */
 import { reactive } from 'vue'
 import {
   computeChamberStats,

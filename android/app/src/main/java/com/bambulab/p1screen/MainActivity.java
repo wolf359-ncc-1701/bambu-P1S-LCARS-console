@@ -50,7 +50,7 @@ import org.json.JSONTokener;
 public final class MainActivity extends Activity {
   private static final String WEB_CONSOLE_TAG = "WebConsole";
   private static final String APP_INFO_TAG = "AppInfo";
-  private static final int PORT = 8888;
+  private static final int PORT = 8898;
   private static final long EXIT_INTERVAL_MS = 2000L;
   private static final String APP_LIFECYCLE_FOREGROUND = "foreground";
   private static final String APP_LIFECYCLE_BACKGROUND = "background";
@@ -363,7 +363,7 @@ public final class MainActivity extends Activity {
     applyWebOriginExtra(intent);
   }
 
-  /* adb shell am start -n com.bambulab.p1screen/.MainActivity --es webOrigin http://pc:8889 */
+  /* V2 keeps its own update source and uses the V2 manifest on the preview server. */
   private void applyWebOriginExtra(Intent intent) {
     if (intent == null || !intent.hasExtra("webOrigin")) return;
     // any app on the phone can send this intent: only debug builds accept it (a release

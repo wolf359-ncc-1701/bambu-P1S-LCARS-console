@@ -44,7 +44,7 @@ function rearSpine() {
     repeat(9, i => rect(167, 86 + i * 30, 3, 16, c.edge)) +
     rect(17, 314, 139, 42, ref('case'), c.rim, 1.5, 5) +
     repeat(14, i => rect(24 + i * 9, 320, 4, 30, c.void, c.edge, .64, 2)) +
-    path('M51 191H127M51 200H109M51 209H123M51 218H114M51 227H97', c.shell, 3) +
+    path('M51 191H127M51 200H109M51 209H123M51 218H114M51 227H97', c.shadow, 2.2) +
     path('M253 262H314L340 288V306H294L272 284H253Z', c.rim, 1.3, ref('case')) +
     fixings([[17, 14], [371, 17], [141, 186], [142, 275], [40, 163], [360, 238], [330, 326], [259, 328], [18, 369], [366, 368]])) +
     // Waste chute and feedthrough. Only their visible mouths are sectioned.
@@ -116,6 +116,8 @@ export function crown() {
       path('M1 1H388V388H1ZM21 21V367H366V21Z', c.mid, 1.3, ref('case'), 'fill-rule="evenodd"') +
       rect(14, 14, 359, 360, 'none', c.fine, 1.25, 6) +
       glass(rect(21, 21, 345, 346, ref('glass'), c.mid, 1.1, 8) +
+        lens(rect(22, 23, 343, 342, ref('window')) + bloom(119, 32, 103, 52, false, .67) +
+          path('M31 29H188M72 360H332', c.ice, 1.68)) +
         lens(solid('M25 40L38 24H124L28 243ZM117 364L265 24H286L138 364ZM292 364L362 208V249L311 364Z', ref('glint'))) +
         path('M22 146V35Q22 22 39 22H173M366 126V351Q366 366 348 366H272', c.ice, 2)) +
       path('M1 1H388V388H1Z', c.mid, 1.3) + fixings([[8, 31], [380, 36], [380, 360], [8, 360]])) +

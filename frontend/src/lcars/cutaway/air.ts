@@ -57,7 +57,9 @@ export function rearFilter() {
       repeat(8, i => rect(-51, -37 + i * 10, 25, 3, c.rim, c.fine, .4)) +
       rect(-56, -59, 111, 119, 'none', c.mid, 1.6, 3) + rect(-29, -62, 52, 7, ref('steel'), c.mid, .7, 2) +
       path('M-2 -41H45V47H-3', c.fine, .86, 'none', 'stroke-dasharray="4 3"') +
-      solid('M-53 -55H-24L-32 -47H-53Z', c.mid) + bloom(-37, -46, 56, 27, false, .5)))
+      solid('M-53 -55H-24L-32 -47H-53Z', c.mid) + bloom(-37, -46, 56, 27, false, .5)) +
+    group(repeat(3, i => line([[x + 37, y, z - 22 + 16 * i], [x + 37, 404, z - 22 + 16 * i]], c.ice, 1.25)),
+      'class="p1-flow" data-stream="exhaust" stroke-dasharray="5 4"'))
 }
 
 export function airField() {

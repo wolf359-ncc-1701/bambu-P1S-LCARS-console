@@ -138,7 +138,8 @@ export const useTaskThumbnail = () => {
 
   const load = async () => {
     const p = device.value
-    if (!p || (!p.task_id && !p.subtask_name && !p.gcode_file)) {
+    // A sample job has no archive or cloud cover. Use the built-in silhouette.
+    if (client.isDemo || !p || (!p.task_id && !p.subtask_name && !p.gcode_file)) {
       loadedFor = ''
       seq++
       url.value = ''

@@ -7,12 +7,14 @@ import android.util.Log;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -30,7 +32,7 @@ import okhttp3.Response;
  * Updates the console's web build from an update source (any server that serves a build's
  * dist/web, such as the Node backend on the PC).
  *
- * The source's version.json names the build and its bundle (web.zip with size and SHA-256).
+ * The source's v2-version.json names the build and its bundle (v2-web.zip with size and SHA-256).
  * A new build is installed only as a whole: downloaded, checked, unpacked into
  * files/www/<version>.tmp and renamed into place. The web service then serves that
  * directory instead of the bundled assets. The page confirms each boot; a new build that
@@ -213,16 +215,17 @@ final class WebUpdater {
     state = "checking";
     error = "";
     JSONObject v;
-    try (Response r = http.newCall(new Request.Builder().url(origin + "/version.json?t=" + System.currentTimeMillis()).build()).execute()) {
-      if (!r.isSuccessful() || r.body() == null) throw new IOException("version.json " + r.code());
+    try (Response r = http.newCall(new Request.Builder().url(origin + "/v2-version.json?t=" + System.currentTimeMillis()).build()).execute()) {
+      if (!r.isSuccessful() || r.body() == null) throw new IOException("v2-version.json " + r.code());
       v = new JSONObject(r.body().string());
     }
+    if (!"p1s-v2".equals(v.optString("channel"))) throw new IOException("not a V2 preview");
     String version = v.optString("version", "");
     String bundle = v.optString("bundle", "");
     String sha = v.optString("sha256", "").toLowerCase();
     long size = v.optLong("size", -1);
-    // a plain name: never "." or "..", which would point at www itself or above it
-    if (!version.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}") || bundle.isEmpty() || sha.length() != 64) throw new IOException("no bundle offered");
+    if (!version.matches("v2-[A-Za-z0-9][A-Za-z0-9._-]{0,60}") || !"v2-web.zip".equals(bundle)
+        || sha.length() != 64) throw new IOException("no V2 bundle offered");
     if (version.equals(prefs.getString(PREF_ACTIVE, ""))) {
       state = "up to date";
       return;
@@ -274,6 +277,18 @@ final class WebUpdater {
     unzip(zip, tmp);
     zip.delete();
     if (!new File(tmp, "index.html").isFile()) throw new IOException("bundle has no index.html");
+    // Confirm the archive's own identity before it can become the active WebView.
+    File inner = new File(tmp, "v2-version.json");
+    long length = inner.length();
+    if (length == 0 || length > 8192) throw new IOException("missing V2 build identity");
+    byte[] bytes = new byte[(int) length];
+    try (DataInputStream in = new DataInputStream(new FileInputStream(inner))) {
+      in.readFully(bytes);
+    }
+    JSONObject identity = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+    if (!"p1s-v2".equals(identity.optString("channel")) || !version.equals(identity.optString("version"))) {
+      throw new IOException("V2 bundle identity mismatch");
+    }
     if (gen != originGen.get()) throw new IOException("source changed");
     File dir = new File(root, version);
     deleteTree(dir);

@@ -1,10 +1,7 @@
+name: lcars-p1s-v2
 services:
-  p1screen:
-    image: ghcr.io/wolf359-ncc-1701/bambu-p1s-lcars-console:latest
-    container_name: bambulab-p1screen
-    restart: unless-stopped
+  p1screen-v2:
+    build: .
+    image: lcars-p1s-v2:preview
     ports:
-      - 8888:8888
-    # network_mode: host
-    # environment:
-    #   PORT: 8888
+      - 8898:8898

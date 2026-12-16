@@ -2,7 +2,7 @@
    all input is native HTML. Keep the transform on their common ancestor. */
 .p1-cutaway {
   position: absolute; left: 0; top: 0; width: 100%; height: 100%;
-  overflow: hidden; background: #000; isolation: isolate;
+  overflow: hidden; background: #000; isolation: isolate; outline: none;
   font-family: var(--lfont, Antonio, 'Arial Narrow', 'Microsoft YaHei', sans-serif);
   font-weight: 400; font-synthesis: none;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent;
@@ -45,14 +45,17 @@
 .p1-cutaway:not(.p1-expanded) .p1-details, .p1-expanded .p1-overview,
 .p1-flow:not(.p1-blowing) { display: none; }
 .p1-flow { opacity: .78; }
+.p1-zone .p1-warm { opacity: var(--p1-heat, 0); }
 .p1-pulse { opacity: 0; }
 .p1-show-depth .p1-zone:not(.p1-selected) { opacity: .43; filter: blur(1.15px); }
 .p1-show-depth .p1-zone[data-zone=rear] { opacity: .32; filter: blur(1.8px); }
 .p1-show-depth .p1-lead:not(.p1-selected) { opacity: .42; }
 [data-tier=low] .p1-show-depth .p1-zone:not(.p1-selected) { filter: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .p1-lead.p1-selected .p1-pulse { animation: p1-transmit .34s ease-out both; }
-  .p1-section.p1-selected, .p1-mini.p1-selected { animation: p1-resolve .2s ease-out both; }
+  .p1-lead.p1-selected .p1-pulse { animation: p1-transmit .34s ease-out; }
+  .p1-from-drawing .p1-lead.p1-selected .p1-pulse { animation-name: p1-receive; }
+  .p1-zone.p1-selected .p1-blowing { animation: p1-stream .66s linear 2; }
+  .p1-section.p1-selected, .p1-mini.p1-selected { animation: p1-resolve .2s ease-out; }
   .p1-zone { transition: opacity .22s ease-out; }
   .p1-switch, .p1-register { transition: color .14s ease-out; }
 }
@@ -62,3 +65,9 @@
   100% { opacity: 0; stroke-dasharray: .19 1; stroke-dashoffset: -1; }
 }
 @keyframes p1-resolve { from { opacity: .3; } to { opacity: 1; } }
+@keyframes p1-receive {
+  0% { opacity: 1; stroke: #fff; stroke-dasharray: .19 1; stroke-dashoffset: -1; }
+  86% { opacity: 1; stroke: #fff; stroke-dasharray: .19 1; stroke-dashoffset: 0; }
+  100% { opacity: 0; stroke-dasharray: .19 1; stroke-dashoffset: .19; }
+}
+@keyframes p1-stream { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -45; } }

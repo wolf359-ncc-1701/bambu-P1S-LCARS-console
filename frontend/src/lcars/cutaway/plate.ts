@@ -21,7 +21,8 @@ export function notation(id: CutawayId, reading: CutawayReading, t: Translator) 
   const note = !ready ? condition : requested ? t('target') + '  ' + requested :
     fan ? t('level') : source === 'external' ? t('external') : condition
   const origin = source === 'none' ? condition : t(source)
-  const text = `${t(id)}   ${digits}${unit}   ${note}` + (note === condition ? '' : '   ' + condition)
+  const text = ready ? `${t(id)}   ${digits}${unit}   ${note}` + (note === condition ? '' : '   ' + condition)
+    : t(id) + '   ' + condition
   return { digits, unit, condition, origin, note, text, ready }
 }
 
@@ -82,12 +83,13 @@ function enlargement(layout: Layout, row: Callout, t: Translator) {
     const dir = i === 0 ? -1 : 1
     const x = n(mx * mag), y = n(my * mag)
     const leg = top ? -293 : 293
-    const kink = n(x + dir * Math.min(42, 433 - Math.abs(x)))
+    const margin = top ? 449 : 375
+    const kink = n(x + dir * Math.min(42, margin - 16 - Math.abs(x)))
     const text = captions[id][i]
-    return profile(`M${x} ${y}V${leg + (top ? 42 : -42)}L${kink} ${leg}H${dir * 449}`) +
+    return profile(`M${x} ${y}V${leg + (top ? 42 : -42)}L${kink} ${leg}H${dir * margin}`) +
       place(x, y, ring(9, '#000', c.fire, 2.2) + ring(3.5, c.pearl)) +
-      rect(dir * 449 - 4, leg - 4, 8, 8, c.ice) +
-      label(dir * 448, leg + (top ? -16 : 48), t(text), 38, c.ice, top && i === 0 ? 'start' : 'end')
+      rect(dir * margin - 4, leg - 4, 8, 8, c.ice) +
+      label(dir * (margin - 1), leg + (top ? -16 : 48), t(text), 38, c.ice, top && i === 0 ? 'start' : 'end')
   }).join('')
   return group(
     label(0, -416, 'SEC   /   ' + code, 26, grey.text, 'middle') +
@@ -95,8 +97,8 @@ function enlargement(layout: Layout, row: Callout, t: Translator) {
     group(cornerTicks(238), 'transform="scale(1.68 1)" color="#45819c"') +
     place(0, 0, use('detail-' + id), mag) +
     pins +
-    label(-444, 310, '', 62, c.fire, 'start', 'data-detail-digits=""') +
-    label(-444, 356, '', 30, grey.bright, 'start', 'data-detail-status=""') +
+    label(-375, 310, '', 62, c.fire, 'start', 'data-detail-digits=""') +
+    label(-375, 356, '', 30, grey.bright, 'start', 'data-detail-status=""') +
     label(0, 409, t('schematic'), 27, grey.text, 'middle'),
   `class="p1-section" transform="translate(${mid} 538)" data-section="${id}" color="#ff9c73"`)
 }

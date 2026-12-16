@@ -34,7 +34,7 @@ function panel(id: CutawayId) {
 
 function mount() {
   if (!host.value) return
-  const focused = !!display && host.value.contains(document.activeElement)
+  const focused = host.value.contains(document.activeElement) || document.activeElement === document.body
   display?.destroy()
   display = mountCutaway(host.value, {
     width: stage.w * 3, lang: locale.value, demo: demo.on, embedded: true,

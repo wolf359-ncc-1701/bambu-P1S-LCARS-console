@@ -149,14 +149,14 @@ public final class WebService extends NanoWSD {
     Log.d(TAG, "static hit " + uri + " -> " + asset.path);
     Response response = NanoHTTPD.newChunkedResponse(Response.Status.OK, guessMimeType(asset.path), asset.inputStream);
     // the page polls these to notice a new build: never from a cache
-    if (uri.endsWith("/index.html") || uri.endsWith("/version.json")) {
+    if (uri.endsWith("/index.html") || uri.endsWith("/v2-version.json")) {
       response.addHeader("Cache-Control", "no-store");
     }
     return response;
   }
 
   /* Front-end errors posted by the console, one JSON object per line, rolled at 1 MB.
-     Readable from a PC on the LAN at http://<phone>:8888/api/log. */
+     Readable from a PC on the LAN at http://<phone>:8898/api/log. */
   private Response appendLog(IHTTPSession session) {
     try {
       // check the size before reading: parseBody would hold the whole body in memory

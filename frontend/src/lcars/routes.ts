@@ -7,7 +7,7 @@ import StoresView from './views/StoresView.vue'
 /* Five tabs, as in the original app: home, printer control, AMS, files, settings.
    The everyday tabs are in the entry chunk; rarer pages load on first visit. */
 export const lcarsRoutes: RouteRecordRaw[] = [
-  { path: '/', redirect: '/home' },
+  { path: '/', redirect: '/home/section' },
   { path: '/home', name: ROUTE_NAME.HOME, component: HomeView },
   { path: '/home/section', name: ROUTE_NAME.HOME_SECTION, component: () => import('./views/CutawayView.vue') },
   { path: '/control', name: ROUTE_NAME.CONTROL, component: EngineeringView },

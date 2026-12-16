@@ -1,7 +1,5 @@
 FROM --platform=$BUILDPLATFORM node:24-alpine AS builder
 WORKDIR /app
-ARG TAG_NAME=unknown
-ENV TAG_NAME=$TAG_NAME
 
 COPY package*.json ./
 COPY frontend/package.json ./frontend/package.json
@@ -27,6 +25,6 @@ RUN npm ci --omit=dev --workspace backend --include-workspace-root=false \
 
 COPY --from=builder /app/dist ./dist
 
-ENV PORT=8888
-EXPOSE 8888
+ENV PORT=8898
+EXPOSE 8898
 CMD ["node", "dist/server/index.js"]

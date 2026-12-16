@@ -27,7 +27,7 @@ import java.util.Arrays;
 public final class VoiceService extends Service {
   static final String PREFS = "lcars_voice";
   private static final String CHANNEL = "lcars_microphone";
-  private static final String STOP = "com.bambulab.p1screen.STOP_LISTENING";
+  private static final String STOP = "com.bambulab.p1screen.v2.STOP_LISTENING";
   private static final int NOTIFICATION = 5755;
   // Leaving and re-entering the Activity can recreate the service while the
   // previous worker is still loading or releasing a native model. Never load

@@ -2,17 +2,19 @@ plugins {
   id 'com.android.application'
 }
 
+def preview = new groovy.json.JsonSlurper().parse(rootProject.file('../preview.json'))
+
 android {
   namespace 'com.bambulab.p1screen'
   compileSdk 36
 
   defaultConfig {
-    applicationId 'com.bambulab.p1screen'
+    // This branch is always side-by-side, including local builds and signed APKs.
+    applicationId 'com.bambulab.p1screen.v2'
     minSdk 21
     targetSdk 34
-    // Public tag V1.3.5 follows V1.3.12. Android upgrades use this increasing code.
-    versionCode 10313
-    versionName (System.getenv("APP_VERSION_NAME") ?: "V1.3.5")
+    versionCode preview.versionCode
+    versionName preview.version
   }
 
   signingConfigs {
@@ -27,12 +29,7 @@ android {
   buildTypes {
     debug {
       minifyEnabled false
-      // Keep ephemeral CI installs separate from a user's locally signed console.
-      if (System.getenv('LCARS_PREVIEW') == '1') applicationIdSuffix '.preview'
-      // the release keystore is not in the repository; without it a debug build signs
-      // with the SDK's debug key (an APK signed so cannot update one signed with the
-      // release key: uninstall that first)
-      signingConfig file('../keystore.jks').exists() ? signingConfigs.release : signingConfigs.debug
+      signingConfig signingConfigs.debug
     }
     release {
       minifyEnabled true
@@ -57,7 +54,6 @@ dependencies {
 
 tasks.register('buildWebAssets', Exec) {
   workingDir '../../'
-  environment 'TAG_NAME', System.getenv('TAG_NAME') ?: android.defaultConfig.versionName
   if (System.getProperty('os.name').startsWith('Windows')) {
     commandLine 'cmd.exe', '/c', 'npm.cmd', 'run', 'build:web'
   } else {
@@ -69,7 +65,7 @@ def webAssets = tasks.register('stageWebAssets', Sync) {
   dependsOn buildWebAssets
   from('../../dist/web') {
     into 'web'
-    exclude 'web.zip'
+    exclude 'v2-web.zip'
   }
   into layout.buildDirectory.dir('generated/lcarsAssets')
 }

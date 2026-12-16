@@ -8,6 +8,8 @@ const words = {
   read: ['READ ONLY', '只读', '唯讀'],
   pose: ['FIXED POSE', '固定视角', '固定視角'],
   demo: ['SIMULATION', '模拟数据', '模擬資料'],
+  scenarios: ['SCENARIOS', '模拟场景', '模擬場景'],
+  reset: ['RESET', '复位', '復位'],
   offline: ['OFFLINE', '离线', '離線'],
   missing: ['NO DATA', '无数据', '無資料'],
   stale: ['STALE', '已过期', '已過期'],

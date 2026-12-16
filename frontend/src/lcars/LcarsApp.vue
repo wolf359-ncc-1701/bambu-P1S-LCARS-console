@@ -639,7 +639,7 @@ onBeforeUnmount(() => {
   text-align: right;
   color: #000;
 }
-.stem-model { display: block; font-size: 22px; font-weight: 300; line-height: 22px; }
+.stem-model { display: block; padding-right: 6px; font-size: 22px; font-weight: 300; line-height: 22px; }
 .section-entry {
   position: absolute; left: 4px; top: 4px; width: 92px; height: 43px;
   margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer;

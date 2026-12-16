@@ -8,7 +8,7 @@ import express from 'express'
 import { WebSocketServer } from 'ws'
 import { CHAMBER_DATE_RE, createChamberLogStore } from './chamberLog.js'
 
-const WEB_PORT = Number(process.env.PORT ?? '8889')
+const WEB_PORT = Number(process.env.PORT ?? '8899')
 const WEB_ROOT = path.resolve(process.cwd(), 'dist/web')
 const LOG_DIR = path.resolve(process.cwd(), process.env.LOG_DIR ?? 'logs')
 const LOG_MAX_BYTES = 2 * 1024 * 1024
@@ -245,7 +245,7 @@ app.delete('/api/chamber-log', (req, res) => {
 })
 
 // the page polls these to notice a new build; they must never come from a cache
-app.use(['/index.html', '/version.json'], (_req, res, next) => {
+app.use(['/index.html', '/v2-version.json'], (_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store')
   next()
 })

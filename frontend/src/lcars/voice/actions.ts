@@ -44,7 +44,7 @@ const dismiss = () => {
 
 // Tabs use replace(), so browser history can lead outside the console. Remember only
 // known views, including touch navigation, never editor URLs or camera/voice tickets.
-const views = new Set([...Object.values(pages), '/control?m=chamber'])
+const views = new Set([...Object.values(pages), '/control?m=chamber', '/home/section'])
 function internalBack(router: Router) {
   const trail: string[] = []
   let returning = false
