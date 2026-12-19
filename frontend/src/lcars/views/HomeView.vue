@@ -23,7 +23,7 @@
       :cards="holoCards"
       @fallback="holo = false"
     />
-    <svg v-if="!showCam && !holo" class="msd stg" data-o="1" width="212" height="268" viewBox="0 0 212 268" xmlns:xlink="http://www.w3.org/1999/xlink" aria-hidden="true">
+    <svg v-if="!showCam && !holo" class="msd stg" data-o="1" :width="L.lw" :height="L.holoH" viewBox="0 0 212 268" xmlns:xlink="http://www.w3.org/1999/xlink" aria-hidden="true">
       <defs>
         <clipPath id="homeFormed"><rect x="20" :y="formedTop" width="170" :height="Math.max(0, BED_Y - formedTop)" /></clipPath>
       </defs>
@@ -100,7 +100,9 @@
     </svg>
 
     <!-- the G-code being run, in a thin elbow under the picture (or under the hologram) -->
-    <LCodeElbow v-if="L.codeH >= 30" class="code stg" data-o="3" :class="{ shutter: showCam }" :style="codeStyle" :w="L.lw" :h="L.codeH" :paused="standby.on || camBig || !running" :swipe="showCam" @swipe="codeSwipe" />
+    <LCodeElbow v-if="L.codeH >= 30" class="code shutter stg" data-o="3" :style="codeStyle"
+      :w="L.lw" :h="L.codeH" :visible-h="camFolded || openingCam ? L.codeH : L.codeH - L.codeDrop"
+      :paused="standby.on || camBig || !running" swipe @swipe="codeSwipe" />
 
     <!-- magnified deposition: the nozzle zone grows into a cross-section of the layers -->
     <div v-if="zoomMounted" ref="zoomEl" class="zoom" :class="{ on: zoomOn }">
@@ -197,6 +199,7 @@
 </template>
 
 <script setup lang="ts">
+import { useVoiceSurface } from '../voice/context'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -294,14 +297,17 @@ const L = computed(() => {
   // the picture stops at 138 so the G-code strip under it has four lines
   const picH = Math.min(138, Math.floor(lw / (cam.aspect || 16 / 9)))
   const camH = 26 + picH + 15
-  const holoH = showCam.value ? 268 : printing.value && holo.value ? 184 : 268
+  // Reserve the same code strip under both the WebGL and the fallback SVG printer.
+  const holoH = !showCam.value && printing.value ? 184 : 268
   // with the camera the code strip is a shutter: always as tall as it is when the camera is
   // folded (from just under the header bar to the bottom), moved down by transform to sit
   // under the picture; folding slides it up over the picture (see codeStyle)
   // 26: the picture starts right under the 26 px header, so the shutter closes flush with it
-  const codeY = showCam.value ? 26 : 188
-  const codeH = showCam.value || (printing.value && holo.value) ? 268 - codeY : 0
-  const codeDrop = showCam.value ? camH + 4 - 26 : 0
+  // Without a camera the same shutter can cover the hologram. Keep the collapsed
+  // strip at y=188 and preserve the full 268px for the enlarged code view.
+  const codeY = showCam.value ? 26 : 0
+  const codeH = showCam.value || printing.value ? 268 - codeY : 0
+  const codeDrop = showCam.value ? camH + 4 - 26 : 188
   return { lw, picH, camH, holoH, codeY, codeH, codeDrop, rx: 216 + xa.value, rw: 316 + xr.value }
 })
 const codeStyle = computed(() => ({
@@ -356,7 +362,7 @@ const camOpenUntil = ref(0)
 // folded by hand (a swipe up on the code strip's top bar): stays folded until opened again
 const camHandFold = ref(false)
 const camFolded = computed(() => {
-  if (!showCam.value) return false
+  if (!showCam.value) return printing.value && camHandFold.value
   if (camHandFold.value) return true
   const now = camNow.value
   if (now < camOpenUntil.value) return false
@@ -395,6 +401,45 @@ const showCam = computed(() => {
   void device.value // re-read the link with each report
   return cam.enabled && connected.value && !!lanTarget()
 })
+useVoiceSurface({
+  name: 'home',
+  options: () => {
+    if (!connected.value) return ['settingsDevice', 'settingsNetwork', 'battery', 'voice', 'history', 'settings']
+    const lens = camBig.value ? 'cameraSmall' : lanTarget() ? 'camera' : 'settingsNetwork'
+    if (!printing.value) return [lens, 'thermalReport', 'filament', 'files', 'briefing', 'history']
+    return [lens, camFolded.value ? 'codeClose' : 'codeOpen',
+      'progress', 'remaining', 'briefing', 'history', 'temperature', 'bed', 'chamber', 'layer', 'eta', 'nightWatch']
+  },
+  handle(id) {
+    if (id === 'goBack' || id === 'dismiss') {
+      if (skipOpen.value) { skipOpen.value = false; return true }
+      if (camBig.value) { camBig.value = false; return true }
+      if (camHandFold.value) { camOpen(); return true }
+    }
+    if (id === 'cameraSmall') {
+      if (!showCam.value) return false
+      camBig.value = false
+      camOpen()
+      return true
+    }
+    if (id === 'codeOpen' || id === 'codeClose') {
+      if (skipOpen.value || !printing.value) return false
+      camBig.value = false
+      if (id === 'codeClose') camOpen()
+      else camHandFold.value = true
+      return true
+    }
+  },
+})
+// Keep the full list until the opening shutter has moved those rows out of sight.
+const openingCam = ref(false)
+watch(camFolded, (folded, wasFolded, cleanup) => {
+  if (folded || !wasFolded) return
+  openingCam.value = true
+  const id = window.setTimeout(() => { openingCam.value = false }, 420)
+  cleanup(() => { window.clearTimeout(id); openingCam.value = false })
+})
+watch(printing, on => { if (!on) camHandFold.value = false })
 const route = useRoute()
 watch(() => route.fullPath, () => {
   if (route.path === '/home') camBig.value = route.query.v === 'camera' && showCam.value

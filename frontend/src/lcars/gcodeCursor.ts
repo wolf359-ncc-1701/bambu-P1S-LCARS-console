@@ -81,6 +81,7 @@ export class GcodeCursor {
     if (Number.isFinite(line) && line > 0 && line < ix.lines) {
       if (this.mode !== 'line') this.lastLine = -1
       this.mode = 'line'
+      this.layer = layer
       if (line === this.lastLine) return
       const dt = (now - this.lastAt) / 1000
       if (this.lastLine > 0 && line > this.lastLine && dt >= 0.25 && dt <= 10) {
@@ -96,12 +97,12 @@ export class GcodeCursor {
       this.lastAt = now
       return
     }
-    // a job that reports line numbers keeps to them: a report without one is skipped
-    if (this.mode === 'line') return
+    // Tolerate a dropped report, but don't keep displaying a stale line on a new layer.
+    if (this.mode === 'line' && (!layer || layer === this.layer)) return
     // no line numbers: walk the current layer at the pace layers take
     const span = layerSpan(ix, layer)
     if (!span) {
-      this.mode = ''
+      this.reset()
       return
     }
     this.mode = 'layer'

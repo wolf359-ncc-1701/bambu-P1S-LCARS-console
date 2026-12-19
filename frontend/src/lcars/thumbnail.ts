@@ -111,6 +111,10 @@ export const download3mf = async (ftp: FTPSClient, subtask?: string, gcodeFile?:
 export const archiveKey = (p: DevicePrint) => JSON.stringify([
   client.connectOptions?.serial, p.task_id, p.subtask_id, p.subtask_name, p.gcode_file,
 ])
+// The downloader and both G-code strips must agree even when a plate name is reused.
+export const activeArchiveKey = (p: DevicePrint | undefined, active: boolean) =>
+  active && p && (p.task_id || p.subtask_name || p.gcode_file) ? archiveKey(p) : ''
+
 const pendingArchives = new Map<string, Promise<Uint8Array>>()
 export const jobArchive = (key: string, subtask?: string, gcodeFile?: string) => {
   const pending = pendingArchives.get(key)
@@ -129,6 +133,8 @@ export const jobArchive = (key: string, subtask?: string, gcodeFile?: string) =>
   return task
 }
 
+// A missing LAN cover is shared by the home and standby views for this job only.
+let coverlessJob = ''
 export const useTaskThumbnail = () => {
   const { device } = usePrinterStore()
   const url = ref('')
@@ -139,6 +145,7 @@ export const useTaskThumbnail = () => {
   const load = async () => {
     const p = device.value
     if (!p || (!p.task_id && !p.subtask_name && !p.gcode_file)) {
+      coverlessJob = ''
       loadedFor = ''
       seq++
       url.value = ''
@@ -146,6 +153,7 @@ export const useTaskThumbnail = () => {
       return
     }
     const key = archiveKey(p)
+    if (key !== coverlessJob || p.gcode_state === 'PREPARE') coverlessJob = ''
     if (key === loadedFor) return
     // only a job on the bay has a pattern worth fetching
     if (!['PREPARE', 'RUNNING', 'PAUSE', 'FINISH', 'FAILED'].includes(p.gcode_state)) return
@@ -171,7 +179,20 @@ export const useTaskThumbnail = () => {
         const hits: any[] = Array.isArray(data?.hits) ? data.hits : []
         value = hits.find(h => h.deviceId === client.connectOptions?.serial)?.cover ?? ''
       } else {
+        if (key === coverlessJob) {
+          state.value = 'none'
+          return
+        }
         value = (await read3mf(await jobArchive(key, p.subtask_name, p.gcode_file))).thumbnail
+        // A valid running archive can have G-code but no cover. Don't fetch the entire
+        // file again on every pause/resume. PREPARE may still have an incomplete file.
+        if (!value && p.gcode_state !== 'PREPARE') {
+          if (mine === seq) {
+            coverlessJob = key
+            state.value = 'none'
+          }
+          return
+        }
       }
       if (!value) throw new Error('no cover')
       if (mine !== seq) return

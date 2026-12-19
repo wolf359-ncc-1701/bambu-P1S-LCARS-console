@@ -64,6 +64,15 @@ public final class VoiceEndpointTest {
     eq(null, t.agreement());
     t.hit("remaining", 2);
     eq("remaining", t.agreement());
+    eq(false, t.endOfSpeech(true, false, "帮我看看过去六个小时的仓温"));
+    feed(t, 180, 0);
+    eq(true, t.endOfSpeech(true, false, "第二个"));
+    eq(false, t.endOfSpeech(true, false, "打开文件然后"));
+    eq(false, t.endOfSpeech(true, false, "帮我看看过去六个小时的仓温"));
+    eq(false, t.endOfSpeech(true, false, "SHOW ME THE TEMPERATURE AND"));
+    eq(true, t.endOfSpeech(true, true, "SHOW ME THE TEMPERATURE AND"));
+    feed(t, 240, 0);
+    eq(true, t.endOfSpeech(true, false, "帮我看看过去六个小时的仓温"));
     eq(null, t.vote()); // ordinary action is a hint, not an authorization
     t.hit("veto", 2);
     eq(null, t.agreement());

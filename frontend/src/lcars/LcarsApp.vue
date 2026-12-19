@@ -39,8 +39,10 @@
       <g v-amb="[4.7, 13]">
         <rect v-for="i in 5" :key="`tp${i}`" data-amb :x="460 + i * 22" y="50" width="10" height="4" class="pip-o" />
       </g>
-      <g v-amb="[11, 29]">
-        <rect v-for="i in 4" :key="`lp${i}`" data-amb :x="340 + i * 30" y="64" width="14" height="4" class="pip-g" />
+      <!-- Five fixed stations, in stem order. Only a resolved section lights its cell. -->
+      <g>
+        <rect v-for="(item, i) in NAV" :key="item.key" :x="340 + i * 32" y="64" width="26" height="4"
+          class="station" :class="{ current: activeKey === item.key }" />
       </g>
       <!-- telemetry heartbeat: flashes when a status packet arrives (at most every 2 s) -->
       <rect ref="beat" x="596" y="50" width="12" height="4" class="beat" />
@@ -75,8 +77,8 @@
     <button v-if="showRelink" type="button" class="pill relink" @click="relink">
       <span class="pill-t">{{ t('x.relink') }}</span>
     </button>
-    <div v-show="!showRelink" ref="titleEl" class="title">
-      <div class="title-main">{{ t(`x.sec_${section.key}`) }}</div>
+    <div v-show="!showRelink" class="title">
+      <div :key="section.key" class="title-main">{{ t(`x.sec_${section.key}`) }}</div>
       <div class="title-sub"><template v-if="!same(t(`x.fn_${section.key}`), t(`x.sec_${section.key}`))">{{ t(`x.fn_${section.key}`) }} </template><span class="title-code">{{ lang !== 'en' ? section.code.replace(/^[A-Z]+ /, '') : section.code }}</span></div>
     </div>
 
@@ -86,7 +88,7 @@
         v-for="(item, i) in NAV"
         :key="item.key"
         class="nav-b"
-        :class="{ strobe: pendingKey === item.key }"
+        :aria-current="activeKey === item.key ? 'location' : undefined"
         :style="{ top: `${95 + i * 41}px` }"
         :label="t(`x.nav_${item.key === 'setting' ? 'settings' : item.key}`)"
         :code="item.code"
@@ -108,6 +110,10 @@
     <LDemo v-if="demo.on" />
     <LChamberHistory v-if="ui.chamberHistory && !redAlert" />
     <LVoiceBrief v-if="ui.voiceBrief && !blocked && !ui.chamberHistory" :mode="ui.voiceBrief" @close="ui.voiceBrief = null" />
+    <LVoiceOptions v-if="numbers.visible && !blocked" />
+    <div v-if="computer.following && !blocked" class="follow-rail" role="status">
+      <i></i><span>{{ t('x.v_continue') }}</span><b></b>
+    </div>
     <Transition v-if="!blocked" name="vox">
       <LVoiceWindow v-if="voiceWindow.phase !== 'hidden'" :frame="{ ...voiceWindow }" />
     </Transition>
@@ -126,7 +132,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { autoLink, client, connectPrinter, getPrinterConnectionMode, lanTarget } from '../printer'
 import { bindPrinterClient, unbindPrinterClient } from '../stores/printer'
 import { getCurrentDevice } from '../utils/device'
-import { flick, hitFrom, pulse } from './ambient'
+import { hitFrom, pulse } from './ambient'
 import { elbow } from './geom'
 import { loadHms } from './hms'
 import { stage, useStageFit } from './stage'
@@ -138,7 +144,7 @@ import { chamber, chamberPrintReport, onChamberAfterPrint, startChamber } from '
 import { chargePref, initKiosk, kiosk, setLight, wake, wakeScreen, type Light } from './kiosk'
 import { AFTER_JOB_MS, STANDBY_AFTER_MS, enterStandby, exitStandby, standby } from './standby'
 import { tlDownload, resetTransfers, mediaSource } from './timelapse/downloads'
-import { archiveKey, ftpQueue } from './thumbnail'
+import { activeArchiveKey, archiveKey, ftpQueue } from './thumbnail'
 import { initUpdates } from './update'
 import { alertStart, alertStop, initSound, play, quiet, voice } from './sfx'
 import { GcodeState } from '@bambulab-p1screen/printer-api'
@@ -147,6 +153,7 @@ import LBtn from './components/LBtn.vue'
 import LLights from './components/LLights.vue'
 import LChamberHistory from './components/LChamberHistory.vue'
 import LVoiceWindow from './components/LVoiceWindow.vue'
+import LVoiceOptions from './components/LVoiceOptions.vue'
 import LVoiceBrief from './components/LVoiceBrief.vue'
 import LKeypad from './components/LKeypad.vue'
 import LConfirm from './components/LConfirm.vue'
@@ -157,7 +164,8 @@ import LDemo from './components/LDemo.vue'
 import LAlign from './components/LAlign.vue'
 import { demo } from './demo'
 import { align } from './align'
-import { computer, connectVoice, phrase, voiceWindow } from './voice/bridge'
+import { cancelVoice, computer, connectVoice, phrase, reportVoiceScene, voiceWindow } from './voice/bridge'
+import { currentSurface, hideNumbers, numbers } from './voice/context'
 import { voiceAction } from './voice/actions'
 
 const { t, locale } = useI18n()
@@ -271,11 +279,7 @@ const linkTrouble = () => {
 }
 /* The job's file is read once per job (LAN only): G-code lines for the standby screen and the
    plate's objects for skipping. */
-const jobKey = computed(() => {
-  const p = device.value
-  if (!p || !active.value || (!p.task_id && !p.subtask_name && !p.gcode_file)) return ''
-  return archiveKey(p)
-})
+const jobKey = computed(() => activeArchiveKey(device.value, active.value))
 // also asked again when the LAN becomes usable mid-job (auto link back on the LAN, LAN media on)
 const gcodeWant = computed(() => (jobKey.value ? `${jobKey.value}#${lanTarget() ? 'lan' : ''}` : ''))
 watch(gcodeWant, (w) => {
@@ -315,19 +319,6 @@ watch(clock, () => {
   if (s === relinkSerial) return
   relinkSerial = s
   if (!connected.value) downSince.value = Date.now()
-})
-
-/* ---- title swaps with a glitch blink ---- */
-const titleEl = ref<HTMLElement | null>(null)
-watch(() => section.value.key, () => flick(titleEl.value, 2))
-
-/* ---- cut, restyle, stagger: the incoming tab strobes while its page arrives ---- */
-const pendingKey = ref('')
-let pendingTimer = 0
-watch(activeKey, (k) => {
-  pendingKey.value = k
-  window.clearTimeout(pendingTimer)
-  pendingTimer = window.setTimeout(() => { pendingKey.value = '' }, 1160)
 })
 
 /* ---- frame: heartbeat on telemetry, a sweep when the condition changes ---- */
@@ -385,6 +376,9 @@ const touched = (e?: Event) => {
 // every press flashes the control under the finger at once, then counts as a touch
 const down = (e: PointerEvent) => {
   if (standby.on) return // the overlay handles waking and consumes both taps
+  if (e.target instanceof Element && !e.target.closest('.options')) hideNumbers()
+  if (['checking', 'confirming'].includes(computer.state) || computer.following ||
+      (computer.state === 'working' && voiceWindow.steps > 1)) cancelVoice()
   hitFrom(e.target)
   touched(e)
 }
@@ -397,7 +391,8 @@ const toggleAuto = () => {
 const BOOT_AT = Date.now()
 const REFRESH_AFTER_MS = 12 * 3600 * 1000
 const mayReload = () => !active.value && !demo.on && !align.editing && ui.hold === 0 &&
-  !ui.keypad.show && !ui.confirm.show && !ui.chamberHistory && !ui.voiceBrief && voiceWindow.phase === 'hidden' && condition.value !== 'red' &&
+  !ui.keypad.show && !ui.confirm.show && !ui.chamberHistory && !ui.voiceBrief && !numbers.visible &&
+  !computer.following && voiceWindow.phase === 'hidden' && condition.value !== 'red' &&
   !chamber.hold.on && !chamber.afterPrint && !chamber.timer && !tlDownload.name &&
   !tlDownload.queue.length && !ftpQueue.value && route.path === '/home'
 const autoTick = () => {
@@ -405,7 +400,7 @@ const autoTick = () => {
   if (document.hidden) return
   // aligning the display: nothing may take the screen away, and it counts as use
   // (its controls are outside the stage, so their touches do not reach touched())
-  if (align.editing || ui.hold > 0 || ui.voiceBrief || voiceWindow.phase !== 'hidden') {
+  if (align.editing || ui.hold > 0 || ui.voiceBrief || numbers.visible || computer.following || voiceWindow.phase !== 'hidden') {
     lastInput = Date.now()
     return
   }
@@ -433,6 +428,20 @@ const autoTick = () => {
 const booting = ref(true)
 const blocked = computed(() => booting.value || align.editing || standby.on || redAlert.value ||
   ui.keypad.show || ui.confirm.show)
+const voiceScene = computed(() => {
+  if (blocked.value || demo.on || client.isDemo || condition.value === 'red' || route.path.startsWith('/setting/device')) return 'blocked'
+  if (numbers.visible) return 'guide'
+  if (ui.voiceBrief) return 'brief'
+  if (ui.chamberHistory) return 'history'
+  if (route.path === '/control' && route.query.m === 'chamber') return 'chamber'
+  const name = currentSurface.value?.name
+  return name === 'player' ? 'timelapse' : name ?? 'console'
+})
+watch(voiceScene, scene => {
+  reportVoiceScene(scene)
+  if (scene === 'blocked') hideNumbers()
+}, { flush: 'post' })
+watch(() => [route.fullPath, ui.chamberHistory, ui.voiceBrief, computer.enabled], () => hideNumbers())
 watch(blocked, on => { if (on) ui.voiceBrief = null })
 watch(alertState, state => { if (state) ui.voiceBrief = null })
 let briefTimer: number | undefined
@@ -514,8 +523,7 @@ watch(condition, (c, prev) => {
 })
 // every report: the bay heater's "stop when this print ends" waits for the filament unload
 watch([device, connected], ([p, online]) => {
-  const index = gcodeIndex()
-  const z = p && index && index.key === archiveKey(p) ? index.layerZ?.get(p.layer_num) : undefined
+  const z = p && gcodeIndex(archiveKey(p))?.layerZ.get(p.layer_num)
   chamberPrintReport(online ? p : undefined, z)
 }, { immediate: true })
 watch(() => device.value?.gcode_state, (s, prev) => {
@@ -583,6 +591,7 @@ onMounted(() => {
       } else if (result !== 'ok') notice(t('x.v_' + result), result === 'failed' ? 'o' : 'c')
     },
   })
+  reportVoiceScene(voiceScene.value)
   initUpdates(() => Date.now() - lastInput > 600000 && mayReload())
   tickClock()
   clockTimer = window.setInterval(() => { if (!document.hidden) tickClock() }, 1000)
@@ -590,8 +599,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disconnectVoice()
+  hideNumbers()
   window.clearTimeout(briefTimer)
-  window.clearTimeout(pendingTimer)
   alertStop(false)
   unbindPrinterClient()
   window.clearInterval(clockTimer)
@@ -606,7 +615,9 @@ onBeforeUnmount(() => {
 .fc { fill: var(--fc); }
 .pip-c { fill: var(--c3); }
 .pip-o { fill: #000; opacity: .5; }
-.pip-g { fill: #000; opacity: .4; }
+.station { fill: #000; opacity: .62; }
+.station.current { fill: var(--ft); opacity: 1; animation: stationIn .23s step-end; }
+@keyframes stationIn { 0% { fill: #fff } 45% { fill: var(--o6) } }
 .beat { fill: #000; opacity: .25; }
 .beat.beat-on { animation: beat .4s step-end 1; }
 @keyframes beat { 0% { fill: var(--c5); opacity: 1 } 50% { opacity: .6 } 100% { opacity: .25 } }
@@ -646,7 +657,7 @@ onBeforeUnmount(() => {
 .relink { right: 6px; top: 7px; height: 26px; padding: 0 16px; border-radius: 13px; font-size: 15px; line-height: 26px; background: var(--o4); animation: relinkIn .3s steps(4) both, aPill 3s steps(1) .3s infinite; }
 @keyframes relinkIn { from { transform: translateX(60px); opacity: 0 } to { transform: none; opacity: 1 } }
 .cond { left: 104px; min-width: 124px; max-width: 130px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.cond-none { background: var(--g3); }
+.cond-none { background: var(--g3); color: var(--g6); --press-face: rgba(0, 0, 0, .52); }
 .cond-green { background: var(--c3); }
 .cond-yellow { background: var(--y4); }
 .cond-red { background: #FF3B24; animation: aPill 2s steps(1) infinite; }
@@ -671,6 +682,15 @@ onBeforeUnmount(() => {
 .voice-tag { position: absolute; left: 407px; top: 7px; display: flex; align-items: center; height: 18px; color: var(--c4); font-size: 11px; letter-spacing: .04em; }
 .voice-tag i { width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; background: currentColor; }
 .voice-tag.listening { color: var(--y4); }
+.follow-rail {
+  position: absolute; right: 0; top: 50px; z-index: 9; width: 143px; height: 21px;
+  pointer-events: none; background: #020814; color: var(--c5); border-radius: 11px 0 0 11px;
+  display: flex; align-items: center; font-size: 11px; letter-spacing: .04em;
+}
+.follow-rail i { width: 7px; height: 7px; margin: 0 7px; border-radius: 50%; background: var(--c4); }
+.follow-rail b { flex: 1; margin-left: 7px; height: 5px; background: var(--c4); transform-origin: right; animation: reply-limit 6s linear both; }
+@keyframes reply-limit { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .follow-rail b { animation: none; } }
 .notice {
   position: absolute;
   left: 104px;
@@ -687,11 +707,15 @@ onBeforeUnmount(() => {
 .nt-r { color: #FF5A3C; }
 
 .title { position: absolute; right: 6px; top: 1px; text-align: right; }
-.title-main { font-size: 26px; line-height: 29px; font-weight: 300; color: var(--ft); letter-spacing: .02em; }
+.title-main { font-size: 26px; line-height: 29px; font-weight: 300; color: var(--ft); letter-spacing: .02em; animation: titleIn .19s steps(3, end); }
+@keyframes titleIn { from { opacity: .78; transform: translateX(6px); } }
 .title-sub { font-size: 12px; line-height: 14px; color: var(--g5); }
-.title-code { margin-left: 4px; color: var(--fb); font-weight: 600; }
+.title-code { margin-left: 4px; color: var(--ft); font-weight: 600; }
 
 .nav-b { position: absolute; left: 4px; width: 92px; height: 38px; font-size: 14px; }
+.nav-b.t-on::after { border-left-width: 4px; }
+.nav-b :deep(.lb-s) { opacity: 1; }
+.nav-b.t-on :deep(.lb-s) { background: var(--ft); color: #000; padding: 1px 4px; }
 .lcars:lang(zh) .nav-b { font-size: 15px; }
 
 .content {

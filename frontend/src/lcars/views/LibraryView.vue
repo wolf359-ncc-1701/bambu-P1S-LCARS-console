@@ -12,10 +12,10 @@
       <LBtn v-else class="rf" slop="0 2 1 2" :label="t('x.reindex')" tone="g2" shape="pp" :disabled="!lan || (tab === 'tl' && !!shelf?.busy())" @press="tab === 'files' ? refresh() : shelf?.refresh()" />
     </div>
 
-    <LTimelapseShelf v-if="tab === 'tl'" ref="shelf" :lan="lan" :printing="busy" @count="tlCount = $event" />
+    <LTimelapseShelf v-if="tab === 'tl'" ref="shelf" :lan="lan" :printing="busy" @count="tlCount = $event" @files="setTab('files')" />
 
     <template v-else>
-    <div class="list lscroll stg" data-o="2">
+    <div ref="list" class="list lscroll stg" data-o="2">
       <div v-if="!lan" class="msg">{{ t('x.lib_offline') }}</div>
       <div v-else-if="state === 'loading'" class="msg">{{ t(ftpQueue > 1 ? 'x.ftp_wait' : 'x.accessing') }}<span class="blink">_</span></div>
       <div v-else-if="state === 'error'" class="msg c-r">{{ error }}</div>
@@ -86,6 +86,7 @@
 </template>
 
 <script setup lang="ts">
+import { browseRows, useVoiceSurface } from '../voice/context'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -124,6 +125,23 @@ const setTab = (v: 'files' | 'tl') => {
   if (v === 'files' && lan.value && state.value !== 'ok' && state.value !== 'loading') refresh()
 }
 const shelf = ref<InstanceType<typeof LTimelapseShelf> | null>(null)
+const list = ref<HTMLElement | null>(null)
+useVoiceSurface({
+  name: 'files',
+  loading: () => state.value === 'loading',
+  options: () => files.value.length ? ['timelapses', 'first', 'last', 'refreshView', 'goBack', 'home']
+    : lan.value ? ['timelapses', 'refreshView', 'home'] : ['timelapses', 'settingsNetwork', 'home'],
+  handle(id, value) {
+    if (id === 'files' || id === 'timelapses') { setTab(id === 'timelapses' ? 'tl' : 'files'); return true }
+    if (id === 'refreshView') {
+      if (!lan.value || state.value === 'loading') return false
+      void refresh()
+      return true
+    }
+    return browseRows(id, value, files.value, files.value.findIndex(f => f.path === sel.value?.path),
+      f => { void select(f) }, list.value)
+  },
+})
 const tlCount = ref(0)
 
 const files = ref<Rec[]>([])

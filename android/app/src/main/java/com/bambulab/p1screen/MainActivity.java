@@ -493,6 +493,41 @@ public final class MainActivity extends Activity {
     }
 
     @JavascriptInterface
+    public void setWakeSensitivity(int percent) {
+      mainHandler.post(() -> voiceControls.setWakeSensitivity(percent));
+    }
+
+    @JavascriptInterface
+    public void setContinuousVoice(boolean on) {
+      mainHandler.post(() -> voiceControls.setContinuous(on));
+    }
+
+    @JavascriptInterface
+    public void saveVoiceModel(boolean on, String url, String model, String keyAction) {
+      mainHandler.post(() -> voiceControls.saveModel(on, url, model, keyAction));
+    }
+
+    @JavascriptInterface
+    public void testVoiceModel() {
+      mainHandler.post(() -> voiceControls.testModel());
+    }
+
+    @JavascriptInterface
+    public void voiceScene(String scene) {
+      mainHandler.post(() -> voiceControls.scene(scene));
+    }
+
+    @JavascriptInterface
+    public void voiceReviewDisplayed(int reviewId) {
+      mainHandler.post(() -> voiceControls.reviewDisplayed(reviewId));
+    }
+
+    @JavascriptInterface
+    public void cancelVoiceTurn() {
+      mainHandler.post(() -> voiceControls.cancelTurn());
+    }
+
+    @JavascriptInterface
     public boolean claimVoice(int ticket, String action) {
       return voiceControls.claim(ticket, action);
     }

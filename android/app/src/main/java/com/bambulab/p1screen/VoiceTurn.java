@@ -1,8 +1,8 @@
 package com.bambulab.p1screen;
 
 /**
- * 16 kHz mono, twenty milliseconds per frame. One wake authorizes at most one
- * command. Keep only the tail of "Computer" and the beginning of a joined request.
+ * 16 kHz mono, twenty milliseconds per frame. One finalized utterance per window.
+ * Keep only the tail of "Computer" and the beginning of a joined request.
  */
 final class VoiceTurn {
   static final int RATE = 16000;
@@ -158,11 +158,35 @@ final class VoiceTurn {
   // The first half second can contain the wake chime. A short spoken response
   // immediately after the wake is still accepted if it produces a real decode.
   boolean endOfSpeech(boolean text, boolean choosing) {
+    return endOfSpeech(text, choosing, "");
+  }
+
+  boolean endOfSpeech(boolean text, boolean choosing, String partial) {
     boolean heard = text || heardSpeech();
     if (ms >= MAX_MS) return true;
     if (ms >= WAIT_MS && ms - lastLoud > 650) return true;
     if (!heard || ms < (choosing ? 480 : 760)) return false;
-    return quiet >= (text ? 380 : 620);
+    if (!text) return quiet >= 620;
+    if (quiet < 380) return false;
+    if (choosing || quiet >= 620) return true;
+    // A longer thought often contains a comma-sized pause before a qualifier.
+    // Preserve the short endpoint for "number two" and ordinary one-shot controls.
+    return !mayContinue(partial);
+  }
+
+  private static boolean mayContinue(String s) {
+    int syllables = 0, words = 0;
+    boolean inWord = false;
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c >= '一' && c <= '鿿') syllables++;
+      boolean latin = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z';
+      if (latin && !inWord) words++;
+      inWord = latin;
+      if (syllables >= 8 || words >= 5) return true;
+    }
+    return s.endsWith("然后") || s.endsWith("接着") || s.endsWith("顺便") || s.endsWith("再")
+        || s.endsWith(" THEN") || s.endsWith(" AND") || s.endsWith(" then") || s.endsWith(" and");
   }
 
   boolean late() { return ms >= MAX_MS && quiet < 240; }

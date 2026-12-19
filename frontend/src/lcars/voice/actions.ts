@@ -1,4 +1,4 @@
-import { watch } from 'vue'
+import { nextTick, watch } from 'vue'
 import type { Router } from 'vue-router'
 import { GcodeState, LightType } from '@bambulab-p1screen/printer-api'
 import { i18n } from '../../i18n'
@@ -13,8 +13,9 @@ import { brightPref, kiosk, readBattery, setBright } from '../kiosk'
 import { enterStandby, standby } from '../standby'
 import { closeChamberHistory, openChamberHistory, ui, type ChamberHistoryRange } from '../ui'
 import type { usePlant } from '../systems'
-import type { ActionResult, Command } from './bridge'
+import { phrase, type ActionResult, type Command } from './bridge'
 import { briefData, type BriefMode } from './brief'
+import { currentSurface, hideNumbers, numberedOptions, numbers, onScreen, showNumbers, turnNumbers } from './context'
 
 type PlantState = ReturnType<typeof usePlant>
 type Plant = Pick<PlantState, 'device' | 'connected' | 'active' | 'condition'> & Partial<Pick<PlantState, 'printing'>>
@@ -33,7 +34,14 @@ const ranges: Partial<Record<Command, ChamberHistoryRange>> = {
 const leaves = new Set<Command>(['phoneSettings', 'wifiSettings', 'bluetoothSettings', 'volumeSettings',
   'displaySettings', 'batterySettings', 'clockApp', 'calculator', 'phoneCamera'])
 const phone = new Set<Command>(['mediaPlay', 'mediaPause', 'mediaNext', 'mediaPrevious',
-  'replyOn', 'replyOff', 'cuesOn', 'cuesOff'])
+  'replyOn', 'replyOff', 'cuesOn', 'cuesOff', 'followOn', 'followOff', 'wakeUp', 'wakeDown', 'wakeDefault'])
+const subpages: Partial<Record<Command, string>> = {
+  settingsDevice: 'vessel', settingsNetwork: 'comms', settingsChamber: 'chamber', settingsSoftware: 'soft',
+  settingsDiagnostics: 'diag', settingsDisplay: 'display', settingsStandby: 'standby', settingsModes: 'modes',
+  voiceGuide: 'commands', modelSettings: 'model',
+}
+const playerCommands = new Set<Command>(['recordPlay', 'recordPause', 'recordForward', 'recordBack', 'recordClose',
+  'previous', 'next', 'first', 'last', 'goBack', 'dismiss', 'showNumbers', 'hideNumbers', 'pick', 'pageUp', 'pageDown'])
 
 const dismiss = () => {
   if (!ui.chamberHistory && !ui.voiceBrief) return false
@@ -163,6 +171,7 @@ export const voiceAction = (router: Router, plant: Plant) => {
   const go = async (path: string, result: ActionResult = ok) => {
     if (router.currentRoute.value.fullPath !== path && await router.replace(path)) return no
     dismiss()
+    await nextTick()
     return result
   }
   const sensor = (path: string, reading?: number, unit = '°C') => {
@@ -172,20 +181,69 @@ export const voiceAction = (router: Router, plant: Plant) => {
   }
 
   return async function perform(id: Command, ticket: number, value?: number): Promise<ActionResult> {
+    if (typeof id !== 'string' || !Number.isSafeInteger(ticket) || ticket <= 0) return no
+    if (value !== undefined && !['brightnessLevel', 'volumeLevel', 'wakeLevel', 'pick'].includes(id)) return no
     // Stop listening is always possible, even over a dialog. Voice cannot accept a dialog.
     if (id === 'micOff') return ok
     const route = router.currentRoute.value
-    if (demo.on || client.isDemo || align.editing || ui.hold > 0 || ui.keypad.show || ui.confirm.show
+    const player = ui.hold === 1 && currentSurface.value?.name === 'player'
+    if (demo.on || client.isDemo || align.editing || (ui.hold > 0 && !player) || ui.keypad.show || ui.confirm.show
       || route.path.startsWith('/setting/device')) return no
-    if (typeof id !== 'string' || !Number.isSafeInteger(ticket) || ticket <= 0) return no
     const p = plant.connected.value ? plant.device.value : undefined
     const condition = p?.print_error ? 'red' : plant.condition.value
     if (condition === 'red' && id !== 'alerts' && id !== 'diagnose') return no
-    if (id === 'brightnessLevel' || id === 'volumeLevel') {
+    if (player && !playerCommands.has(id)) return no
+    if (id === 'showNumbers') return showNumbers(!!ui.voiceBrief) ? ok : no
+    if (id === 'hideNumbers') return hideNumbers() ? ok : no
+    if (numbers.visible) {
+      if (id === 'dismiss' || id === 'goBack') { hideNumbers(); return ok }
+      if (id === 'next' || id === 'previous' || id === 'pageUp' || id === 'pageDown') {
+        return turnNumbers(id === 'next' || id === 'pageDown' ? 1 : -1) ? ok : no
+      }
+      if (id === 'pick') {
+        if (!value || !Number.isInteger(value)) return no
+        const target = numberedOptions.value[value - 1]
+        if (!target) return failed(t('x.v_bad_number'))
+        hideNumbers()
+        const result = await perform(target, ticket)
+        return !result.accepted || result.detail ? result : { ...result, detail: phrase(target, i18n.global.locale.value) }
+      }
+      hideNumbers()
+    }
+    if (id === 'brightnessLevel' || id === 'volumeLevel' || id === 'wakeLevel') {
       if (value == null || !Number.isInteger(value) || value < 0 || value > 100) return no
+      if (id === 'wakeLevel') return ok
       return id === 'brightnessLevel' ? adjust.brightness(value / 100) : adjust.volume()
     }
-    if (value !== undefined) return no
+    if (id === 'pick') {
+      if (!Number.isInteger(value) || !value || value < 1 || value > 99 || ui.voiceBrief) return no
+      return onScreen(id, value) ?? failed(t('x.v_number_hint'))
+    }
+    if ((id === 'dismiss' || id === 'goBack') && dismiss()) return ok
+    if (!ui.voiceBrief) {
+      const local = onScreen(id)
+      if (local != null) return local
+    }
+    if (player) return no
+    if (id === 'pageUp') return back()
+    if (id === 'pageDown' || id === 'next' || id === 'previous') {
+      if (ui.chamberHistory || ui.voiceBrief) return no
+      const routes = ['/home', '/control', '/ams', '/files', '/setting']
+      const pos = routes.indexOf(route.path)
+      return pos >= 0 ? go(routes[(pos + (id === 'previous' ? -1 : 1) + routes.length) % routes.length]) : no
+    }
+    const sub = Object.prototype.hasOwnProperty.call(subpages, id) && subpages[id]
+    if (sub) return go(`/setting?v=${sub}&turn=${ticket}`)
+    if (id === 'files' || id === 'timelapses') {
+      const result = await go('/files')
+      if (!result.accepted) return result
+      return onScreen(id) ?? (id === 'files' ? ok : no)
+    }
+    if (id === 'codeOpen' || id === 'codeClose' || id === 'cameraSmall') {
+      if (id === 'cameraSmall' && route.path !== '/home') return no
+      const result = await go('/home')
+      return result.accepted ? onScreen(id) ?? no : result
+    }
 
     // Diagnosis may only open the alert log under red. It never acknowledges the alert.
     if (id === 'diagnose' && (condition === 'red' || condition === 'yellow' || p?.hms?.length)) {

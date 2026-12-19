@@ -24,6 +24,8 @@ final class VoiceTranscriber implements AutoCloseable {
   private final VoiceLanguage language = new VoiceLanguage();
   private OnlineStream stream;
   private String partial = "";
+  private boolean wakeOnly;
+  private String unresolved;
 
   VoiceTranscriber(AssetManager assets) throws IOException, JSONException {
     phrases(assets, "voice/commands.json");
@@ -82,10 +84,13 @@ final class VoiceTranscriber implements AutoCloseable {
     }
     if (!changed) return;
     String text = decoder.getResult(stream).getText().trim();
-    partial = text.equalsIgnoreCase("computer") || text.equals("电脑") ? "" : text;
+    wakeOnly = text.equalsIgnoreCase("computer") || text.equals("电脑");
+    partial = wakeOnly ? "" : text;
   }
 
   String text() { return partial; }
+  boolean wakeOnly() { return wakeOnly; }
+  String unresolved() { return unresolved; }
 
   String finish(String choice, VoiceTurn turn, String previous) {
     stream.acceptWaveform(PAD, VoiceTurn.RATE);
@@ -96,14 +101,23 @@ final class VoiceTranscriber implements AutoCloseable {
     if (choice != null && ("veto".equals(vote) || "uncertain".equals(vote))) return "cancel";
     if (choice != null) return language.choose(choice, partial);
     String action = language.resolve(partial, vote, previous);
-    return "unknown".equals(action) && vote == null
-        ? VoiceLanguage.clipped(partial, turn.agreement()) : action;
+    if (!"unknown".equals(action) || vote != null) return action;
+    String clipped = VoiceLanguage.clipped(partial, turn.agreement());
+    if (!"unknown".equals(clipped)) return clipped;
+    String plan = VoicePlan.compose(language, partial, previous);
+    if (plan != null) return plan;
+    // Only the final, non-vetoed text of an explicit wake is eligible for routing.
+    // The detector additionally excludes short answers and all continuation windows.
+    if (VoicePlan.shareable(partial)) unresolved = partial;
+    return "unknown";
   }
 
   void reset() {
     if (stream != null) stream.release();
     stream = null;
     partial = "";
+    wakeOnly = false;
+    unresolved = null;
   }
 
   @Override public void close() {

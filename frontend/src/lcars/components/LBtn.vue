@@ -23,7 +23,7 @@
 /* A block button. One language at a time: `label` is the main word, `sub` an optional
    smaller line in the same language. */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { hit } from '../ambient'
+import { clearHit, hit } from '../ambient'
 import { applyOptical, trackOptical } from '../optical'
 import { play, type CueName } from '../sfx'
 
@@ -74,7 +74,10 @@ onMounted(() => {
   optical()
   untrack = trackOptical(optical)
 })
-onBeforeUnmount(() => untrack?.())
+onBeforeUnmount(() => {
+  clearHit(el.value)
+  untrack?.()
+})
 watch(() => [props.label, props.sub, props.shape], () => nextTick(optical))
 
 // a press by finger already flashed on pointerdown (the shell does that for every control);

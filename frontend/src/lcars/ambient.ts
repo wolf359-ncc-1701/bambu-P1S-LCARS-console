@@ -1,7 +1,4 @@
-/* One shared 100 ms ambient clock.
-   Every decorative light is a tiny state machine on this clock, so a screen full of
-   blinking dots costs at most ten small style writes a second, never per-frame work.
-   Values are applied instantly (no transitions), like a real panel. */
+/* One shared 100 ms clock for decorative lights. Only write changed states. */
 import type { Directive } from 'vue'
 
 type Entry = {
@@ -14,27 +11,37 @@ type Entry = {
   prop: string
 }
 
-const REDUCED = typeof window !== 'undefined' && !!window.matchMedia
-  && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const reduced = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : undefined
+const paused = () => reduced?.matches || document.hidden
 
 const entries: Entry[] = []
 let timer = 0
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
 
+// Keep the registered lights across a pause, but let the WebView sleep.
+// addListener also works on the older WebViews without MediaQueryList events.
+const syncClock = () => {
+  if (entries.length && !paused()) {
+    if (!timer) timer = window.setInterval(tick, 100)
+  } else if (timer) {
+    window.clearInterval(timer)
+    timer = 0
+  }
+  if (!entries.length) {
+    document.removeEventListener('visibilitychange', syncClock)
+    reduced?.removeListener(syncClock)
+  }
+}
+
 const tick = () => {
-  if (document.hidden) return
   const now = Date.now()
   for (let k = 0; k < entries.length; k++) {
     const e = entries[k]
     if (!e.el.isConnected) {
       // removed without an unmount hook (e.g. a v-for shrank): drop it
       entries.splice(k--, 1)
-      if (!entries.length) {
-        window.clearInterval(timer)
-        timer = 0
-        return
-      }
+      if (!entries.length) syncClock()
       continue
     }
     if (now < e.next) continue
@@ -46,21 +53,24 @@ const tick = () => {
 }
 
 export const ambientAdd = (el: HTMLElement | SVGElement, states: string[], durs: number[], prop = 'opacity') => {
-  if (REDUCED || !el) return
+  if (!el) return
   ambientRemove(el)
   const e: Entry = { el, states, durs, prop, i: Math.floor(Math.random() * states.length), next: 0 }
   e.next = Date.now() + Math.random() * durs[e.i]
   entries.push(e)
-  if (!timer) timer = window.setInterval(tick, 100)
+  if (entries.length === 1) {
+    document.addEventListener('visibilitychange', syncClock)
+    reduced?.addListener(syncClock)
+    syncClock()
+  }
 }
 
 export const ambientRemove = (el: Element) => {
   for (let k = entries.length - 1; k >= 0; k--) {
-    if (entries[k].el === el) entries.splice(k, 1)
-  }
-  if (!entries.length && timer) {
-    window.clearInterval(timer)
-    timer = 0
+    if (entries[k].el !== el) continue
+    entries.splice(k, 1)
+    if (!entries.length) syncClock()
+    break
   }
 }
 
@@ -89,7 +99,7 @@ export const vAmb: Directive<HTMLElement | SVGElement, [number, number] | undefi
 /* Acknowledge a press: a short stepped dip, restarted on every call. */
 const flickTimers = new WeakMap<Element, number>()
 export const flick = (el: Element | null | undefined, kind: 1 | 2 = 1) => {
-  if (!el || REDUCED) return
+  if (!el || paused()) return
   const cls = `flk${kind}`
   window.clearTimeout(flickTimers.get(el))
   el.classList.remove('flk1', 'flk2')
@@ -112,13 +122,14 @@ const pulseTimers = new WeakMap<Element, Map<string, number>>()
 const queued = new Map<Element, [string, number]>()
 let pulseRaf = 0
 export const pulse = (el: Element | null | undefined, cls: string, ms: number) => {
-  if (!el || REDUCED) return
+  if (!el || paused()) return
   el.classList.remove(cls)
   queued.set(el, [cls, ms])
   if (pulseRaf) return
   pulseRaf = window.requestAnimationFrame(() => {
     pulseRaf = 0
     queued.forEach(([c, d], node) => {
+      if (!node.isConnected || paused()) return
       node.classList.add(c)
       let timers = pulseTimers.get(node)
       if (!timers) pulseTimers.set(node, timers = new Map())
@@ -143,19 +154,22 @@ export const vTick: Directive<HTMLElement | SVGElement, unknown> = {
 /* Press feedback, shown the moment a finger lands (pointerdown), not on release: an Android
    WebView often never paints :active for a quick tap. A bright block flashes over the control
    (on its ::before, so it never replaces the control's own entrance or strobe animation), holds
-   long enough to be seen on a 40 ms tap, and steps off. Two identical classes alternate so rapid
-   presses restart it without a forced reflow. Kept under reduced motion: it is feedback, not
-   decoration. */
-export const HIT_SELECTOR = '.lb:not([disabled]), .pill, .tg-cap, [data-hit]'
+   long enough to be seen on a 40 ms tap, and steps off. Alternate attribute values to
+   restart without layout and survive Vue patching the class on a state change. */
+export const HIT_SELECTOR = '.lb, .pill, .tg-cap, [data-hit]'
 const hitTimers = new WeakMap<Element, number>()
+export const clearHit = (el: Element | null) => {
+  if (!el || !hitTimers.has(el)) return
+  window.clearTimeout(hitTimers.get(el))
+  hitTimers.delete(el)
+  el.removeAttribute('data-contact')
+}
 export const hit = (el: Element | null | undefined) => {
-  if (!el) return
-  const next = el.classList.contains('hit-a') ? 'hit-b' : 'hit-a'
-  el.classList.remove('hit-a', 'hit-b')
-  el.classList.add(next)
+  if (!el || el.matches('[disabled], [aria-disabled="true"]')) return
+  el.setAttribute('data-contact', el.getAttribute('data-contact') === 'a' ? 'b' : 'a')
   // removed by time, not animationend (which a throttled page may never send)
   window.clearTimeout(hitTimers.get(el))
-  hitTimers.set(el, window.setTimeout(() => el.classList.remove('hit-a', 'hit-b'), 220))
+  hitTimers.set(el, window.setTimeout(() => clearHit(el), 180))
 }
 /* The shell calls this for every pointerdown: the control under the finger, if any, flashes. */
 export const hitFrom = (target: EventTarget | null) => {

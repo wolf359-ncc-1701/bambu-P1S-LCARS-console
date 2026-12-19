@@ -12,7 +12,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { hit } from '../ambient'
+import { clearHit, hit } from '../ambient'
 import { applyOptical, trackOptical } from '../optical'
 import { play } from '../sfx'
 
@@ -28,7 +28,10 @@ onMounted(() => {
   optical()
   untrack = trackOptical(optical)
 })
-onBeforeUnmount(() => untrack?.())
+onBeforeUnmount(() => {
+  clearHit(cap.value)
+  untrack?.()
+})
 watch(() => [props.on, locale.value], () => nextTick(optical))
 
 const press = (e: Event) => {
@@ -61,6 +64,20 @@ const press = (e: Event) => {
   text-align: center;
 }
 .tg-cap.on { background: var(--c3); color: #000; }
+.tg-cap::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 6px;
+  width: 3px;
+  height: 22px;
+  background: currentColor;
+  transform: scaleY(.25);
+  transition: transform .14s steps(3, end);
+}
+.tg-cap.on::after { transform: scaleY(1); }
+.tg[aria-disabled=true] { cursor: default; }
+.tg[aria-disabled=true] .tg-cap { background: var(--g1); color: var(--g5); }
 .compact .tg-bar { right: 54px; }
 .compact .tg-cap { width: 50px; }
 </style>

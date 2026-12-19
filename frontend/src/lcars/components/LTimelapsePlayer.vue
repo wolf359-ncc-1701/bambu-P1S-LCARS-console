@@ -57,6 +57,7 @@
 </template>
 
 <script setup lang="ts">
+import { useVoiceSurface } from '../voice/context'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { LocalReader, type LocalRec } from '../timelapse/store'
@@ -181,6 +182,23 @@ const step = (d: number) => {
   pause()
   show(want + d)
 }
+useVoiceSurface({
+  name: 'player',
+  options: () => [playing.value ? 'recordPause' : 'recordPlay', 'recordBack', 'recordForward', 'first', 'last', 'recordClose'],
+  handle(id) {
+    switch (id) {
+      case 'recordPlay': if (!playing.value) play(); return true
+      case 'recordPause': pause(); return true
+      case 'recordForward': case 'pageDown': seek(want + Math.round(fps.value * 10)); return true
+      case 'recordBack': case 'pageUp': seek(want - Math.round(fps.value * 10)); return true
+      case 'next': step(1); return true
+      case 'previous': step(-1); return true
+      case 'first': seek(0); return true
+      case 'last': seek(count.value - 1); return true
+      case 'recordClose': case 'goBack': case 'dismiss': emit('close'); return true
+    }
+  },
+})
 const nextSpeed = () => {
   speed.value = SPEEDS[(SPEEDS.indexOf(speed.value) + 1) % SPEEDS.length]
   // keep the place: restart the clock from the frame now wanted

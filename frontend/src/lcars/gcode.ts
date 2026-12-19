@@ -5,7 +5,7 @@
    big string. One pass, in short time slices so the page never stalls, builds:
      - a sparse line index: the byte offset of every STEP-th line;
      - the first line of each layer, from Bambu Studio's '; layer num/total_layer_count: n/'
-       comments or, failing those, its 'M73 L<n>' markers.
+       comments, 'M73 L<n>' markers, or the slicer's layer change comments.
    Reading the lines around position N then means seeking to the nearest indexed line and
    scanning at most STEP lines forward.
 
@@ -74,13 +74,20 @@ export const setDemoPlate = (objs: PlateObject[] | null) => {
   if (!objs) gcode.objects = []
 }
 
-export const gcodeIndex = () => index
+// Read the reactive status first. Index bytes deliberately live outside Vue.
+export const gcodeIndex = (key: string) =>
+  gcode.status === 'ready' && gcode.key === key && index?.key === key ? index : null
 
 const yieldFrame = () => new Promise<void>(r => window.setTimeout(r, 0))
 
 const ascii = (s: string) => Uint8Array.from(s, c => c.charCodeAt(0))
 const LAYER_NUM = ascii('; layer num/total_layer_count:')
 const M73L = ascii('M73 L')
+const CHANGE = ascii('CHANGE_LAYER')
+const LAYER_CHANGE = ascii('LAYER_CHANGE')
+const LAYER_ZERO = ascii('LAYER:')
+// Ignore corrupt counters before using them as array offsets on a phone.
+const MAX_LAYERS = 65535
 const at = (b: Uint8Array, pos: number, pat: Uint8Array) => {
   if (pos + pat.length > b.length) return false
   for (let i = 0; i < pat.length; i++) if (b[pos + i] !== pat[i]) return false
@@ -90,7 +97,7 @@ const intAt = (b: Uint8Array, pos: number) => {
   while (b[pos] === 32) pos++
   let n = 0, digits = 0
   while (b[pos] >= 48 && b[pos] <= 57 && digits < 7) { n = n * 10 + b[pos] - 48; pos++; digits++ }
-  return digits ? n : -1
+  return digits && n <= MAX_LAYERS ? n : -1
 }
 
 /* Builds the index; exported for tests. Yields between slices when `slice` is set. */
@@ -104,6 +111,8 @@ export const buildIndex = async (
   const sparse: number[] = [0]
   const fromComment: number[] = []
   const fromM73: number[] = []
+  const fromChange: number[] = []
+  const fromZero: number[] = []
   const layerZ = new Map<number, number>()
   const zValues: number[] = []
   const decoder = new TextDecoder()
@@ -117,9 +126,17 @@ export const buildIndex = async (
     if (c === 59 /* ; */ && at(bytes, pos, LAYER_NUM)) {
       const v = intAt(bytes, pos + LAYER_NUM.length)
       if (v >= 0 && fromComment[v] === undefined) fromComment[v] = line
-    } else if (c === 59 && (bytes[pos + 1] === 90 || (bytes[pos + 1] === 32 && bytes[pos + 2] === 90))) {
-      const match = /^; ?Z(?:_HEIGHT)?:\s*([\d.]+)/.exec(decoder.decode(bytes.subarray(pos, pos + 36)))
-      if (match) zValues.push(Number(match[1]))
+    } else if (c === 59) {
+      const start = pos + (bytes[pos + 1] === 32 ? 2 : 1)
+      if (bytes[start] === 90) {
+        const match = /^; ?Z(?:_HEIGHT)?:\s*([\d.]+)/.exec(decoder.decode(bytes.subarray(pos, pos + 36)))
+        if (match) zValues.push(Number(match[1]))
+      } else if (at(bytes, start, CHANGE) || at(bytes, start, LAYER_CHANGE)) {
+        if (fromChange.length < MAX_LAYERS) fromChange.push(line)
+      } else if (at(bytes, start, LAYER_ZERO)) {
+        const v = intAt(bytes, start + LAYER_ZERO.length)
+        if (v >= 0 && v < MAX_LAYERS && fromZero[v + 1] === undefined) fromZero[v + 1] = line
+      }
     } else if (c === 77 /* M */ && at(bytes, pos, M73L)) {
       const v = intAt(bytes, pos + M73L.length)
       if (v >= 0 && fromM73[v] === undefined) fromM73[v] = line
@@ -136,11 +153,20 @@ export const buildIndex = async (
       t0 = performance.now()
     }
   }
-  const src = fromComment.length > 1 ? fromComment : fromM73
-  const layerLine = new Int32Array(Math.max(1, src.length)).fill(-1)
-  src.forEach((l, i) => { if (l !== undefined) layerLine[i] = l })
-  // Only use a complete, strictly increasing layer table. Never infer from travel moves.
-  if (zValues.length === layerLine.length - 1 && zValues.every((z, i) => z > (zValues[i - 1] ?? 0) && z <= 256)) {
+  // Prefer explicit Bambu markers. A single comment must not shadow the rest of an M73 table.
+  const named = Math.max(fromComment.length, fromM73.length)
+  const layerLine = new Int32Array(named > 1 ? named : Math.max(fromZero.length, fromChange.length + 1)).fill(-1)
+  let previous = -1
+  for (let i = 1; i < layerLine.length; i++) {
+    const l = named > 1 ? fromComment[i] ?? fromM73[i] : fromZero[i] ?? fromChange[i - 1]
+    if (l !== undefined && l > previous) layerLine[i] = previous = l
+  }
+  // Counted/zero-based comments are for display only. The heater still requires a
+  // complete, explicitly numbered Z table; never infer a bed position from travel moves.
+  const zSource = fromComment.length > 1 ? fromComment : fromM73
+  if (named > 1 && zSource.length === named && zValues.length === named - 1 &&
+    zValues.every((_, i) => zSource[i + 1] !== undefined && zSource[i + 1] === layerLine[i + 1]) &&
+    zValues.every((z, i) => z > (zValues[i - 1] ?? 0) && z <= 256)) {
     zValues.forEach((z, i) => layerZ.set(i + 1, z))
   }
   return { key, bytes, lines: line, sparse: Uint32Array.from(sparse), layerLine, layerZ }
@@ -213,13 +239,14 @@ export const ensureGcode = async (key: string, subtask?: string, gcodeFile?: str
     // (Metadata/plate_2.gcode), else the first plate the slice info lists
     let plate = gcodeFile ? /(?:^|\/)plate_(\d+)\.gcode$/i.exec(gcodeFile)?.[1] ?? '' : ''
     if (!plate) {
-      plate = '1'
       const meta = unzipSync(zip, { filter: f => f.name === 'Metadata/slice_info.config' })['Metadata/slice_info.config']
       if (meta) {
-        const m = /<metadata key="index" value="(\d+)"/.exec(new TextDecoder().decode(meta))
+        const m = /<metadata\s+key="index"\s+value="(\d+)"/.exec(new TextDecoder().decode(meta))
         if (m) plate = m[1]
       }
     }
+    const knownPlate = !!plate
+    if (!plate) plate = '1'
     const pj = unzipSync(zip, { filter: f => f.name === `Metadata/plate_${plate}.json` })[`Metadata/plate_${plate}.json`]
     if (pj) gcode.objects = parsePlateObjects(new TextDecoder().decode(pj))
     // only the plate being printed; any plate's G-code when the index is unknown
@@ -238,7 +265,7 @@ export const ensureGcode = async (key: string, subtask?: string, gcodeFile?: str
     }
     // the printed plate being too large is reported, not replaced by another plate
     const bytes = pick(n => n === `Metadata/plate_${plate}.gcode`)
-      ?? (tooLarge ? undefined : pick(n => /^Metadata\/plate_\d+\.gcode$/.test(n)))
+      ?? (knownPlate || tooLarge ? undefined : pick(n => /^Metadata\/plate_\d+\.gcode$/.test(n)))
     if (!bytes) throw new Error(tooLarge ? 'large' : 'no gcode')
     if (mine !== loadSeq) return
     gcode.status = 'indexing'

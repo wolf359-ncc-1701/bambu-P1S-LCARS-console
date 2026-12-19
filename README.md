@@ -1,6 +1,6 @@
 # Bambu P1S LCARS Console
 
-[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.5](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.5) · [MIT](./LICENSE)
+[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.51](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.51) · [MIT](./LICENSE)
 
 An always-on landscape console for the Bambu Lab P1S, based on [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen). The five sections cover job status and camera, engineering, AMS, print files and timelapses, and settings. Select the condition indicator for the alert log.
 
@@ -14,11 +14,13 @@ An always-on landscape console for the Bambu Lab P1S, based on [bambulab-p1scree
 
 In the voice panel under interface settings, enable the microphone and grant recording permission. Say **Computer**, wait for the two notes, then ask **How long until the print is done?** You can also wake the console with **电脑**. The right-hand panel shows the live transcript and the result. Recognition runs on the device. The microphone is off by default.
 
-The [voice guide](docs/kiosk.zh.md) includes English and Chinese examples. Installing the web bundle alone cannot add speech recognition to an older Android app.
+Say **Computer, show numbers**, then **number two**. The list changes with the page. Try **open files, then choose number two** or **enable follow-up** for up to four short local replies. File selection only opens a preview.
+
+For less structured requests, the optional **Model** tab accepts a Chat Completions URL, a model ID and an API key entered in Android. It is off by default. Eligible unmatched text and the screen category can go to your chosen service. Review the proposed actions and say **confirm execution** or **cancel**. See the [voice contract](docs/voice-api.md) and [voice guide](docs/kiosk.zh.md). The new capabilities require an updated Android app.
 
 ## Install
 
-Choose a [release asset](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest). **V1.3.5 follows V1.3.12** and uses Android version code 10313. Older versions may need a manual download. Read the [upgrade notes](docs/V1.3.5.md) and check the fan model against your hardware before enabling HOLD.
+Choose a [release asset](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest). **V1.3.51 follows V1.3.5** and uses Android version code 10314. Older versions may need a manual download. Read the [upgrade notes](docs/V1.3.51.md) and check the fan model against your hardware before enabling HOLD.
 
 - **Android** APKs ending in -preview use an independent package ID and a temporary debug signature. Use the same ID and signing key as your installed APK for an in-place update.
 - **Web** Extract lcars-server.zip. Use Node.js 22 or newer and run `node server.cjs` in the extracted folder, or open start.cmd on Windows. Visit `http://HOST:8889/` in landscape.

@@ -1,0 +1,44 @@
+// JVM-only fixtures live outside Android sourceSets. Compile the real client against
+// android.jar first. At test time shadow only Android's JSON reader, JSON objects and rename.
+def modelLibs = configurations.create('voiceModelTestLibraries') {
+  canBeConsumed = false
+  transitive = false
+}
+dependencies {
+  add(modelLibs.name, 'com.squareup.okhttp3:okhttp:4.12.0')
+  add(modelLibs.name, 'com.squareup.okio:okio-jvm:3.6.0')
+  add(modelLibs.name, 'org.jetbrains.kotlin:kotlin-stdlib:2.2.10')
+  add(modelLibs.name, 'com.google.code.gson:gson:2.11.0')
+}
+
+def api = files(androidComponents.sdkComponents.bootClasspath)
+def modelClasses = layout.buildDirectory.dir('voiceModelTests/client')
+def adapters = layout.buildDirectory.dir('voiceModelTests/adapters')
+def compile = tasks.register('compileVoiceModelTest', JavaCompile) {
+  source fileTree('src/main/java/com/bambulab/p1screen') {
+    include 'VoiceModel*.java', 'VoiceLanguage.java', 'VoicePlan.java'
+  }
+  source rootProject.file('tests/VoiceModelClientTest.java'), rootProject.file('tests/VoiceContractTest.java')
+  classpath = modelLibs + api
+  destinationDirectory = modelClasses
+  options.encoding = 'UTF-8'
+  options.compilerArgs += ['-proc:none']
+}
+def adapt = tasks.register('compileVoiceModelAdapters', JavaCompile) {
+  source rootProject.fileTree('tests/model') { include '*.java' }
+  classpath = modelLibs
+  destinationDirectory = adapters
+  options.encoding = 'UTF-8'
+  options.compilerArgs += ['-proc:none']
+}
+tasks.register('testVoiceModel', JavaExec) {
+  group = 'verification'
+  description = 'Run the local HTTP/credential fixtures and check the public voice action contract.'
+  dependsOn compile, adapt
+  workingDir rootProject.projectDir.parentFile
+  classpath = files(modelClasses, adapters) + modelLibs + api
+  enableAssertions = true
+  mainClass = 'com.bambulab.p1screen.VoiceContractTest'
+  systemProperty 'file.encoding', 'UTF-8'
+  maxHeapSize = '256m'
+}

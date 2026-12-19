@@ -20,7 +20,9 @@ final class VoiceLanguage {
       "progress", "remaining", "temperature", "bed", "chamber", "history", "filament", "alerts",
       "battery", "batteryTemp", "time", "date", "briefing", "diagnose", "thermalReport",
       "nightWatch", "eta", "layer", "remainingLayers", "historyHour", "historySix", "historyDay",
-      "historyWeek"));
+      "historyWeek", "showNumbers", "hideNumbers", "timelapses", "settingsChamber", "voiceGuide",
+      "settingsDisplay", "settingsDevice", "settingsNetwork", "settingsSoftware", "settingsDiagnostics",
+      "settingsStandby", "settingsModes", "codeOpen", "codeClose"));
   private static final Set<String> LOCAL = new HashSet<>(Arrays.asList(
       "home", "progress", "remaining", "control", "temperature", "bed", "fans", "speed",
       "chamber", "history", "filament", "files", "alerts", "settings", "battery", "batteryTemp",
@@ -29,7 +31,22 @@ final class VoiceLanguage {
       "unmute", "mediaPlay", "mediaPause", "mediaNext", "mediaPrevious", "time", "date", "micOff",
       "cuesOn", "cuesOff", "replyOn", "replyOff", "briefing", "diagnose", "thermalReport",
       "nightWatch", "eta", "layer", "remainingLayers", "historyHour", "historySix", "historyDay",
-      "historyWeek", "undo", "goBack", "dismiss", CANCEL));
+      "historyWeek", "undo", "goBack", "dismiss", CANCEL,
+      "showNumbers", "hideNumbers", "next", "previous", "pageDown",
+      "pageUp", "first", "last", "refreshView", "codeOpen",
+      "codeClose", "cameraSmall", "timelapses", "recordPlay", "recordPause",
+      "recordForward", "recordBack", "recordClose", "chartIn", "chartOut",
+      "chartEarlier", "chartLater", "chartLatest", "bedTrace", "bedHide",
+      "ptcTrace", "ptcHide", "settingsDevice", "settingsNetwork", "settingsChamber",
+      "settingsSoftware", "settingsDiagnostics", "settingsDisplay", "settingsStandby", "settingsModes",
+      "voiceGuide", "modelSettings", "followOn", "followOff", "wakeUp",
+      "wakeDown", "wakeDefault", "endTurn" ));
+
+  static boolean executable(String key) {
+    return key != null && !CANCEL.equals(key) && !"endTurn".equals(key)
+        && (LOCAL.contains(key) || GUARDED.contains(key)
+        || key.matches("(?:brightnessLevel|volumeLevel|wakeLevel):(?:0|[1-9][0-9]?|100)|pick:[1-9][0-9]?"));
+  }
 
   private final Map<String, String> catalog = new HashMap<>();
 
@@ -52,7 +69,7 @@ final class VoiceLanguage {
 
   // Keep English word boundaries. Never erase a sign, a decimal point or an unknown character
   // to salvage a valid command from a longer string.
-  private static String normalize(String input) {
+  static String normalize(String input) {
     if (input == null || input.length() > 160) return "";
     StringBuilder out = new StringBuilder(input.length());
     boolean space = false;
@@ -193,6 +210,8 @@ final class VoiceLanguage {
     text = request(text);
     String id = catalog.get(text);
     if (id != null) return GUARDED.contains(id) ? CANCEL : id;
+    String shortcut = handsFree(text);
+    if (shortcut != null) return shortcut;
     int context = axis(previous);
     if (UP.matcher(text).matches()) return change(context, true);
     if (DOWN.matcher(text).matches()) return change(context, false);
@@ -505,6 +524,58 @@ final class VoiceLanguage {
     }
     if (n < 0 || n > 100) return CANCEL;
     return (target == SCREEN ? "brightnessLevel:" : "volumeLevel:") + n;
+  }
+
+  // Match a complete ordinal. A bare number is neither an option nor a percentage.
+  private static final String ORDINAL_NUM = "([一二三四五六七八九十两0-9]{1,3})";
+  private static final Pattern ORDINAL = Pattern.compile(
+      "(?:(?:点一下|点击|点|选择?|打开|查看|看看?|切到|跳到)?第" + ORDINAL_NUM + "(?:个|项|条|路|卷|盘|段|号|个文件|个录像|个选项|个耗材|个料槽)?"
+      + "|(?:点一下|点击|点|选中|选择?|打开|编号|序号)" + ORDINAL_NUM + "(?:号|号位|号料槽|号槽|号选项)?"
+      + "|" + ORDINAL_NUM + "(?:号|号位|号料槽|号槽|号选项))");
+  private static final Pattern ORDINAL_EN = Pattern.compile(
+      "(?:(?:select|choose|pick|open|show|go to) )?(?:the )?(?:(?:option|number|item|slot|recording|file) "
+      + "([a-z0-9 -]{1,15})|(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(?: one| item| option| file| slot| recording)?)");
+  private static final String[] ORDINALS = {"first", "second", "third", "fourth", "fifth", "sixth",
+      "seventh", "eighth", "ninth", "tenth"};
+  private static final Pattern SENSITIVITY = Pattern.compile("^(?:把|将)?(?:唤醒词?)?灵敏度(.+)$");
+  private static final Pattern SENSITIVITY_EN = Pattern.compile("^(?:set |change |adjust )?(?:the )?(?:wake )?sensitivity (.+)$");
+  private static final Pattern GCODE = Pattern.compile(
+      "(?:看一下|看看|显示|展开|打开|查看|看|给我看|显示当前|查看当前|收起|关闭|隐藏|折叠)? ?(?:g ?-? ?(?:代码|code)|[机基鸡记句]代码)");
+
+  private static String handsFree(String text) {
+    // Whole-utterance confusions from the on-device bilingual transcriber. Limit these to
+    // display and list operations. No fuzzy edit distance, number guesses or control verbs.
+    switch (text) {
+      case "岩石摄影": case "延迟摄影": case "延时摄像": return "timelapses";
+      case "见面设置": return "settingsDisplay";
+      case "欢迎收起代码": case "欢迎收起句代码": case "欢迎收起机代码": return "codeClose";
+      case "shoji code": return "codeOpen";
+      case "hi g code": return "codeClose";
+      case "hidebed trace": return "bedHide";
+      case "device lis": return "settingsDevice";
+      case "refresh lis": return "refreshView";
+      case "software vers": return "settingsSoftware";
+    }
+    Matcher ordinal = ORDINAL.matcher(text);
+    int index = -1;
+    if (ordinal.matches()) {
+      for (int i = 1; i <= 3; i++) if (ordinal.group(i) != null) index = number(ordinal.group(i));
+    } else {
+      ordinal = ORDINAL_EN.matcher(text);
+      if (ordinal.matches()) index = ordinal.group(1) == null
+          ? Arrays.asList(ORDINALS).indexOf(ordinal.group(2)) + 1 : number(ordinal.group(1));
+    }
+    if (index > 0 && index <= 99) return "pick:" + index;
+    if (GCODE.matcher(text).matches()) return text.matches("^(收起|关闭|隐藏|折叠).*") ? "codeClose" : "codeOpen";
+    Matcher sensitivity = SENSITIVITY.matcher(text);
+    String amount = null;
+    if (sensitivity.matches()) amount = level("亮度" + sensitivity.group(1), 0);
+    else {
+      sensitivity = SENSITIVITY_EN.matcher(text);
+      if (sensitivity.matches()) amount = level("brightness " + sensitivity.group(1), 0);
+    }
+    if (amount != null && amount.startsWith("brightnessLevel:")) return "wakeLevel:" + amount.substring(16);
+    return null;
   }
 
   private static final Pattern PICK = Pattern.compile("我选择?|选择?|我要|i choose |i want |the ");

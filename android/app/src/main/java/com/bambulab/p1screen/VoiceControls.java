@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Main-thread coordinator. The web side can acknowledge one matching ticket, never submit a phone action. */
@@ -24,7 +25,16 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
   private final SharedPreferences prefs;
   private final Handler main = new Handler(Looper.getMainLooper());
   private final VoiceActions actions;
+  private final VoiceGateway gateway;
+  private final VoiceSequence sequence = new VoiceSequence();
+  private boolean continuous, following;
+  private int repliesLeft;
+  private String modelError = "";
+  private final Runnable abandonReview = () -> {
+    if ("confirming".equals(this.status) || "checking".equals(this.status)) cancelTurn();
+  };
   private boolean enabled, cues, replies, readouts;
+  private int wakeSensitivity;
   private boolean connectedPage, bound, asking, closed;
   private final VoiceSession session = new VoiceSession();
   private VoiceService service;
@@ -36,11 +46,14 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     this.activity = activity;
     this.sink = sink;
     actions = new VoiceActions(activity);
+    gateway = new VoiceGateway(activity, sink);
     prefs = activity.getSharedPreferences(VoiceService.PREFS, Context.MODE_PRIVATE);
     enabled = prefs.getBoolean("enabled", false);
     cues = prefs.getBoolean("cues", true);
     replies = prefs.getBoolean("replies", false);
     readouts = prefs.getBoolean("readouts", false);
+    wakeSensitivity = VoiceWake.clamp(prefs.getInt("wakeSensitivity", VoiceWake.DEFAULT));
+    continuous = prefs.getBoolean("continuous", false);
   }
 
   private void report(String state) { report(state, "", ""); }
@@ -50,8 +63,13 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     JSONObject o = new JSONObject();
     try {
       o.put("state", status).put("enabled", enabled).put("cues", cues).put("replies", replies)
+          .put("wakeSensitivity", wakeSensitivity)
+          .put("continuous", continuous).put("following", following)
+          .put("step", sequence.step()).put("steps", sequence.count()).put("viaModel", sequence.remote())
           .put("readouts", readouts).put("ticket", session.ticket()).put("action", action).put("outcome", outcome)
           .put("transcribing", service != null && service.hasSpeech());
+      if ("confirming".equals(state)) o.put("review", new JSONArray(sequence.review())).put("reviewId", sequence.reviewId());
+      if (!modelError.isEmpty()) o.put("modelError", modelError);
       if ("ok".equals(outcome) && actions.volumePercent() >= 0) o.put("volume", actions.volumePercent());
       sink.send(o.toString());
     } catch (org.json.JSONException ignored) {}
@@ -61,7 +79,7 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     if (closed) return;
     connectedPage = ready;
     if (!ready) detach();
-    else sync();
+    else { sync(); gateway.refresh(); }
   }
 
   void resume() {
@@ -69,13 +87,14 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     session.resume();
     if (!prefs.getBoolean("enabled", false)) enabled = false;
     sync();
+    if (connectedPage) gateway.refresh();
   }
 
   void pause(boolean ownStandby) {
     if (closed) return;
     session.pause(ownStandby);
     if (!ownStandby) suspend();
-    else if ("working".equals(status) || "listening".equals(status)) report("ready", "", "cancel");
+    else if (busy()) cancelTurn();
   }
 
   void checkWake(boolean interactive) {
@@ -112,6 +131,72 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     }
     if (sound != null && !replies) sound.cancel();
     enable(on);
+  }
+
+  void setWakeSensitivity(int percent) {
+    if (closed || !connectedPage || !session.visible() || asking ||
+        busy()) return;
+    applySensitivity(percent);
+    report(status);
+  }
+
+  private void applySensitivity(int percent) {
+    wakeSensitivity = VoiceWake.clamp(percent);
+    prefs.edit().putInt("wakeSensitivity", wakeSensitivity).apply();
+    if (service != null) service.setWakeSensitivity(wakeSensitivity);
+  }
+
+  private boolean busy() {
+    return "listening".equals(status) || "working".equals(status) ||
+        "checking".equals(status) || "confirming".equals(status);
+  }
+
+  void setContinuous(boolean on) {
+    if (closed || !connectedPage || !session.visible() || asking || busy()) return;
+    applyContinuous(on);
+    report(status);
+  }
+
+  private void applyContinuous(boolean on) {
+    continuous = on;
+    prefs.edit().putBoolean("continuous", on).apply();
+    if (!on && service != null) service.listenFor("wake");
+  }
+
+  void saveModel(boolean on, String url, String model, String keyAction) {
+    if (closed || !connectedPage || !session.visible() || asking || busy()) { gateway.notice("busy"); return; }
+    if (service != null) service.listenFor("wake");
+    gateway.save(on, url, model, keyAction);
+  }
+
+  void testModel() {
+    if (closed || !connectedPage || !session.visible() || asking || busy()) { gateway.notice("busy"); return; }
+    if (service != null) service.listenFor("wake");
+    gateway.test();
+  }
+
+  void scene(String scene) {
+    gateway.setScene(scene);
+    if (gateway.blocked() && ("confirming".equals(status) || "checking".equals(status))) cancelTurn();
+  }
+
+  void reviewDisplayed(int id) {
+    if (closed || !connectedPage || !session.visible() || !enabled || service == null ||
+        !"confirming".equals(status) || gateway.blocked() || session.pending()) return;
+    if (sequence.displayed(id, SystemClock.elapsedRealtime())) service.listenFor("confirming");
+  }
+
+  void cancelTurn() {
+    if (closed || !connectedPage) return;
+    if (!busy()) return;
+    main.removeCallbacks(abandonReview);
+    sequence.clear();
+    modelError = "";
+    gateway.cancel();
+    following = false;
+    session.revoke();
+    if (service != null) service.listenFor("wake");
+    report(enabled ? "ready" : "off", "", "cancel");
   }
 
   boolean askingPermission() { return asking; }
@@ -152,6 +237,7 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     if (closed || !bound || !session.visible() || !connectedPage || !enabled) return;
     if (!prefs.getBoolean("enabled", false)) { fail("off"); return; }
     service = ((VoiceService.Link) binder).get();
+    service.setWakeSensitivity(wakeSensitivity);
     try { service.listen(this); }
     catch (RuntimeException unavailable) { fail("error"); }
   }
@@ -162,6 +248,10 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
 
   private void detach() {
     session.revoke();
+    sequence.clear();
+    modelError = "";
+    following = false;
+    gateway.cancel();
     main.removeCallbacksAndMessages(null);
     outgoing = null;
     if (service != null) service.stopListening();
@@ -183,7 +273,7 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
 
   @Override public void caption(String text, int level) {
     if (closed || !session.visible() || !enabled || !connectedPage || service == null ||
-        !"listening".equals(status) || session.pending()) return;
+        !("listening".equals(status) || "confirming".equals(status)) || session.pending()) return;
     try {
       String caption = text.length() > 128 ? text.substring(text.length() - 128) : text;
       // This message never contains a command or a ticket and expires with the current turn.
@@ -191,8 +281,38 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     } catch (org.json.JSONException ignored) {}
   }
 
+  @Override public void unresolved(String text) {
+    if (closed || !session.visible() || !enabled || service == null || !connectedPage ||
+        !"listening".equals(status) || session.pending()) return;
+    if (following || !gateway.ready() || gateway.blocked()) { event("unknown"); return; }
+    report("checking");
+    main.postDelayed(abandonReview, 8500);
+    gateway.plan(text, (steps, failure) -> {
+      if (closed || !connectedPage || !session.visible() || !enabled || service == null ||
+          !"checking".equals(status) || session.pending()) return;
+      main.removeCallbacks(abandonReview);
+      if (!failure.isEmpty() || !sequence.propose(steps, SystemClock.elapsedRealtime())) {
+        modelError = failure.isEmpty() ? "unsupported" : failure;
+        reject("unknown");
+        return;
+      }
+      // Start accepting a separate utterance only after the foreground review is painted.
+      report("confirming");
+      main.postDelayed(abandonReview, 9000);
+    });
+  }
+
+  private void reject(String reason) {
+    if (!following && "unknown".equals(reason)) sound.result("", false, -1, cues, replies, readouts);
+    report("ready", "", reason);
+    sequence.clear();
+    modelError = "";
+    following = false;
+  }
+
   @Override public void event(String key) {
-    if (closed || !session.visible() || !enabled || service == null) return;
+    if (closed || !session.visible() || !enabled || service == null || !connectedPage) return;
+    if (gateway.editing() && !"error".equals(key) && !"off".equals(key) && !"denied".equals(key)) return;
     switch (key) {
       case "off":
       case "error":
@@ -200,34 +320,54 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
       case "ready": report("ready"); return;
       case "computer":
         if (session.pending()) return;
+        if ("checking".equals(status)) gateway.cancel();
+        main.removeCallbacks(abandonReview);
+        sequence.clear();
+        modelError = "";
+        following = false;
+        repliesLeft = 4;
         outgoing = null;
         sound.activated(cues);
         sink.wake();
         report("listening");
         return;
-      case "cancel":
-        report("ready", "", "cancel");
+      case "follow":
+        if (!"ready".equals(status) || session.pending() || !session.visible()) return;
+        following = true;
+        report("listening");
         return;
-      case "unknown":
-        sound.result("", false, -1, cues, replies, readouts);
-        report("ready", "", "unknown");
+      case "confirming":
+        return;
+      case "confirmPlan":
+        if ("confirming".equals(status) && !session.pending() && sequence.approve(SystemClock.elapsedRealtime())) {
+          main.removeCallbacks(abandonReview);
+          dispatch();
+        } else cancelTurn();
+        return;
+      case "cancel": case "endTurn": case "timeout": case "unknown":
+        if ("confirming".equals(status)) { cancelTurn(); return; }
+        if ("listening".equals(status) && !session.pending()) reject("endTurn".equals(key) ? "cancel" : key);
         return;
       case "choiceUp": case "choiceDown": case "choiceLeft":
         if ("listening".equals(status) && !session.pending()) report("listening", key, "");
         return;
-      case "timeout":
-        report("ready", "", "timeout");
-        return;
       default:
         if (!"listening".equals(status) || session.pending()) return;
-        final int id = session.issue(key, SystemClock.elapsedRealtime());
-        if (id == 0) { report("ready", "", "cancel"); return; }
-        service.suppressFor(2600);
-        report("working", key, "");
-        main.postDelayed(() -> {
-          if (session.ticket() == id && session.pending()) complete(id, false, -1);
-        }, VoiceSession.TTL_MS);
+        if (!sequence.local(key, following, SystemClock.elapsedRealtime())) { reject("unknown"); return; }
+        dispatch();
     }
+  }
+
+  private void dispatch() {
+    long now = SystemClock.elapsedRealtime();
+    String key = sequence.current(now);
+    int id = key == null ? 0 : session.issue(key, now);
+    if (id == 0) { cancelTurn(); return; }
+    service.suppressFor(2600);
+    report("working", key, "");
+    main.postDelayed(() -> {
+      if (session.ticket() == id && session.pending()) complete(id, false, -1);
+    }, VoiceSession.TTL_MS);
   }
 
   // Called on WebView's bridge thread. Only access thread-safe state here.
@@ -242,6 +382,12 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     boolean ok = accepted && key != null && actions.run(key, value);
     if (ok) service.accepted(key);
     if (ok && "micOff".equals(key)) { enable(false); return; }
+    if (ok && ("followOn".equals(key) || "followOff".equals(key))) applyContinuous("followOn".equals(key));
+    if (ok && key.startsWith("wakeLevel:") && VoicePlan.followAllowed(key))
+      applySensitivity(Integer.parseInt(key.substring("wakeLevel:".length())));
+    if (ok && "wakeUp".equals(key)) applySensitivity(wakeSensitivity + 5);
+    if (ok && "wakeDown".equals(key)) applySensitivity(wakeSensitivity - 5);
+    if (ok && "wakeDefault".equals(key)) applySensitivity(VoiceWake.DEFAULT);
     if (ok && ("cuesOn".equals(key) || "cuesOff".equals(key))) {
       cues = "cuesOn".equals(key);
       prefs.edit().putBoolean("cues", cues).apply();
@@ -251,13 +397,30 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
       if (!replies) readouts = false;
       prefs.edit().putBoolean("replies", replies).putBoolean("readouts", readouts).apply();
     }
+    if (ok && sequence.advance()) {
+      // Allow a routed page to mount before a contextual action. No intermediate chime.
+      main.postDelayed(() -> {
+        if (service != null && session.ticket() == id && "working".equals(status) && !session.pending()) dispatch();
+      }, 105);
+      return;
+    }
     sound.result(key == null ? "" : key, ok, value, cues, replies, readouts);
     outgoing = ok && actions.openedActivity() && (cues || replies) ? sound : null;
     report("ready", "", ok ? "ok" : "failed");
+    sequence.clear();
+    following = false;
+    boolean paging = gateway.guide() && ("pageUp".equals(key) || "pageDown".equals(key)
+        || "next".equals(key) || "previous".equals(key));
+    if (ok && (continuous || "showNumbers".equals(key) || paging) && repliesLeft > 0 && service.hasSpeech() &&
+        !actions.openedActivity() && !"standby".equals(key) && !"followOff".equals(key) && !gateway.blocked()) {
+      repliesLeft--;
+      service.listenFor("follow");
+    }
   }
 
   void close() {
     closed = true;
     detach();
+    gateway.close();
   }
 }

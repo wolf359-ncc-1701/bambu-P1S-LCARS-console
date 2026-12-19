@@ -250,6 +250,7 @@
 </template>
 
 <script setup lang="ts">
+import { useVoiceSurface } from '../voice/context'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { chamberHistory } from '../chamber'
@@ -391,6 +392,36 @@ const canZoomIn = computed(() => viewSpan.value > 5 * 60_000)
 const canZoomOut = computed(() => viewSpan.value < 14 * 24 * 3600_000)
 const canPanLeft = computed(() => samples.value.length > 0 && (!isLiveTail.value || rangeKey.value !== 'all' || panWindow.value !== null))
 const canPanRight = computed(() => panWindow.value !== null && panWindow.value.to < Date.now() - 15_000)
+useVoiceSurface({
+  name: 'history',
+  options: () => ['historyHour', 'historySix', 'historyDay', 'historyWeek', 'history', 'dismiss',
+    'chartEarlier', 'chartIn', 'chartOut', 'chartLater', 'chartLatest', showBed.value ? 'bedHide' : 'bedTrace',
+    showPtc.value ? 'ptcHide' : 'ptcTrace'],
+  handle(id, n) {
+    switch (id) {
+      case 'pick': {
+        const file = n && chamberLogState.files[n - 1]
+        if (!file) return false
+        selectDate(file.date)
+        return { accepted: true, detail: file.date }
+      }
+      case 'chartEarlier': case 'previous': case 'pageUp':
+        if (!canPanLeft.value) return false
+        pan(-.5); return true
+      case 'chartLater': case 'next': case 'pageDown':
+        if (!canPanRight.value) return false
+        pan(.5); return true
+      case 'chartIn': if (!canZoomIn.value) return false
+        zoom(.5); return true
+      case 'chartOut': if (!canZoomOut.value) return false
+        zoom(2); return true
+      case 'chartLatest': case 'last': jumpLive(); return true
+      case 'bedTrace': case 'bedHide': showBed.value = id === 'bedTrace'; return true
+      case 'ptcTrace': case 'ptcHide': showPtc.value = id === 'ptcTrace'; return true
+      case 'refreshView': void reload(); return true
+    }
+  },
+})
 
 const pan = (frac: number) => {
   const s = viewStart.value

@@ -20,21 +20,38 @@
       <rect x="159" y="102" :width="width-235" height="6" fill="var(--g2)" />
       <rect :x="width-73" y="102" width="54" height="6" fill="var(--edge)" />
       <rect :x="width-16" y="102" width="16" height="6" fill="var(--g4)" />
-      <g class="meter">
+      <g v-if="frame.phase === 'checking'" class="resolving">
+        <rect v-for="i in 7" :key="i" :x="width-69+(i-1)*10" y="17" width="7" height="8"
+          :style="{ animationDelay: (i-1) * 94 + 'ms' }" />
+      </g>
+      <g v-else-if="frame.steps > 1" class="sequence">
+        <rect v-for="i in frame.steps" :key="i" :x="width-69+(i-1)*(64/frame.steps)" y="17"
+          :width="(64/frame.steps)-3" height="8" :fill="i <= frame.step ? 'var(--ink)' : 'var(--g2)'" />
+      </g>
+      <g v-else class="meter">
         <rect v-for="i in 12" :key="i" :x="width-68+(i-1)*5.5" y="17" width="4" height="8"
           :fill="i <= frame.level ? 'var(--ink)' : 'var(--g2)'" />
       </g>
     </svg>
     <div class="comm">COMPUTER</div>
-    <div class="rx">{{ receiving ? 'RX' : 'ACK' }}</div>
+    <div class="rx">{{ receiving ? 'RX' : frame.phase === 'checking' ? 'LINK' : frame.phase === 'confirming' ? 'PLAN' : 'ACK' }}</div>
     <div class="status">{{ status }}</div>
-    <div class="name">{{ t('x.v_cmd') }}</div>
-    <div class="caption" :class="{ placeholder: !frame.text, long }" dir="auto">
+    <div class="name ell">
+      {{ t(frame.viaModel ? 'x.v_model_path' : 'x.v_cmd') }}
+      <span v-if="frame.steps > 1"> · {{ t('x.v_step') }} {{ frame.step }} / {{ frame.steps }}</span>
+      <span v-if="frame.phase === 'confirming'"> · {{ frame.text }}</span>
+    </div>
+    <ol v-if="frame.phase === 'confirming'" class="review" :class="{ triple: frame.review.length === 3 }">
+      <li v-for="(step, i) in frame.review" :key="i"><b class="num">0{{ i + 1 }}</b>{{ stepLabel(step) }}</li>
+    </ol>
+    <div v-else class="caption" :class="{ placeholder: !frame.text, long }" dir="auto">
       <span>{{ caption }}<i v-if="receiving" aria-hidden="true"></i></span>
     </div>
     <div class="outcome body-t" :class="{ small: size(line) > 19 }" role="status" aria-atomic="true">
       <span>{{ line }}</span>
     </div>
+    <button v-if="frame.phase === 'confirming' || frame.phase === 'checking'" type="button"
+      class="cancel" :aria-label="t('x.cancel')" @click="cancelVoice" />
   </section>
 </template>
 
@@ -43,7 +60,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { elbow } from '../geom'
 import { stage } from '../stage'
-import { phrase, type voiceWindow } from '../voice/bridge'
+import { cancelVoice, phrase, type Step, type voiceWindow } from '../voice/bridge'
 
 const props = defineProps<{ frame: typeof voiceWindow }>()
 const { t, locale } = useI18n()
@@ -77,15 +94,25 @@ const caption = computed(() => {
   return '…' + rest.join('')
 })
 const long = computed(() => size(caption.value) > (width.value - 105) / 22)
+const stepLabel = ({ id, value, detail }: Step & { detail?: string }) => {
+  const label = id === 'brightnessLevel' ? t('x.v_level_b') : id === 'volumeLevel' ? t('x.v_level_v')
+    : id === 'wakeLevel' ? t('x.v_sensitivity') : id === 'pick' ? t('x.v_pick') : phrase(id, locale.value)
+  const amount = value == null ? '' : id === 'pick' ? String(value) : value + '%'
+  return [label, detail || amount].filter(Boolean).join('  ·  ')
+}
 const line = computed(() => {
   const { phase, prompt, command, value, detail, text } = props.frame
+  if (phase === 'confirming') return t('x.v_answer')
+  if (phase === 'checking') return t('x.v_trial')
+  if (props.frame.error) return t('x.vm_' + props.frame.error)
+  if (phase === 'unknown') return t('x.v_number_hint')
   if (prompt) return t(prompt === 'choiceUp' ? 'x.v_pick_up' : prompt === 'choiceDown' ? 'x.v_pick_down' : 'x.v_pick_left')
   if (phase === 'listening') return t(text ? 'x.v_heard' : 'x.v_wait')
-  if (phase === 'failed') return detail || t('x.v_failed')
+  if (phase === 'failed') return detail || t('x.v_unavailable_action')
   if ((phase === 'working' || phase === 'ok') && command) {
-    const label = command === 'brightnessLevel' ? t('x.v_level_b')
-      : command === 'volumeLevel' ? t('x.v_level_v') : phrase(command, locale.value)
-    return [label, detail || (value == null ? '' : value + '%')].filter(Boolean).join('  ·  ')
+    const current = stepLabel({ id: command, value, detail })
+    const all = [...props.frame.completed.map(stepLabel), current].join('  /  ')
+    return size(all) < (width.value - 105) / 13 ? all : current
   }
   return t('x.v_' + phase)
 })
@@ -118,7 +145,17 @@ const line = computed(() => {
   stroke-dasharray: 100 100;
   animation: erase-arc 600ms linear both;
 }
-.voice-window[data-phase=choice], .voice-window[data-phase=working] { --ink: var(--y4); --edge: #8f6a2a; }
+.voice-window[data-phase=choice], .voice-window[data-phase=working], .voice-window[data-phase=confirming] { --ink: var(--y4); --edge: #8f6a2a; }
+.voice-window[data-phase=checking] { --ink: var(--c5); --edge: var(--g4); }
+.resolving rect { fill: var(--c5); animation: cascade 1.08s ease-in-out infinite; }
+@keyframes cascade { 0%, 70%, 100% { opacity: .22; } 24%, 34% { opacity: 1; } }
+.review { display: flex; flex-direction: column; justify-content: center; position: absolute; left: 80px; right: 9px;
+  top: 29px; height: 41px; list-style: none; padding: 0; margin: 0; font: 15px/19px var(--lfont-body); color: #f5f7ff; }
+.review.triple { font-size: 12px; line-height: 13px; }
+.review li { white-space: nowrap; }
+.review b { margin-right: 9px; color: var(--ink); }
+.cancel { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; border-radius: inherit; }
+.cancel:focus-visible { outline: 1px solid var(--ink); }
 .voice-window[data-phase=ok] { --ink: var(--c5); --edge: var(--c3); }
 .voice-window[data-phase=failed], .voice-window[data-phase=unknown], .voice-window[data-phase=timeout] {
   --ink: var(--o4); --edge: var(--o2);
@@ -131,7 +168,7 @@ const line = computed(() => {
 .rx { top: 48px; line-height: 13px; font-size: 11px; font-weight: 700; letter-spacing: .05em; }
 .status { top: 68px; font-size: 12px; line-height: 17px; color: #fff; }
 :lang(en) .status { font-size: 10px; }
-.name { left: 80px; top: 14px; color: var(--o4); font-size: 11px; letter-spacing: .09em; line-height: 14px; }
+.name { left: 80px; right: 82px; top: 14px; color: var(--o4); font-size: 11px; letter-spacing: .09em; line-height: 14px; }
 .caption, .outcome { left: 80px; right: 12px; display: flex; align-items: center; overflow: hidden; }
 .caption { top: 29px; height: 41px; line-height: 25px; font-family: var(--lfont); font-size: 22px; text-transform: none; color: #f5f7ff; }
 .caption.placeholder { font-family: var(--lfont-body); color: var(--g5); font-size: 19px; }
@@ -150,7 +187,7 @@ const line = computed(() => {
 @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .vox-enter-active, .vox-leave-active, .vox-enter-active .caption, .vox-enter-active .outcome, .caption i,
-  .voice-window[data-phase=ok] .fillet { animation: none; }
+  .voice-window[data-phase=ok] .fillet, .resolving rect { animation: none; }
   .outline { transition: none; opacity: .4; }
 }
 </style>

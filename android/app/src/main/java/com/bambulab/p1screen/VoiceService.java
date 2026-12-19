@@ -42,11 +42,21 @@ public final class VoiceService extends Service {
   private volatile String previous;
   private volatile long previousUntil;
   private volatile boolean transcribing;
+  private volatile int wakeSensitivity = VoiceWake.DEFAULT;
+  private static final class Window {
+    final String mode;
+    Window(String mode) { this.mode = mode; }
+  }
+  private volatile Window window = new Window("wake");
 
   interface Listener {
     void event(String key);
+    void unresolved(String text);
     void caption(String text, int level);
   }
+
+  // Invalidate queued audio callbacks too, even if the service binding survives.
+  void listenFor(String mode) { window = new Window(mode); }
 
   void accepted(String id) {
     previous = id;
@@ -54,6 +64,7 @@ public final class VoiceService extends Service {
   }
 
   boolean hasSpeech() { return transcribing; }
+  void setWakeSensitivity(int value) { wakeSensitivity = value; }
   final class Link extends Binder {
     VoiceService get() { return VoiceService.this; }
   }
@@ -143,10 +154,13 @@ public final class VoiceService extends Service {
     float[] samples = new float[raw.length];
     AudioRecord mic = null;
     AudioEffect echo = null, noise = null;
-    try (VoiceDetector detector = new VoiceDetector(getAssets(), (text, level) ->
-        main.post(() -> {
-          if (generation == token && listener != null) listener.caption(text, level);
-        }))) {
+    final Window[] active = {window}; // capture thread only
+    try (VoiceDetector detector = new VoiceDetector(getAssets(), (text, level) -> {
+      Window owner = active[0];
+      main.post(() -> {
+        if (generation == token && window == owner && listener != null) listener.caption(text, level);
+      });
+    })) {
       if (generation != token) return;
       transcribing = detector.hasSpeech();
       int bytes = AudioRecord.getMinBufferSize(VoiceTurn.RATE, mono, pcm);
@@ -168,11 +182,28 @@ public final class VoiceService extends Service {
         if (filled < raw.length) continue;
         filled = 0;
         if (generation != token || SystemClock.elapsedRealtime() < ignoreUntil) continue;
+        Window owner = window;
+        if (owner != active[0]) {
+          active[0] = owner;
+          if ("wake".equals(owner.mode) || !detector.hasSpeech()) detector.reset();
+          else {
+            detector.beginAnswer("confirming".equals(owner.mode));
+            main.post(() -> {
+              if (generation == token && window == owner && listener != null) listener.event(owner.mode);
+            });
+          }
+        }
         for (int i = 0; i < raw.length; i++) samples[i] = raw[i] / 32768f;
+        detector.setWakeSensitivity(wakeSensitivity);
         String key = detector.accept(samples, SystemClock.elapsedRealtime() < previousUntil ? previous : null);
         if (key != null) {
           if (!key.equals("computer") && !key.startsWith("choice")) suppressFor(400);
-          emit(token, key);
+          String request = detector.takeProposal();
+          main.post(() -> {
+            if (generation != token || window != owner || listener == null) return;
+            if (request != null) listener.unresolved(request);
+            else listener.event(key);
+          });
         }
       }
     } catch (SecurityException revoked) {
@@ -194,6 +225,8 @@ public final class VoiceService extends Service {
   @SuppressWarnings("deprecation")
   void stopListening() {
     generation++;
+    listenFor("wake");
+    ignoreUntil = 0;
     previous = null;
     previousUntil = 0;
     transcribing = false;

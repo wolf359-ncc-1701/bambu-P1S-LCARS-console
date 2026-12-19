@@ -36,6 +36,7 @@
 </template>
 
 <script setup lang="ts">
+import { rowIndex, useVoiceSurface } from '../voice/context'
 import { computed, defineAsyncComponent } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -79,6 +80,18 @@ const mode = computed<Mode>(() => {
   return m in PANELS ? m : 'thermal'
 })
 const panel = computed(() => PANELS[mode.value])
+const voiceTabs: Mode[] = ['thermal', 'fans', 'speed', 'chamber', 'align']
+useVoiceSurface({
+  name: 'control',
+  options: () => ['temperature', 'fans', 'speed', 'chamber', 'thermalReport', 'history'],
+  handle(id, n) {
+    const pos = rowIndex(id, voiceTabs.length, voiceTabs.indexOf(mode.value), n)
+    if (pos == null) return
+    if (pos < 0 || pos >= voiceTabs.length) return false
+    setMode(voiceTabs[pos])
+    return true
+  },
+})
 // a station tab strobes like a main nav tab while its panel steps in
 const { strobing, fire } = useStrobe()
 const setMode = (m: Mode) => {

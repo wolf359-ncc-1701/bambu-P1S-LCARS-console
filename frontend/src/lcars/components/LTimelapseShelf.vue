@@ -3,7 +3,7 @@
        merged with the ones already on the phone (always, also offline). A tap shows the
        recording's picture; it can be downloaded, then played here or deleted. -->
   <div class="ts">
-    <div class="list lscroll">
+    <div ref="list" class="list lscroll">
       <div v-if="!rows.length" class="msg">
         <template v-if="state === 'loading'">{{ t(ftpQueue > 1 ? 'x.ftp_wait' : 'x.accessing') }}<span class="blink">_</span></template>
         <span v-else-if="state === 'error'" class="c-r">{{ error }}</span>
@@ -62,6 +62,7 @@
 </template>
 
 <script setup lang="ts">
+import { browseRows, useVoiceSurface } from '../voice/context'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ftpQueue, openFtp, bytesToDataUrl } from '../thumbnail'
@@ -75,7 +76,8 @@ import LTimelapsePlayer from './LTimelapsePlayer.vue'
 
 /* printing: the printer is writing the newest recording; it is not complete until the job ends */
 const props = defineProps<{ lan: boolean, printing: boolean }>()
-const emit = defineEmits<{ (e: 'count', n: number): void }>()
+const emit = defineEmits<{ (e: 'count', n: number): void, (e: 'files'): void }>()
+const list = ref<HTMLElement | null>(null)
 const { t } = useI18n()
 
 type Row = { name: string, size: number, time: number, remote: RemoteRec | null, local: LocalRec | null, st: 'remote' | 'local' | 'dl' | 'queued' | 'rec' }
@@ -109,6 +111,30 @@ const rows = computed<Row[]>(() => {
   return list
 })
 const cur = computed(() => rows.value.find(r => r.name === sel.value) ?? null)
+useVoiceSurface({
+  name: 'timelapse',
+  loading: () => state.value === 'loading',
+  options: () => {
+    if (!rows.value.length) return props.lan ? ['files', 'refreshView', 'goBack'] : ['files', 'settingsNetwork', 'goBack']
+    return ['files', 'first', 'last', cur.value?.local ? 'recordPlay' : 'home', props.lan ? 'refreshView' : 'settingsNetwork', 'goBack']
+  },
+  handle(id, value) {
+    if (id === 'files' || id === 'goBack') { emit('files'); return true }
+    if (id === 'timelapses') return true
+    if (id === 'recordPlay') {
+      if (!cur.value?.local || cur.value.st !== 'local') return false
+      playing.value = cur.value.local
+      return true
+    }
+    if (id === 'refreshView') {
+      if (!props.lan || state.value === 'loading') return false
+      void refresh()
+      return true
+    }
+    return browseRows(id, value, rows.value, rows.value.findIndex(r => r.name === sel.value),
+      r => { void select(r.name) }, list.value)
+  },
+})
 watch(() => rows.value.length, n => emit('count', n), { immediate: true })
 
 /* ---- texts ---- */

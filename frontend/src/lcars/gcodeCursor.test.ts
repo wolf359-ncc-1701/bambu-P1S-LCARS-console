@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildIndex } from './gcode'
+import { buildIndex, layerSpan } from './gcode'
 import { GcodeCursor, MAX_LPS, lineWeight } from './gcodeCursor'
 
 const file = async (n: number) => {
@@ -9,6 +9,33 @@ const file = async (n: number) => {
 }
 
 describe('G-code reading cursor', () => {
+  it.each([
+    ['; CHANGE_LAYER', '; CHANGE_LAYER'],
+    [';LAYER_CHANGE', ';LAYER_CHANGE'],
+    [';LAYER:0', ';LAYER:1'],
+    ['; layer num/total_layer_count: 1/2', 'M73 L2'],
+  ])('tracks the layer via %s when the live line is zero', async (a, b) => {
+    const ix = await buildIndex('job', new TextEncoder().encode(
+      ['G28', a, ';Z:0.2', 'G1 X1', b, ';Z:0.4', 'G1 X2', 'M73 L9999999'].join('\r\n')), false)
+    expect(layerSpan(ix, 1)).toEqual([1, 3])
+    expect(layerSpan(ix, 2)).toEqual([4, 7])
+    expect(ix.layerZ.size).toBe(0)
+    const c = new GcodeCursor()
+    c.report(ix, 0, 1, 10000, 0)
+    expect(c.mode).toBe('layer')
+    for (let t = 80; t <= 30000; t += 80) c.tick(ix, .08, t)
+    expect(c.line).toBe(3)
+    c.report(ix, 0, 2, 10000, 30000)
+    expect(c.line).toBe(4)
+    c.report(ix, 6, 2, 10000, 31000)
+    expect(c.mode).toBe('line')
+    c.report(ix, 0, 2, 10000, 32000)
+    expect(c.line).toBe(6)
+    c.report(ix, 0, 3, 10000, 33000)
+    expect(c.line).toBe(-1)
+    expect(c.mode).toBe('')
+  })
+
   it('weighs long moves and heat waits above short lines', () => {
     const at = { x: 0, y: 0 }
     expect(lineWeight('G1 X100 Y0', at)).toBeGreaterThan(lineWeight('G1 X101 Y0', at))

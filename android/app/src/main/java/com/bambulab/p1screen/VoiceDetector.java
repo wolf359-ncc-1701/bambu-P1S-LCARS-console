@@ -14,6 +14,10 @@ final class VoiceDetector implements AutoCloseable {
   interface Captions { void update(String text, int level); }
   private final VoiceTurn turn = new VoiceTurn();
   private final KeywordSpotter wake;
+  private final VoiceWake words;
+  private int sensitivity = VoiceWake.DEFAULT;
+  private String wakeKeywords;
+  private VoiceWake.Filter wakeFilter = new VoiceWake.Filter(sensitivity);
   private final KeywordSpotter commands;
   private final VoiceTranscriber speech;
   private final Captions captions;
@@ -23,6 +27,8 @@ final class VoiceDetector implements AutoCloseable {
   private OnlineStream stream;
   private OnlineStream alternate;
   private boolean listening;
+  private boolean continuation, confirming;
+  private String proposal;
   private int frames;
   private int tailSamples;
 
@@ -32,6 +38,12 @@ final class VoiceDetector implements AutoCloseable {
 
   VoiceDetector(AssetManager assets, Captions captions) {
     this.captions = captions;
+    try {
+      words = new VoiceWake(assets.open("voice/wake.txt"));
+    } catch (java.io.IOException invalid) {
+      throw new IllegalStateException("Cannot load wake words", invalid);
+    }
+    wakeKeywords = words.keywords(sensitivity);
     wake = build(assets, true);
     try {
       commands = build(assets, false);
@@ -51,6 +63,27 @@ final class VoiceDetector implements AutoCloseable {
 
   boolean hasSpeech() { return speech != null; }
 
+  /** A short local answer after a result. Start completely fresh, without replaying the chime. */
+  void beginAnswer(boolean review) {
+    if (speech == null) throw new IllegalStateException("no transcriber");
+    reset();
+    stream.release();
+    stream = commands.createStream("");
+    alternate = commands.createStream("");
+    turn.begin();
+    tailSamples = VoiceTurn.SHIFT;
+    alternate.acceptWaveform(new float[tailSamples], VoiceTurn.RATE);
+    speech.start(null);
+    listening = continuation = true;
+    confirming = review;
+  }
+
+  String takeProposal() {
+    String text = proposal;
+    proposal = null;
+    return text;
+  }
+
   private static KeywordSpotter build(AssetManager assets, boolean wake) {
     OnlineTransducerModelConfig transducer = new OnlineTransducerModelConfig();
     transducer.setEncoder("voice/encoder.onnx");
@@ -64,12 +97,22 @@ final class VoiceDetector implements AutoCloseable {
     model.setDebug(false);
     KeywordSpotterConfig config = new KeywordSpotterConfig();
     config.setModelConfig(model);
-    config.setKeywordsFile(wake ? "voice/wake.txt" : "voice/commands.txt");
+    config.setKeywordsFile(wake ? "voice/wake-ignore.txt" : "voice/commands.txt");
     config.setKeywordsScore(wake ? 1.2f : 2.1f);
     config.setKeywordsThreshold(wake ? .40f : .09f);
     config.setMaxActivePaths(wake ? 4 : 8);
     config.setNumTrailingBlanks(1);
     return new KeywordSpotter(assets, config);
+  }
+
+  // Capture thread only. Swap the small search stream, never the microphone, models or
+  // an in-progress command. During a turn, reset() picks up the change at the next wake.
+  void setWakeSensitivity(int percent) {
+    if (sensitivity == percent) return;
+    sensitivity = VoiceWake.clamp(percent);
+    wakeKeywords = words.keywords(sensitivity);
+    wakeFilter = new VoiceWake.Filter(sensitivity);
+    if (!listening) reset();
   }
 
   void reset() {
@@ -80,8 +123,11 @@ final class VoiceDetector implements AutoCloseable {
     if (stream != null) stream.release();
     if (alternate != null) alternate.release();
     alternate = null;
-    stream = wake.createStream("");
+    wakeFilter.reset();
+    stream = wake.createStream(wakeKeywords);
     listening = false;
+    continuation = confirming = false;
+    proposal = null;
     frames = 0;
     turn.clear();
   }
@@ -91,9 +137,10 @@ final class VoiceDetector implements AutoCloseable {
   }
 
   String accept(float[] samples, String previous) {
+    proposal = null;
     if (!listening) {
       turn.remember(samples);
-      stream.acceptWaveform(samples, VoiceTurn.RATE);
+      stream.acceptWaveform(wakeFilter.apply(samples), VoiceTurn.RATE);
       while (wake.isReady(stream)) {
         wake.decode(stream);
         String keyword = wake.getResult(stream).getKeyword().trim();
@@ -122,7 +169,7 @@ final class VoiceDetector implements AutoCloseable {
       if (++frames >= 15000) {
         float[] prefix = turn.begin();
         reset();
-        stream.acceptWaveform(prefix, VoiceTurn.RATE);
+        stream.acceptWaveform(wakeFilter.apply(prefix), VoiceTurn.RATE);
       }
       return null;
     }
@@ -149,10 +196,20 @@ final class VoiceDetector implements AutoCloseable {
   private String transcribe(float[] samples, String previous) {
     speech.accept(samples);
     caption(false);
-    if (!turn.endOfSpeech(!speech.text().isEmpty(), choice != null)) return null;
+    if (!turn.endOfSpeech(!speech.text().isEmpty() || continuation && speech.wakeOnly(), choice != null,
+        confirming ? "" : speech.text())) return null;
     // Never dispatch the beginning of a sentence cut short by the time limit.
     String result = turn.late() ? "timeout" : finish(previous);
     caption(true);
+    if (confirming) {
+      // Recognition of an arbitrary command, a partial, or a generic "yes" never approves a plan.
+      result = !turn.late() && turn.vote() == null && VoicePlan.confirms(speech.text()) ? "confirmPlan" : "cancel";
+    } else if (continuation && speech.wakeOnly() && !turn.late() && choice == null) {
+      // A speaker may deliberately repeat the wake word during a follow-up window.
+      beginAnswer(false);
+      continuation = false;
+      return "computer";
+    }
     if (choice == null && ("choiceUp".equals(result) || "choiceDown".equals(result) || "choiceLeft".equals(result))) {
       choice = result;
       turn.begin();
@@ -161,7 +218,9 @@ final class VoiceDetector implements AutoCloseable {
       shownLevel = 0;
       return result;
     }
+    String text = !continuation && choice == null && "unknown".equals(result) ? speech.unresolved() : null;
     reset();
+    proposal = text;
     return result;
   }
 

@@ -10,9 +10,9 @@ android {
     applicationId 'com.bambulab.p1screen'
     minSdk 21
     targetSdk 34
-    // Public tag V1.3.5 follows V1.3.12. Android upgrades use this increasing code.
-    versionCode 10313
-    versionName (System.getenv("APP_VERSION_NAME") ?: "V1.3.5")
+    // Keep upgrades monotonic, including the G7 voice builds based on V1.3.5.
+    versionCode 10314
+    versionName (System.getenv("APP_VERSION_NAME") ?: "V1.3.51")
   }
 
   signingConfigs {
@@ -75,6 +75,7 @@ def webAssets = tasks.register('stageWebAssets', Sync) {
 }
 preBuild.dependsOn webAssets
 apply from: rootProject.file('voice/engine.gradle')
+apply from: rootProject.file('voice/model-test.gradle')
 
 tasks.register('copyApkToDist', Copy) {
   from layout.buildDirectory.dir("outputs/apk")

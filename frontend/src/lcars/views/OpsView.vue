@@ -258,6 +258,7 @@
 </template>
 
 <script setup lang="ts">
+import { rowIndex, useVoiceSurface } from '../voice/context'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -465,11 +466,33 @@ const openIface = (g: IfacePage) => {
   try { sessionStorage.setItem(IFACE_KEY, g) } catch { /* private mode */ }
 }
 const route = useRoute()
+useVoiceSurface({
+  name: 'setting',
+  options: () => ['settingsDisplay', 'settingsStandby', 'battery', 'voice', 'modelSettings', 'settingsModes',
+    'settingsDevice', 'settingsNetwork', 'settingsChamber', 'settingsSoftware', 'settingsDiagnostics', 'goBack'],
+  handle(id, n) {
+    if (panel.value === 'iface' && id !== 'pageUp' && id !== 'pageDown') {
+      const index = rowIndex(id, IFACE.length, IFACE.indexOf(iface.value), n)
+      if (index == null) return
+      if (!IFACE[index]) return false
+      openIface(IFACE[index])
+      return { accepted: true, detail: t('x.if_' + IFACE[index]) }
+    }
+    const index = rowIndex(id, SUBS.length, SUBS.findIndex(s => s.key === panel.value), n)
+    if (index == null) return
+    if (!SUBS[index]) return false
+    openPanel(SUBS[index].key)
+    return true
+  },
+})
 watch(() => route.query.turn, () => {
   const target = route.query.v
-  if (route.path === '/setting' && (target === 'voice' || target === 'power')) {
+  if (route.path !== '/setting' || typeof target !== 'string') return
+  if (target === 'commands' || target === 'model' || IFACE.includes(target as IfacePage)) {
     openPanel('iface')
-    openIface(target)
+    openIface(target === 'commands' || target === 'model' ? 'voice' : target as IfacePage)
+  } else if (SUBS.some(s => s.key === target)) {
+    openPanel(target)
   }
 }, { immediate: true })
 

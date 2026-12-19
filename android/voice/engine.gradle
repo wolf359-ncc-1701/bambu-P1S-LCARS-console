@@ -53,6 +53,19 @@ def model = tasks.register('stageVoiceModel', Sync) {
     include 'commands.json', 'natural.json'
     into 'voice'
   }
+  from(rootProject.file('../frontend/public/voice')) {
+    include 'v1.json'
+    into 'voice'
+  }
+  // sherpa appends per-stream keywords to its file. Keeping the two fixed positives
+  // here too would make lowering the sensitivity ineffective. Keep all decoys.
+  from('src/main/assets/voice') {
+    include 'wake.txt'
+    rename { 'wake-ignore.txt' }
+    filteringCharset = 'UTF-8'
+    filter { String line -> line.trim().endsWith(' @ignore') ? line : null }
+    into 'voice'
+  }
   into layout.buildDirectory.dir('generated/voiceAssets')
 }
 dependencies {

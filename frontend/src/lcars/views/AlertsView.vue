@@ -2,7 +2,7 @@
   <!-- Alert log: every HMS condition the printer reports, worst first. The selected record
        carries its code and a scannable link to the manufacturer's fix procedure. -->
   <div ref="root" class="al">
-    <div class="list lscroll stg" data-o="1">
+    <div ref="list" class="list lscroll stg" data-o="1">
       <div v-if="!items.length" class="none">
         <div class="none-t">{{ t('x.alert_none') }}</div>
       </div>
@@ -33,6 +33,7 @@
 </template>
 
 <script setup lang="ts">
+import { browseRows, useVoiceSurface } from '../voice/context'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { DeviceHMS } from '@bambulab-p1screen/printer-api'
@@ -46,6 +47,14 @@ const qr = ref<HTMLCanvasElement | null>(null)
 
 const items = computed(() => [...(device.value?.hms ?? [])].sort((a, b) => hmsLevel(a) - hmsLevel(b)))
 const sel = ref<DeviceHMS | null>(null)
+const list = ref<HTMLElement | null>(null)
+useVoiceSurface({
+  name: 'alerts',
+  options: () => items.value.length ? ['first', 'last', 'diagnose', 'briefing', 'goBack', 'home']
+    : ['diagnose', 'briefing', 'goBack', 'home'],
+  handle: (id, value) => browseRows(id, value, items.value, items.value.findIndex(m => m === sel.value),
+    m => { sel.value = m }, list.value),
+})
 watch(items, (list) => {
   if (!sel.value || !list.some(m => m.attr === sel.value!.attr && m.code === sel.value!.code)) sel.value = list[0] ?? null
 }, { immediate: true })

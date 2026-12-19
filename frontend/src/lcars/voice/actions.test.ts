@@ -6,6 +6,7 @@ import { lcarsMessages } from '../i18n'
 import { brightPref, kiosk, setBright } from '../kiosk'
 import { ui } from '../ui'
 import { voiceAction } from './actions'
+import { hideNumbers, numbers, registerSurface } from './context'
 import { connectVoice, voiceWindow, type Command } from './bridge'
 import catalog from './commands.json'
 import natural from './natural.json'
@@ -53,6 +54,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  hideNumbers()
   scope.stop()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -493,4 +495,40 @@ it('goes back through known internal views only, preserving a failed navigation 
   expect(a.replace).toHaveBeenLastCalledWith('/home')
   expect(a.replace).not.toHaveBeenCalledWith('/setting/device/add')
   expect(a.back).not.toHaveBeenCalled()
+})
+
+it('numbers resolve to a safe named action, never a lamp, an external app or a hidden row', async () => {
+  const a = setup()
+  const off = registerSurface({ name: 'home', options: () => ['lightOff', 'settingsDisplay', 'phoneCamera', 'alerts'],
+    handle: () => undefined })
+  try {
+    expect(await a.run('showNumbers', 5)).toEqual({ accepted: false })
+    expect((await a.run('showNumbers')).accepted).toBe(true)
+    expect(numbers.options.slice(0, 2)).toEqual(['settingsDisplay', 'alerts'])
+    for (const n of [-1, 0, 7, 99, 1.2]) expect((await a.run('pick', n)).accepted).toBe(false)
+    expect(numbers.visible).toBe(true)
+    ui.confirm.show = true
+    expect((await a.run('pick', 1)).accepted).toBe(false)
+    ui.confirm.show = false
+    expect(await a.run('pick', 1)).toEqual({ accepted: true, detail: natural.settingsDisplay[1] })
+    expect(a.replace).toHaveBeenCalledWith('/setting?v=display&turn=21')
+    expect(numbers.visible).toBe(false)
+    expect(v.printer.setLight).not.toHaveBeenCalled()
+  } finally { off() }
+})
+
+it('permits playback and option browsing in the player without unlocking other modal controls', async () => {
+  const a = setup()
+  const off = registerSurface({ name: 'player', options: () => ['recordPause', 'recordClose'],
+    handle: id => id === 'recordPause' ? true : undefined })
+  try {
+    ui.hold = 1
+    expect((await a.run('showNumbers')).accepted).toBe(true)
+    expect((await a.run('pick', 1)).accepted).toBe(true)
+    expect((await a.run('lightOn')).accepted).toBe(false)
+    expect((await a.run('settings')).accepted).toBe(false)
+    ui.hold = 2
+    expect((await a.run('recordPause')).accepted).toBe(false)
+    expect(v.printer.setLight).not.toHaveBeenCalled()
+  } finally { off() }
 })

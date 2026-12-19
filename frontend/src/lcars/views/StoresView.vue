@@ -178,6 +178,7 @@
 </template>
 
 <script setup lang="ts">
+import { rowIndex, useVoiceSurface } from '../voice/context'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -334,6 +335,29 @@ const presets = computed(() => DRYING_PRESETS.map(pr => ({ ...pr, temp: Math.min
 const dry = reactive({ material: '', temp: AMS_DRY_MIN_TEMP, hours: 12, rotate: false })
 const applyPreset = (pr: DryingPreset) => Object.assign(dry, { material: pr.material, temp: pr.temp, hours: pr.duration })
 const panel = ref<'' | 'dry' | 'cfg'>('')
+useVoiceSurface({
+  name: 'ams',
+  options: () => silos.value.length ? ['first', 'last', 'briefing', 'temperature', 'goBack', 'home']
+    : ['settingsDevice', 'settingsNetwork', 'briefing', 'home'],
+  handle(id, n) {
+    if (panel.value) {
+      if (id === 'goBack' || id === 'dismiss') { panel.value = ''; return true }
+      return
+    }
+    if ((id === 'pageUp' || id === 'pageDown') && units.value.length > 1) {
+      const next = units.value[units.value.findIndex(u => u.id === unit.value?.id) + (id === 'pageUp' ? -1 : 1)]
+      if (!next) return false
+      selectUnit(next.id)
+      return true
+    }
+    const index = rowIndex(id, silos.value.length, silos.value.findIndex(s => s.key === selKey.value), n)
+    if (index == null) return
+    const s = silos.value[index]
+    if (!s) return false
+    select(s.key)
+    return { accepted: true, detail: s.slot + ' · ' + s.material }
+  },
+})
 watch(panel, (v) => {
   if (v !== 'dry' || drying.value || !unit.value) return
   const types = unit.value.tray.map(tr => tr.tray_type).filter(Boolean)
