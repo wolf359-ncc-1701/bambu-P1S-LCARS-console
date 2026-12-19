@@ -47,14 +47,15 @@ final class VoiceGateway {
   boolean ready() { return !closed && !editing && enabled; }
   boolean editing() { return editing; }
 
-  void setScene(String name) {
-    if (name != null && name.matches("home|camera|control|chamber|history|brief|ams|files|timelapse|alerts|setting|voice|guide|blocked")) {
+  boolean setScene(String name) {
+    String previous = scene;
+    if (name != null && name.matches("home|camera|control|chamber|history|brief|ams|files|timelapse|alerts|setting|voice|player|blocked")) {
       scene = name;
     } else scene = "console";
+    return !scene.equals(previous);
   }
 
   boolean blocked() { return "blocked".equals(scene); }
-  boolean guide() { return "guide".equals(scene); }
 
   void refresh() {
     if (closed || editing) return;
@@ -92,8 +93,8 @@ final class VoiceGateway {
     String title = clear ? (zh ? "移除 API Key" : "Remove API key")
         : ask ? (zh ? "保存 API Key" : "Save API key")
         : zh ? "允许处理复杂指令" : "Allow complex requests";
-    String privacy = on ? (zh ? "仅将本地无法解析的完整口令文字和页面类别发送至下列服务。可能产生费用。"
-        : "Send unmatched commands as text and the screen category to this service. Charges may apply.")
+    String privacy = on ? (zh ? "本地无法解析时发送本句文字和页面类别，允许的普通操作会直接执行。可能产生费用。"
+        : "Send unmatched text and screen category. Allowed routine actions run immediately. Charges may apply.")
         : zh ? "模型处理保持关闭。" : "Model processing stays off.";
     if (ask) privacy += zh ? "\n密钥仅在本机加密保存。" : "\nThe key is encrypted on this device.";
     AlertDialog.Builder builder = new AlertDialog.Builder(activity)
@@ -182,7 +183,10 @@ final class VoiceGateway {
         if (generation != token) return;
         String content = client.chat(prompt, text);
         result = VoicePlan.parse(content);
-        if (result == null) error = "unsupported";
+        if (result == null || !testing && !VoicePlan.matchesRequest(text, result, context)) {
+          result = null;
+          error = "unsupported";
+        }
       } catch (VoiceModelClient.Failure failure) {
         error = failure.code;
       } catch (IOException | RuntimeException failure) {

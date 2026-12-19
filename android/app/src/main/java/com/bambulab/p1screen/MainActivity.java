@@ -518,11 +518,6 @@ public final class MainActivity extends Activity {
     }
 
     @JavascriptInterface
-    public void voiceReviewDisplayed(int reviewId) {
-      mainHandler.post(() -> voiceControls.reviewDisplayed(reviewId));
-    }
-
-    @JavascriptInterface
     public void cancelVoiceTurn() {
       mainHandler.post(() -> voiceControls.cancelTurn());
     }

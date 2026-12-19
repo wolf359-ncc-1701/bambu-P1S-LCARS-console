@@ -217,6 +217,14 @@ body { display: block; }
 .stg[data-o="4"], .stg[data-q="4"] { animation-delay: .09s; }
 .stg[data-o="5"], .stg[data-q="5"] { animation-delay: .13s; }
 .stg[data-o="6"] { animation-delay: .17s; }
+/* Voice navigation uses the same stamp / rail wipes and order. Even the
+   last label settles in 164 ms, leaving the fixed frame and RX panel in place. */
+.voice-nav .stg { animation-duration: .092s; }
+.voice-nav .stg[data-o="2"], .voice-nav .stg[data-q="2"] { animation-delay: .012s; }
+.voice-nav .stg[data-o="3"], .voice-nav .stg[data-q="3"] { animation-delay: .026s; }
+.voice-nav .stg[data-o="4"], .voice-nav .stg[data-q="4"] { animation-delay: .041s; }
+.voice-nav .stg[data-o="5"], .voice-nav .stg[data-q="5"] { animation-delay: .056s; }
+.voice-nav .stg[data-o="6"] { animation-delay: .072s; }
 @keyframes stgStamp { 0% { opacity: .8 } 36% { opacity: .92 } 72% { opacity: 1 } }
 @keyframes stgWipeX { 0% { opacity: 1; transform: scaleX(0) } 1% { transform: scaleX(.3) } 25% { transform: scaleX(.6) } 50% { transform: scaleX(.85) } 75% { transform: none } 100% { transform: none } }
 @keyframes stgWipeY { 0% { opacity: 1; transform: scaleY(0) } 1% { transform: scaleY(.3) } 25% { transform: scaleY(.6) } 50% { transform: scaleY(.85) } 75% { transform: none } 100% { transform: none } }

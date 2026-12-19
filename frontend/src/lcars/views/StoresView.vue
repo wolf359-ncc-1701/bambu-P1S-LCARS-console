@@ -337,8 +337,6 @@ const applyPreset = (pr: DryingPreset) => Object.assign(dry, { material: pr.mate
 const panel = ref<'' | 'dry' | 'cfg'>('')
 useVoiceSurface({
   name: 'ams',
-  options: () => silos.value.length ? ['first', 'last', 'briefing', 'temperature', 'goBack', 'home']
-    : ['settingsDevice', 'settingsNetwork', 'briefing', 'home'],
   handle(id, n) {
     if (panel.value) {
       if (id === 'goBack' || id === 'dismiss') { panel.value = ''; return true }

@@ -21,13 +21,12 @@ final class VoiceDetector implements AutoCloseable {
   private final KeywordSpotter commands;
   private final VoiceTranscriber speech;
   private final Captions captions;
-  private String choice;
   private String displayed = "";
   private int shownLevel;
   private OnlineStream stream;
   private OnlineStream alternate;
   private boolean listening;
-  private boolean continuation, confirming;
+  private boolean continuation;
   private String proposal;
   private int frames;
   private int tailSamples;
@@ -64,7 +63,7 @@ final class VoiceDetector implements AutoCloseable {
   boolean hasSpeech() { return speech != null; }
 
   /** A short local answer after a result. Start completely fresh, without replaying the chime. */
-  void beginAnswer(boolean review) {
+  void beginAnswer() {
     if (speech == null) throw new IllegalStateException("no transcriber");
     reset();
     stream.release();
@@ -75,7 +74,6 @@ final class VoiceDetector implements AutoCloseable {
     alternate.acceptWaveform(new float[tailSamples], VoiceTurn.RATE);
     speech.start(null);
     listening = continuation = true;
-    confirming = review;
   }
 
   String takeProposal() {
@@ -117,7 +115,6 @@ final class VoiceDetector implements AutoCloseable {
 
   void reset() {
     if (speech != null) speech.reset();
-    choice = null;
     displayed = "";
     shownLevel = 0;
     if (stream != null) stream.release();
@@ -126,7 +123,7 @@ final class VoiceDetector implements AutoCloseable {
     wakeFilter.reset();
     stream = wake.createStream(wakeKeywords);
     listening = false;
-    continuation = confirming = false;
+    continuation = false;
     proposal = null;
     frames = 0;
     turn.clear();
@@ -174,7 +171,6 @@ final class VoiceDetector implements AutoCloseable {
       return null;
     }
     turn.observe(samples);
-    if (choice != null) return transcribe(samples, previous);
     decodeCommands(samples);
     if (speech != null) {
       return transcribe(samples, previous);
@@ -196,29 +192,18 @@ final class VoiceDetector implements AutoCloseable {
   private String transcribe(float[] samples, String previous) {
     speech.accept(samples);
     caption(false);
-    if (!turn.endOfSpeech(!speech.text().isEmpty() || continuation && speech.wakeOnly(), choice != null,
-        confirming ? "" : speech.text())) return null;
+    if (!turn.endOfSpeech(!speech.text().isEmpty() || continuation && speech.wakeOnly(), false,
+        speech.text())) return null;
     // Never dispatch the beginning of a sentence cut short by the time limit.
     String result = turn.late() ? "timeout" : finish(previous);
     caption(true);
-    if (confirming) {
-      // Recognition of an arbitrary command, a partial, or a generic "yes" never approves a plan.
-      result = !turn.late() && turn.vote() == null && VoicePlan.confirms(speech.text()) ? "confirmPlan" : "cancel";
-    } else if (continuation && speech.wakeOnly() && !turn.late() && choice == null) {
+    if (continuation && speech.wakeOnly() && !turn.late()) {
       // A speaker may deliberately repeat the wake word during a follow-up window.
-      beginAnswer(false);
+      beginAnswer();
       continuation = false;
       return "computer";
     }
-    if (choice == null && ("choiceUp".equals(result) || "choiceDown".equals(result) || "choiceLeft".equals(result))) {
-      choice = result;
-      turn.begin();
-      speech.start(null);
-      displayed = "";
-      shownLevel = 0;
-      return result;
-    }
-    String text = !continuation && choice == null && "unknown".equals(result) ? speech.unresolved() : null;
+    String text = !continuation && "unknown".equals(result) ? speech.unresolved() : null;
     reset();
     proposal = text;
     return result;
@@ -234,13 +219,13 @@ final class VoiceDetector implements AutoCloseable {
     // The two keyword streams are offset by 60 ms. A real end of speech can
     // fall between their final chunks. Supply right context to both; never
     // substitute one stream's vote for the other or wait for another utterance.
-    if (choice == null && turn.heardSpeech()) {
+    if (turn.heardSpeech()) {
       for (int i = 0; i < 15; i++) {
         turn.observe(SILENCE);
         decodeCommands(SILENCE);
       }
     }
-    return speech.finish(choice, turn, previous);
+    return speech.finish(turn, previous);
   }
 
   private void decode(OnlineStream input, float[] samples, int source) {

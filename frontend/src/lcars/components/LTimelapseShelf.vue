@@ -20,7 +20,7 @@
         :class="[`st-${r.st}`, { on: r.name === sel }]"
         @click="select(r.name)"
       >
-        <span class="rec-i">{{ String(i + 1).padStart(2, '0') }}</span>
+        <span class="rec-sl" aria-hidden="true"></span>
         <span class="rec-n num">{{ stamp(r.time) }}</span>
         <span class="rec-d">{{ stateText(r) }}</span>
         <span class="rec-s num">{{ mb(r.size) }}</span>
@@ -49,7 +49,7 @@
         <div v-else-if="tlDownload.errorName === cur.name" class="err cap">{{ t('x.tl_dl_fail') }} • {{ failText }}</div>
 
         <template v-if="cur.st === 'local'">
-          <LBtn class="go go-l" :label="t('x.tl_play')" tone="o3" shape="pl" dot @press="playing = cur.local" />
+          <LBtn class="go go-l" :label="t('x.tl_play')" tone="o3" shape="pl" dot @press="startPlayer(cur.local)" />
           <LBtn class="go go-r" :label="t('x.tl_delete')" tone="g2" shape="pr" sound="cancel" @press="remove()" />
         </template>
         <LBtn v-else-if="cur.st === 'dl' || cur.st === 'queued'" class="go" :label="t('x.tl_cancel')" tone="g3" shape="pr" sound="cancel" @press="cancelDownload(cur.name)" />
@@ -57,11 +57,12 @@
       </template>
     </div>
 
-    <LTimelapsePlayer v-if="playing" style="top: -28px" :w="532 + stage.wing" :h="268" :rec="playing" :title="stamp(playing.time)" @close="playing = null" />
+    <LTimelapsePlayer v-if="playing" style="top: -28px" :w="532 + stage.wing" :h="268" :rec="playing.rec" :autoplay="playing.autoplay" :title="stamp(playing.rec.time)" @close="playing = null" />
   </div>
 </template>
 
 <script setup lang="ts">
+import { playbackTarget } from '../voice/recording'
 import { browseRows, useVoiceSurface } from '../voice/context'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -75,7 +76,7 @@ import LBtn from './LBtn.vue'
 import LTimelapsePlayer from './LTimelapsePlayer.vue'
 
 /* printing: the printer is writing the newest recording; it is not complete until the job ends */
-const props = defineProps<{ lan: boolean, printing: boolean }>()
+const props = defineProps<{ lan: boolean, printing: boolean, localOnly?: boolean }>()
 const emit = defineEmits<{ (e: 'count', n: number): void, (e: 'files'): void }>()
 const list = ref<HTMLElement | null>(null)
 const { t } = useI18n()
@@ -87,7 +88,13 @@ const local = shallowRef<LocalRec[]>([])
 const state = ref<'idle' | 'loading' | 'ok' | 'error'>('idle')
 const error = ref('')
 const sel = ref('')
-const playing = shallowRef<LocalRec | null>(null)
+const playing = shallowRef<{ rec: LocalRec, autoplay: boolean } | null>(null)
+const startPlayer = (rec: LocalRec | null, autoplay = false) => {
+  if (!rec) return false
+  playing.value = { rec, autoplay }
+  return true
+}
+const localLoading = ref(true)
 
 const rows = computed<Row[]>(() => {
   const map = new Map<string, Row>()
@@ -113,18 +120,17 @@ const rows = computed<Row[]>(() => {
 const cur = computed(() => rows.value.find(r => r.name === sel.value) ?? null)
 useVoiceSurface({
   name: 'timelapse',
-  loading: () => state.value === 'loading',
-  options: () => {
-    if (!rows.value.length) return props.lan ? ['files', 'refreshView', 'goBack'] : ['files', 'settingsNetwork', 'goBack']
-    return ['files', 'first', 'last', cur.value?.local ? 'recordPlay' : 'home', props.lan ? 'refreshView' : 'settingsNetwork', 'goBack']
-  },
+  loading: () => localLoading.value || state.value === 'loading',
+  localLoading: () => localLoading.value,
   handle(id, value) {
     if (id === 'files' || id === 'goBack') { emit('files'); return true }
-    if (id === 'timelapses') return true
-    if (id === 'recordPlay') {
-      if (!cur.value?.local || cur.value.st !== 'local') return false
-      playing.value = cur.value.local
+    if (id === 'timelapses') {
+      if (props.lan && props.localOnly && state.value === 'idle') void refresh()
       return true
+    }
+    if (id === 'recordPlay' || id === 'recordLatest') {
+      if (localLoading.value) return false
+      return startPlayer(playbackTarget(rows.value, id === 'recordPlay' ? sel.value : '', mediaSource()), true)
     }
     if (id === 'refreshView') {
       if (!props.lan || state.value === 'loading') return false
@@ -168,22 +174,30 @@ const rateText = computed(() => {
 const failText = computed(() => (/storage full/.test(tlDownload.error) ? t('x.tl_full') : tlDownload.error))
 
 /* ---- lists ---- */
+let localSeq = 0
 const loadLocal = async () => {
+  const mine = ++localSeq
+  localLoading.value = true
   try {
-    local.value = (await listLocal()).filter(l => !l.source || l.source === mediaSource())
+    const records = await listLocal()
+    if (mine === localSeq) local.value = records.filter(l => !l.source || l.source === mediaSource())
   } catch (e) {
+    if (mine === localSeq) local.value = []
     console.warn('[timelapse] local list', e)
+  } finally {
+    if (mine === localSeq) localLoading.value = false
   }
 }
 let thumbsOnPrinter = new Set<string>()
 let refreshSeq = 0
 let refreshFtp: { close: () => void } | null = null
 const refresh = async () => {
-  await loadLocal()
-  if (!props.lan) return
   const mine = ++refreshSeq
   refreshFtp?.close()
   state.value = 'loading'
+  await loadLocal()
+  if (mine !== refreshSeq) return
+  if (!props.lan) { state.value = 'idle'; return }
   let ftp
   try {
     ftp = await openFtp(() => mine === refreshSeq)
@@ -288,15 +302,16 @@ watch(cur, (c) => {
 
 /* a finished download shows up as local */
 watch(() => tlDownload.saved, () => { void loadLocal() })
-watch(() => props.lan, (ok) => { if (ok && state.value !== 'ok') void refresh() })
+watch(() => props.lan && !props.localOnly, ok => { if (ok && state.value !== 'ok' && state.value !== 'loading') void refresh() })
 
 /* the picture area follows the panel width at 16:9 */
 const VIEW_H = 125
 const viewW = computed(() => Math.round(222 + stage.wing * .45))
 
-onMounted(() => { void refresh() })
+onMounted(() => { if (props.localOnly) void loadLocal(); else void refresh() })
 onBeforeUnmount(() => {
   thumbSeq++
+  localSeq++
   refreshSeq++
   thumbFtp?.close()
   refreshFtp?.close()
@@ -313,14 +328,14 @@ onBeforeUnmount(() => {
 .rec { position: relative; display: block; width: 100%; height: 40px; margin: 0 0 3px; border: 0; padding: 0; background: var(--g1); color: var(--g6); font-family: var(--lfont); text-align: left; cursor: pointer; outline: none; }
 .rec:active { opacity: .72; }
 .rec.on { background: var(--c1); }
-.rec-i { position: absolute; left: 0; top: 0; width: 28px; height: 40px; background: var(--c2); color: #000; font-size: 14px; line-height: 40px; text-align: center; font-weight: 600; }
-.st-local .rec-i { background: var(--c4); }
-.st-dl .rec-i, .st-queued .rec-i { background: var(--o4); }
-.st-rec .rec-i { background: var(--r, #FF5A3C); }
+.rec-sl { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; background: var(--c2); }
+.st-local .rec-sl { background: var(--c4); }
+.st-dl .rec-sl, .st-queued .rec-sl { background: var(--o4); }
+.st-rec .rec-sl { background: var(--r, #FF5A3C); }
 .st-rec .rec-d { color: var(--o4); }
-.rec.on .rec-i { background: var(--o5); }
-.rec-n { position: absolute; left: 36px; top: 4px; font-size: 16px; line-height: 18px; }
-.rec-d { position: absolute; left: 36px; top: 23px; font-size: 11px; color: var(--g4); letter-spacing: .04em; }
+.rec.on .rec-sl { background: var(--o5); }
+.rec-n { position: absolute; left: 16px; top: 4px; font-size: 16px; line-height: 18px; }
+.rec-d { position: absolute; left: 16px; top: 23px; font-size: 11px; color: var(--g4); letter-spacing: .04em; }
 .st-local .rec-d { color: var(--c4); }
 .st-dl .rec-d { color: var(--o4); }
 .rec-s { position: absolute; right: 6px; top: 11px; font-size: 15px; color: var(--c4); }

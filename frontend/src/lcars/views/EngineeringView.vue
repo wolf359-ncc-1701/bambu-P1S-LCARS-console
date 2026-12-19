@@ -80,10 +80,9 @@ const mode = computed<Mode>(() => {
   return m in PANELS ? m : 'thermal'
 })
 const panel = computed(() => PANELS[mode.value])
-const voiceTabs: Mode[] = ['thermal', 'fans', 'speed', 'chamber', 'align']
+const voiceTabs = MODES.map(m => m.key)
 useVoiceSurface({
   name: 'control',
-  options: () => ['temperature', 'fans', 'speed', 'chamber', 'thermalReport', 'history'],
   handle(id, n) {
     const pos = rowIndex(id, voiceTabs.length, voiceTabs.indexOf(mode.value), n)
     if (pos == null) return

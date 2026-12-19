@@ -2,7 +2,7 @@
   "version": 1,
   "maxSteps": 3,
   "transport": "POST /chat/completions",
-  "request": "Only map the final user utterance to available actions. Reply in the exact JSON format. Use [] for unsupported, ambiguous, negative, conditional or unsafe requests. Do not substitute a page for a request to change printer state. Never execute or explain. Only volumeLevel and brightnessLevel require a colon and an integer percent. All other tokens are literal. Do not repeat an action or adjust the same setting twice.",
+  "request": "Return exactly one JSON object with version 1 and actions. Map only the entire explicit user request to the listed actions in order. Use an empty actions array if any part is unsupported, ambiguous, negative, conditional, incomplete or unsafe. Never substitute a view for a printer change. No printer writes, device control, camera, playback, clicks, item selection or private data. Never execute or explain. Only volumeLevel and brightnessLevel take a colon and an integer percent. All other tokens are literal. Do not repeat an action or adjust the same setting twice.",
   "response": {
     "version": 1,
     "actions": [
@@ -54,8 +54,6 @@
     "volumeDown": "Volume down",
     "goBack": "Go back one level",
     "dismiss": "Close current report or overlay",
-    "showNumbers": "Show this screen’s spoken options",
-    "hideNumbers": "Hide numbers",
     "next": "Next list item or tab",
     "previous": "Previous list item or tab",
     "pageDown": "Next page",
@@ -64,8 +62,6 @@
     "last": "Last item",
     "codeOpen": "Expand running G-code",
     "codeClose": "Collapse G-code",
-    "cameraSmall": "Exit full screen camera",
-    "timelapses": "Timelapse library",
     "chartIn": "Zoom into history",
     "chartOut": "Zoom out of history",
     "chartEarlier": "Pan history earlier",

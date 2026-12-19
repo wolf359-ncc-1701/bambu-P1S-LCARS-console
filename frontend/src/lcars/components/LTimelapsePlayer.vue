@@ -65,7 +65,7 @@ import { stage } from '../stage'
 import { ui } from '../ui'
 import LBtn from './LBtn.vue'
 
-const props = defineProps<{ w: number, h: number, rec: LocalRec, title: string }>()
+const props = defineProps<{ w: number, h: number, rec: LocalRec, title: string, autoplay?: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 const { t } = useI18n()
 
@@ -184,10 +184,9 @@ const step = (d: number) => {
 }
 useVoiceSurface({
   name: 'player',
-  options: () => [playing.value ? 'recordPause' : 'recordPlay', 'recordBack', 'recordForward', 'first', 'last', 'recordClose'],
   handle(id) {
     switch (id) {
-      case 'recordPlay': if (!playing.value) play(); return true
+      case 'recordPlay': if (!playing.value) play(); return playing.value
       case 'recordPause': pause(); return true
       case 'recordForward': case 'pageDown': seek(want + Math.round(fps.value * 10)); return true
       case 'recordBack': case 'pageUp': seek(want - Math.round(fps.value * 10)); return true
@@ -237,6 +236,7 @@ const onHidden = () => { if (document.hidden) pause() }
 onMounted(() => {
   void stage // the stage scale is applied by the shell
   show(0)
+  if (props.autoplay && !document.hidden) play()
   ui.hold++
   document.addEventListener('visibilitychange', onHidden)
 })

@@ -12,7 +12,7 @@
       <LBtn v-else class="rf" slop="0 2 1 2" :label="t('x.reindex')" tone="g2" shape="pp" :disabled="!lan || (tab === 'tl' && !!shelf?.busy())" @press="tab === 'files' ? refresh() : shelf?.refresh()" />
     </div>
 
-    <LTimelapseShelf v-if="tab === 'tl'" ref="shelf" :lan="lan" :printing="busy" @count="tlCount = $event" @files="setTab('files')" />
+    <LTimelapseShelf v-if="tab === 'tl'" ref="shelf" :lan="lan" :local-only="localOnly" :printing="busy" @count="tlCount = $event" @files="setTab('files')" />
 
     <template v-else>
     <div ref="list" class="list lscroll stg" data-o="2">
@@ -29,7 +29,7 @@
         :class="{ on: f.path === sel?.path }"
         @click="select(f)"
       >
-        <span class="rec-i">{{ String(i + 1).padStart(2, '0') }}</span>
+        <span class="rec-sl" aria-hidden="true"></span>
         <span class="rec-n ell">{{ f.name }}</span>
         <span class="rec-s num">{{ size(f.size) }}</span>
         <span class="rec-d">{{ f.dir }}</span>
@@ -86,7 +86,7 @@
 </template>
 
 <script setup lang="ts">
-import { browseRows, useVoiceSurface } from '../voice/context'
+import { browseRows, fileMatch, selectRow, useVoiceSurface } from '../voice/context'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -117,8 +117,13 @@ const busy = computed(() => [GcodeState.Running, GcodeState.Pause, GcodeState.Pr
 
 /* the shelf on show, kept for the session */
 const TAB_KEY = 'lcars_lib_tab'
-const tab = ref<'files' | 'tl'>((() => { try { return sessionStorage.getItem(TAB_KEY) === 'tl' ? 'tl' : 'files' } catch { return 'files' } })())
-const setTab = (v: 'files' | 'tl') => {
+// Initial voice destinations bypass an unrelated printer scan. The query alone
+// never selects a file or starts playback.
+const target = router.currentRoute.value.query.v
+const localOnly = ref(target === 'local')
+const tab = ref<'files' | 'tl'>(target === 'files' ? 'files' : localOnly.value || target === 'tl' ? 'tl' : (() => { try { return sessionStorage.getItem(TAB_KEY) === 'tl' ? 'tl' : 'files' } catch { return 'files' } })())
+const setTab = (v: 'files' | 'tl', local = false) => {
+  localOnly.value = local
   if (v === 'tl' && state.value === 'loading') cancelRefresh()
   tab.value = v
   try { sessionStorage.setItem(TAB_KEY, v) } catch { /* private mode */ }
@@ -128,11 +133,17 @@ const shelf = ref<InstanceType<typeof LTimelapseShelf> | null>(null)
 const list = ref<HTMLElement | null>(null)
 useVoiceSurface({
   name: 'files',
+  blocked: () => starting.value,
   loading: () => state.value === 'loading',
-  options: () => files.value.length ? ['timelapses', 'first', 'last', 'refreshView', 'goBack', 'home']
-    : lan.value ? ['timelapses', 'refreshView', 'home'] : ['timelapses', 'settingsNetwork', 'home'],
+  findFile(name) {
+    if (tab.value !== 'files' || state.value !== 'ok' || starting.value) return { accepted: false }
+    const index = fileMatch(files.value, name)
+    if (index < 0) return { accepted: false, detail: t(index === -2 ? 'x.v_file_many' : 'x.v_file_none') }
+    return selectRow(index, files.value, f => { void select(f) }, list.value)
+  },
   handle(id, value) {
-    if (id === 'files' || id === 'timelapses') { setTab(id === 'timelapses' ? 'tl' : 'files'); return true }
+    if (id === 'files') { setTab('files'); return true }
+    if (id === 'timelapses') { setTab('tl', router.currentRoute.value.query.v === 'local'); return true }
     if (id === 'refreshView') {
       if (!lan.value || state.value === 'loading') return false
       void refresh()
@@ -370,10 +381,10 @@ onBeforeUnmount(() => {
 }
 .rec:active { opacity: .72; }
 .rec.on { background: var(--c1); }
-.rec.on .rec-i { background: var(--o4); }
-.rec-i { position: absolute; left: 0; top: 0; width: 28px; height: 36px; background: var(--c2); color: #000; font-size: 14px; line-height: 36px; text-align: center; font-weight: 600; }
-.rec-n { position: absolute; left: 34px; top: 3px; right: 68px; font-size: 15px; line-height: 17px; text-transform: none; }
-.rec-d { position: absolute; left: 34px; top: 21px; font-size: 11px; color: var(--g4); letter-spacing: .04em; }
+.rec.on .rec-sl { background: var(--o4); }
+.rec-sl { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; background: var(--c2); }
+.rec-n { position: absolute; left: 16px; top: 3px; right: 68px; font-size: 15px; line-height: 17px; text-transform: none; }
+.rec-d { position: absolute; left: 16px; top: 21px; font-size: 11px; color: var(--g4); letter-spacing: .04em; }
 .rec-s { position: absolute; right: 6px; top: 9px; font-size: 15px; color: var(--c4); }
 
 .det { position: absolute; left: calc(310px + var(--xw, 0px) * .55); top: 0; width: calc(222px + var(--xw, 0px) * .45); height: 268px; }

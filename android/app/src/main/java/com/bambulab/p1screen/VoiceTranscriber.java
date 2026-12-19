@@ -92,14 +92,12 @@ final class VoiceTranscriber implements AutoCloseable {
   boolean wakeOnly() { return wakeOnly; }
   String unresolved() { return unresolved; }
 
-  String finish(String choice, VoiceTurn turn, String previous) {
+  String finish(VoiceTurn turn, String previous) {
     stream.acceptWaveform(PAD, VoiceTurn.RATE);
     stream.inputFinished();
     drain();
     String vote = turn.vote();
     if (partial.isEmpty()) return "timeout";
-    if (choice != null && ("veto".equals(vote) || "uncertain".equals(vote))) return "cancel";
-    if (choice != null) return language.choose(choice, partial);
     String action = language.resolve(partial, vote, previous);
     if (!"unknown".equals(action) || vote != null) return action;
     String clipped = VoiceLanguage.clipped(partial, turn.agreement());

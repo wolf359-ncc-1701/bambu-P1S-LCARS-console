@@ -137,7 +137,7 @@
 
       <LBtn v-if="!isPaused" class="ctl c1 stg" data-o="4" :style="R.c1" :label="t('x.suspend')" tone="y" shape="pr" dot :disabled="!connected || !showPrintActions" @press="client.setPause()" />
       <LBtn v-else class="ctl c1 stg" data-o="4" :style="R.c1" :label="t('x.resume')" tone="c3" shape="pr" dot :disabled="!connected || !showPrintActions" @press="client.setResume()" />
-      <LBtn class="ctl c2 stg" data-o="4" :style="R.c2" :label="t('x.abort')" tone="r" shape="pr" dot :disabled="!connected || !showPrintActions" @press="abort" />
+      <LBtn class="ctl c2 stg" data-o="4" :style="R.c2" :label="t('x.abort')" tone="r" shape="pr" dot :disabled="!connected || !showPrintActions" @press="abort()" />
       <LBtn class="ctl c3 stg" data-o="4" :style="R.c3" :label="t('x.skip')" :tone="canSkip ? 'g3' : 'g1'" shape="pr" :disabled="!canSkip" @press="skipOpen = true" />
     </template>
 
@@ -214,7 +214,8 @@ import { etaAt, usePlant, t0, type SysId } from '../systems'
 import { amsPrefix } from '../../utils/ams'
 import { chamber } from '../chamber'
 import { same } from '../i18n'
-import { confirmPanel, ui } from '../ui'
+import { closeConfirm, confirmPanel, ui } from '../ui'
+import { ACTIVE, jobKey } from '../jobEnd'
 import LBtn from '../components/LBtn.vue'
 import LLights from '../components/LLights.vue'
 import LFdm from '../components/LFdm.vue'
@@ -403,22 +404,22 @@ const showCam = computed(() => {
 })
 useVoiceSurface({
   name: 'home',
-  options: () => {
-    if (!connected.value) return ['settingsDevice', 'settingsNetwork', 'battery', 'voice', 'history', 'settings']
-    const lens = camBig.value ? 'cameraSmall' : lanTarget() ? 'camera' : 'settingsNetwork'
-    if (!printing.value) return [lens, 'thermalReport', 'filament', 'files', 'briefing', 'history']
-    return [lens, camFolded.value ? 'codeClose' : 'codeOpen',
-      'progress', 'remaining', 'briefing', 'history', 'temperature', 'bed', 'chamber', 'layer', 'eta', 'nightWatch']
-  },
+  blocked: () => skipOpen.value,
   handle(id) {
+    if (id === 'stopRequest') {
+      if (!canRequestStop() || ui.confirm.show) return false
+      camBig.value = false
+      void abort(true)
+      return { accepted: true, detail: t('x.v_stop_touch') }
+    }
     if (id === 'goBack' || id === 'dismiss') {
       if (skipOpen.value) { skipOpen.value = false; return true }
       if (camBig.value) { camBig.value = false; return true }
       if (camHandFold.value) { camOpen(); return true }
     }
-    if (id === 'cameraSmall') {
+    if (id === 'cameraSmall' || id === 'camera') {
       if (!showCam.value) return false
-      camBig.value = false
+      camBig.value = id === 'camera'
       camOpen()
       return true
     }
@@ -626,9 +627,41 @@ const readyLines = computed(() => {
   return lines
 })
 
-const abort = async () => {
-  const ok = await confirmPanel({ title: t('x.abort_title'), body: t('x.abort_body'), ok: t('x.abort'), cancel: t('x.cancel'), tone: 'r' })
-  if (ok) client.setStop()
+// A spoken stop can only open the red touch dialog. Bind it to this printer
+// and job, revoke on disconnect, navigation or timeout. No voice path can press OK.
+const stopIdentity = () => {
+  const p = device.value
+  const serial = client.connectOptions?.serial
+  return connected.value && showPrintActions.value && serial && p && ACTIVE.includes(p.gcode_state) &&
+    !p.print_error && condition.value !== 'red' && jobKey(p) !== '||' ? [serial, jobKey(p)].join('/') : ''
+}
+const canRequestStop = () => Boolean(stopIdentity()) && !skipOpen.value && !document.hidden
+let revokeStop: (() => void) | undefined
+const abort = async (spoken = false) => {
+  const job = spoken ? stopIdentity() : ''
+  if (spoken && !job) return
+  const response = confirmPanel({ title: t('x.abort_title'), body: t('x.abort_body'), ok: t('x.abort'), cancel: t('x.cancel'), tone: 'r' })
+  if (!spoken) {
+    if (await response) client.setStop()
+    return
+  }
+  const dialog = ui.confirm.resolve
+  const deadline = performance.now() + 15_000
+  let revoked = false
+  const cancel = () => {
+    revoked = true
+    if (ui.confirm.resolve === dialog) closeConfirm(false)
+  }
+  revokeStop = cancel
+  const timer = window.setTimeout(cancel, 15_000)
+  const unwatch = watch(stopIdentity, now => { if (now !== job) cancel() }, { flush: 'sync' })
+  document.addEventListener('visibilitychange', cancel)
+  const ok = await response
+  window.clearTimeout(timer)
+  unwatch()
+  document.removeEventListener('visibilitychange', cancel)
+  if (revokeStop === cancel) revokeStop = undefined
+  if (ok && !revoked && performance.now() < deadline && canRequestStop() && stopIdentity() === job) client.setStop()
 }
 
 /* ---- the replication loop: the head traces the model's outline at the current layer ----
@@ -773,6 +806,7 @@ onMounted(() => {
   scheduleDiag()
 })
 onBeforeUnmount(() => {
+  revokeStop?.()
   window.clearInterval(pickTimer)
   window.clearTimeout(pctTimer)
   Object.values(enterRaf).forEach(id => window.cancelAnimationFrame(id ?? 0))

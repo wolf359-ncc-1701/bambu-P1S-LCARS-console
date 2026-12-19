@@ -113,41 +113,17 @@ public final class VoiceLanguageTest {
   }
 
   private static void followUps(VoiceLanguage language) {
-    expect(language, "choiceUp", "再大一点", "调高一点", "a little higher");
-    expect(language, "choiceDown", "低一点", "再小点", "turn it down");
-    expect(language, "choiceLeft", "还剩多少", "how much is left");
+    expect(language, "unknown", "再大一点", "调高一点", "a little higher");
+    expect(language, "unknown", "低一点", "再小点", "turn it down");
+    expect(language, "remaining", "还剩多少", "how much is left");
     check("brighter", "大一点", language.resolve("大一点", null, "brightnessLevel:35"));
     check("dimmer", "低一点", language.resolve("低一点", null, "fullBright"));
     check("volumeUp", "higher", language.resolve("higher", null, "volumeDown"));
     check("volumeDown", "低一点", language.resolve("低一点", null, "volumeLevel:100"));
     check("volumeLevel:25", "调到", language.resolve("再调到百分之二十五", null, "volumeUp"));
-    check("choiceUp", "unrelated", language.resolve("大一点", null, "camera"));
-    check("choiceDown", "bad context", language.resolve("低一点", null, "volumeLevel:101"));
-    check("choiceDown", "bad context", language.resolve("低一点", null, "brightnessLevel:3:5"));
-    String[][] choices = {{"choiceUp", "brighter", "volumeUp"}, {"choiceDown", "dimmer", "volumeDown"},
-        {"choiceLeft", "remaining", "progress"}};
-    for (String[] choice : choices) {
-      String key = choice[0];
-      boolean left = "choiceLeft".equals(key);
-      for (String t : new String[]{"第一个", "第一项", "1", "the first one", "one", "option 1",
-          left ? "剩余时间" : "亮度", left ? "time left" : "screen brightness",
-          left ? "我选剩余时间" : "选屏幕亮度"}) {
-        check(choice[1], key + " " + t, language.choose(key, t));
-      }
-      for (String t : new String[]{"第二个", "选第二项", "二", "second", "two", "the second one",
-          left ? "打印进度" : "音量", left ? "print progress" : "volume",
-          left ? "the print progress" : "I choose volume"}) {
-        check(choice[2], key + " " + t, language.choose(key, t));
-      }
-      for (String t : new String[]{null, "", "不要第一个", "第一或第二", "一百", "第三个", "十一个",
-          "我没说第二个", "亮度和音量", "第一个音量", "剩余时间还是打印进度", "not the second",
-          "first and second", "second or first", "twenty one", "two one", "2 one", "one one",
-          left ? "volume" : "progress"}) {
-        blocked(t, language.choose(key, t));
-      }
-    }
-    blocked("unknown key", language.choose("lightOn", "第一个"));
-    blocked("null key", language.choose(null, "second"));
+    check("unknown", "unrelated", language.resolve("大一点", null, "camera"));
+    check("unknown", "bad context", language.resolve("低一点", null, "volumeLevel:101"));
+    check("unknown", "bad context", language.resolve("低一点", null, "brightnessLevel:3:5"));
   }
 
   private static void natural(VoiceLanguage language) {
@@ -228,7 +204,7 @@ public final class VoiceLanguageTest {
         "别看耗材算了看看手机电量", "查看耗材不对看手机电量不对看仓温", "把声音和亮度都调低",
         "风扇调大一点", "把画面放大一点", "门灯打开一下", "关闭报警", "关闭热床", "把仓温提高一点",
         "我们在讨论屏幕亮度", "明天几点能打车", "电脑卡了", "打印进度和剩余时间", "我看不清打印进度了吗",
-        "don't turn up the volume", "do not make it brighter", "stop printing", "can you turn it on and then off",
+        "don't turn up the volume", "do not make it brighter", "do not stop printing", "can you turn it on and then off",
         "set the nozzle temperature to fifty", "open camera then go home", "not the volume, I mean brightness"}) {
       blocked(t, language.resolve(t, null, "volumeUp"));
     }
@@ -236,7 +212,6 @@ public final class VoiceLanguageTest {
 
   public static void main(String[] args) {
     VoiceLanguage language = new VoiceLanguage();
-    check("volumeDown", "volume in a choice", language.choose("choiceDown", "VOLUM"));
     blocked("no standalone volume edit", language.resolve("volum", null, null));
     check("remaining", "short final word", VoiceLanguage.clipped("Time remain", "remaining"));
     check("mute", "confirmed", VoiceLanguage.clipped("MUTE AUDI", "mute"));

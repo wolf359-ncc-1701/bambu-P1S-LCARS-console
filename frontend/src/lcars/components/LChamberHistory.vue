@@ -394,9 +394,7 @@ const canPanLeft = computed(() => samples.value.length > 0 && (!isLiveTail.value
 const canPanRight = computed(() => panWindow.value !== null && panWindow.value.to < Date.now() - 15_000)
 useVoiceSurface({
   name: 'history',
-  options: () => ['historyHour', 'historySix', 'historyDay', 'historyWeek', 'history', 'dismiss',
-    'chartEarlier', 'chartIn', 'chartOut', 'chartLater', 'chartLatest', showBed.value ? 'bedHide' : 'bedTrace',
-    showPtc.value ? 'ptcHide' : 'ptcTrace'],
+  loading: () => loading.value,
   handle(id, n) {
     switch (id) {
       case 'pick': {

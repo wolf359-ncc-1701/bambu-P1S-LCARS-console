@@ -20,7 +20,7 @@ final class VoiceLanguage {
       "progress", "remaining", "temperature", "bed", "chamber", "history", "filament", "alerts",
       "battery", "batteryTemp", "time", "date", "briefing", "diagnose", "thermalReport",
       "nightWatch", "eta", "layer", "remainingLayers", "historyHour", "historySix", "historyDay",
-      "historyWeek", "showNumbers", "hideNumbers", "timelapses", "settingsChamber", "voiceGuide",
+      "historyWeek", "timelapses", "settingsChamber", "voiceGuide",
       "settingsDisplay", "settingsDevice", "settingsNetwork", "settingsSoftware", "settingsDiagnostics",
       "settingsStandby", "settingsModes", "codeOpen", "codeClose"));
   private static final Set<String> LOCAL = new HashSet<>(Arrays.asList(
@@ -32,19 +32,19 @@ final class VoiceLanguage {
       "cuesOn", "cuesOff", "replyOn", "replyOff", "briefing", "diagnose", "thermalReport",
       "nightWatch", "eta", "layer", "remainingLayers", "historyHour", "historySix", "historyDay",
       "historyWeek", "undo", "goBack", "dismiss", CANCEL,
-      "showNumbers", "hideNumbers", "next", "previous", "pageDown",
+      "next", "previous", "pageDown",
       "pageUp", "first", "last", "refreshView", "codeOpen",
-      "codeClose", "cameraSmall", "timelapses", "recordPlay", "recordPause",
+      "codeClose", "cameraSmall", "timelapses", "recordLatest", "recordPlay", "recordPause",
       "recordForward", "recordBack", "recordClose", "chartIn", "chartOut",
       "chartEarlier", "chartLater", "chartLatest", "bedTrace", "bedHide",
       "ptcTrace", "ptcHide", "settingsDevice", "settingsNetwork", "settingsChamber",
       "settingsSoftware", "settingsDiagnostics", "settingsDisplay", "settingsStandby", "settingsModes",
       "voiceGuide", "modelSettings", "followOn", "followOff", "wakeUp",
-      "wakeDown", "wakeDefault", "endTurn" ));
+      "wakeDown", "wakeDefault", "stopRequest", "endTurn" ));
 
   static boolean executable(String key) {
     return key != null && !CANCEL.equals(key) && !"endTurn".equals(key)
-        && (LOCAL.contains(key) || GUARDED.contains(key)
+        && (LOCAL.contains(key) || GUARDED.contains(key) || fileToken(key)
         || key.matches("(?:brightnessLevel|volumeLevel|wakeLevel):(?:0|[1-9][0-9]?|100)|pick:[1-9][0-9]?"));
   }
 
@@ -111,6 +111,8 @@ final class VoiceLanguage {
   private static final Pattern VETO = Pattern.compile(
       "不要|不用|不必|不准|不许|不想|不需要|别|禁止|没有让|没让|没叫|算了|算啦|取消|停止打印|暂停打印"
       + "|(?:^| )(?:no|not|dont|never|cancel|stop printing|stop the print|never mind)(?: |$)");
+  private static final Pattern STOP_REQUEST = Pattern.compile(
+      "(?:停止|终止|中止)(?:当前|本次)?打印|(?:stop|abort) (?:printing|(?:the |this )?(?:print|print job))");
   private static final Pattern CORRECTION = Pattern.compile(
       "不对(?:应该是|我是说|是)?|不是是|说错了是?|算了| (?:no )?i mean | i meant |[不部]队是?");
 
@@ -118,13 +120,23 @@ final class VoiceLanguage {
     String text = normalize(transcript);
     if (text.isEmpty()) return UNKNOWN;
     if (CANCEL.equals(keyword) || "veto".equals(keyword)) return CANCEL;
+    // This is only a request for the existing touch-only dialog. It may
+    // never be corrected, composed, confirmed or dispatched by a model.
+    if (STOP_REQUEST.matcher(text).matches()) return keyword == null ? "stopRequest" : CANCEL;
     Matcher correction = CORRECTION.matcher(text);
     String action = correction.find() ? correct(text, correction) : single(text, previous);
-    // Short acoustic negatives sometimes fire inside a complete neutral question
-    // (e.g. 热不热). Only a full, non-negated readout may survive that disagreement.
-    if ("uncertain".equals(keyword)) return READ_ONLY.contains(action) ? action : CANCEL;
+    // One weak acoustic negative can occur inside 热不热 or 快进十秒. Limit the
+    // seek exception to the full literal, never a correction, alias, or playback start.
+    if ("uncertain".equals(keyword)) {
+      if ("recordForward".equals(action) && ("快进十秒".equals(text) || "快进10秒".equals(text))) return action;
+      return READ_ONLY.contains(action) ? action : CANCEL;
+    }
     if (UNKNOWN.equals(action) || CANCEL.equals(action)) return action;
     if (GUARDED.contains(action)) return action.equals(keyword) ? action : CANCEL;
+    // An Android-settings keyword can be the suffix of the longer console
+    // destination. Only the in-app view may win this exact disagreement.
+    if ("displaySettings".equals(keyword) && "settingsDisplay".equals(action) &&
+        "打开显示设置".equals(text)) return action;
     if (keyword != null && !keyword.isEmpty() && !action.equals(keyword)
         && !("brightnessLevel".equals(keyword) && action.startsWith("brightnessLevel:"))
         && !("volumeLevel".equals(keyword) && action.startsWith("volumeLevel:"))) return CANCEL;
@@ -135,6 +147,7 @@ final class VoiceLanguage {
     if (VETO.matcher(text).find() && !text.equals("取消静音") && !text.equals("取消提示音")
         && !text.equals("取消语音回复")) return CANCEL;
     String action = catalog.get(text);
+    if ("stopRequest".equals(action)) return CANCEL;
     // The transcriber writes 舱灯 for 仓灯. Keep exact word boundaries and
     // require the same dual acoustic vote as the original spelling.
     if (action == null && text.endsWith("舱灯")) action = catalog.get(text.replace("舱灯", "仓灯"));
@@ -169,8 +182,7 @@ final class VoiceLanguage {
     int start = marker.start(), end = marker.end();
     if (start == 0 || end == text.length() || marker.find()) return CANCEL;
     String first = single(text.substring(0, start).trim(), null);
-    if (UNKNOWN.equals(first) || CANCEL.equals(first) || GUARDED.contains(first)
-        || first.startsWith("choice")) return CANCEL;
+    if (UNKNOWN.equals(first) || CANCEL.equals(first) || GUARDED.contains(first)) return CANCEL;
     String rest = text.substring(end).trim();
     boolean uncertain = text.startsWith("不队", start) || text.startsWith("部队", start);
     if (!uncertain && !text.startsWith("算了", start)) {
@@ -194,10 +206,10 @@ final class VoiceLanguage {
   }
 
   private static final Pattern REQUEST = Pattern.compile(
-      "(?:麻烦你?|请你?|能不能|可不可以|可以)?(?:帮我|给我|让我|我想|替我)"
-      + "|麻烦你?|请你?|能不能|可不可以|please |(?:can|could|would) you (?:please )?");
+      "(?:麻烦你?|请你?|能不能|可不可以|可以)?(?:帮我|给我|让我|我想要?|替我)"
+      + "|麻烦你?|请你?|能不能|可不可以|please |i (?:want to |would like to |d like to )|id like to |(?:can|could|would) you (?:please )?");
 
-  private static String request(String text) {
+  static String request(String text) {
     Matcher lead = REQUEST.matcher(text);
     int start = lead.lookingAt() ? lead.end() : 0;
     int end = text.length();
@@ -209,16 +221,29 @@ final class VoiceLanguage {
   private String local(String text, String previous) {
     text = request(text);
     String id = catalog.get(text);
-    if (id != null) return GUARDED.contains(id) ? CANCEL : id;
+    if (id != null) return GUARDED.contains(id) || "stopRequest".equals(id) ? CANCEL : id;
+    Matcher path = DESTINATION.matcher(text);
+    if (path.matches()) {
+      String target = catalog.get(path.group(1));
+      if (target != null && NAVIGATION.contains(target)) return target;
+    }
+    String search = fileByName(text);
+    if (search != null) return search;
     String shortcut = handsFree(text);
     if (shortcut != null) return shortcut;
     int context = axis(previous);
-    if (UP.matcher(text).matches()) return change(context, true);
-    if (DOWN.matcher(text).matches()) return change(context, false);
+    if (UP.matcher(text).matches() || DOWN.matcher(text).matches()) {
+      boolean up = UP.matcher(text).matches();
+      if (CHART_CONTEXT.contains(previous)) return up ? "chartIn" : "chartOut";
+      return change(context, up);
+    }
     if (LEFT.matcher(text).matches()) {
-      if ("progress".equals(previous)) return "progress";
-      if ("remaining".equals(previous)) return "remaining";
-      return "choiceLeft";
+      if ("progress".equals(previous) || "battery".equals(previous) || "filament".equals(previous)) return previous;
+      if ("remaining".equals(previous) || "eta".equals(previous)) return "remaining";
+      if ("layer".equals(previous) || "remainingLayers".equals(previous)) return "remainingLayers";
+      // A bare "how much is left?" normally asks about this print. Recent
+      // battery, filament or layer questions keep their own subject above.
+      return "remaining";
     }
     String value = level(text, context);
     if (!UNKNOWN.equals(value)) return value;
@@ -274,12 +299,23 @@ final class VoiceLanguage {
     }
   }
 
+  // Strip navigation verbs only when the *entire* remaining object names
+  // a known view. A partial name must never become a click or a device action.
+  private static final Set<String> NAVIGATION = new HashSet<>(Arrays.asList(
+      "settingsDevice", "settingsNetwork", "settingsChamber", "settingsSoftware", "settingsDiagnostics",
+      "settingsDisplay", "settingsStandby", "settingsModes", "voiceGuide", "modelSettings", "voice",
+      "history", "historyHour", "historySix", "historyDay", "historyWeek", "alerts", "timelapses",
+      "fans", "speed", "files", "control", "filament", "thermalReport", "briefing", "battery", "layer"));
+  private static final Pattern DESTINATION = Pattern.compile(
+      "(?:(?:直接)?(?:进入|转到|[带代]我去|打开|显示|调出|跳转到|跳到|去|看下|看看|看一下|查看|切换到|切到|切回|返回)"
+      + "(?:控制台的?|设置(?:里|里面|中)的?)?|(?:open|show|view|switch to|go to|take me to) (?:the )?)"
+      + "(.{2,36}?)(?:页面|界面|这一页| screen| page)?");
   private static final Pattern LOOK = Pattern.compile(
       "看[看砍]|看一下|看一看|看下|查看一下|查看|看|查一下|查询|查查|调出|显示一下|显示|告诉我|问一下|知道");
   // Confusable syllables are scoped to their noun or operation. In particular none of
   // these substitutions can change a lamp or a phone command in the catalog.
   private static final Pattern POWER_WORD = Pattern.compile("(?:手机|电池)?[电店][量亮两]");
-  private static final String CHAMBER = "(?:[仓舱苍沧参餐][温瘟]|[仓舱]内温度|[仓舱]里(?:面)?的温度)";
+  static final String CHAMBER = "(?:[仓舱苍沧参餐][温瘟]|[仓舱]内温度|[仓舱]里(?:面)?的温度)";
   private static final String HISTORY = "(?:的)?(?:" + CHAMBER
       + "|温度|参问)(?:的)?(?:历史|曲线?|历史曲线|趋势|变化|历史变化|走势|怎么样|如何|波动大[吗马]?)?";
   private static final String PERIOD = "(?:最近|过去|近|最新|这)?";
@@ -289,17 +325,17 @@ final class VoiceLanguage {
   private static final String HEAT = "(?:现在)?的?(?:温度(?:是?多少度?|怎么样|如何)?|有?(?:多少度|几度|多热|热不热))";
   private static final Grammar QUESTIONS = new Grammar(
     new Rule("remaining", NOW + JOB + "(?:大概|估计|预计)?(?:还(?:需要|要|得|能有|剩下?|需|有)?)?"
-        + "(?:再)?(?:等|跑|打印)?(?:多久|多长时间|多少时间|几分钟|多少分钟|多少个小时|几个小时)"
+        + "(?:再)?(?:等|跑|打印?)?(?:多久|多长时间|多少时间|几分钟|多少分钟|多少个小时|几个小时)"
         + "(?:(?:才|就)?(?:能|可以|会)?" + FINISH + ")?了?|剩余时间"),
     new Rule("progress", NOW + "(?:已经)?" + JOB
         + "(?:(?:打印?|大)到哪[里儿]?|打印?[得的]怎么样|打印?了(?:百分之)?多少|"
         + "任务完成多[少上]|完成了?(?:百分之)?多少|进度(?:是多少|怎么样|如何)?|打印进度)了?"),
-    new Rule("eta", JOB + "(?:算算|算一下|大概|估计|预计)?(?:几点钟?|什么时候)"
+    new Rule("eta", JOB + "(?:算算|算一下|大概|估计|预计)?(?:几点钟?|什么时候|啥时候)"
         + "(?:才)?(?:能|可以|会)?" + FINISH + "(?:了)?|预计(?:完成|结束)时间"),
-    new Rule("layer", "(?:现在|当前)?(?:已经)?(?:打印?到|是)?(?:第几|哪一?)层了?|当前层数"),
+    new Rule("layer", "(?:现在|当前)?(?:已经)?(?:打印?到|是)?(?:第几|几|哪一?)层了?|当前层数"),
     new Rule("remainingLayers", "(?:现在)?还(?:剩下?|有)(?:几|多少)层(?:没打印?|要打印?)?|剩余层数"),
     new Rule("thermalReport", NOW + "(?:(?:各个|各处|所有|全部|整体)的?温度(?:怎么样|如何)?"
-        + "|温度(?:现在)?(?:怎么样|如何|情况|多少|总览)了?)|现在多少度"),
+        + "|温度(?:现在)?(?:怎么样|如何|情况|多少|总[览揽])了?)|现在多少度"),
     new Rule("temperature", NOW + "(?:喷嘴|喷头|喝嘴)" + HEAT),
     new Rule("bed", NOW + "(?:热床|这床|热板|打印床)" + HEAT),
     new Rule("chamber", NOW + CHAMBER + "(?:现在)?(?:是?多少度?|怎么样|高吗)?|"
@@ -317,7 +353,9 @@ final class VoiceLanguage {
     new Rule("briefing", "(?:来|给我)?(?:个|一份|一个)?(?:[舰剑]桥|状态)?简报|"
         + "汇报(?:一下)?(?:目前的|现在的|当前的)?(?:情况|状态|态势)|全局状态|整体情况|系统概览"),
     new Rule("diagnose", "(?:这是|刚才|现在)?(?:怎么回事|怎么了|出什么事了|什么情况|有问题吗|有异常吗)"),
-    new Rule("voice", "我(?:能|可以)说(?:些)?什么|教我怎么用语音|(?:都)?支持(?:哪些|什么)(?:语音)?指令|语音(?:帮助|指令|设置)"),
+    new Rule("voiceGuide", "(?:我|这里|你)?(?:都)?(?:能|可以)(?:说(?:些)?什么|做什么|干什么|干嘛)"
+        + "|教我怎么用语音|(?:都)?支持(?:哪些|什么)(?:语音)?指令|语音帮助"),
+    new Rule("voice", "语音(?:指令|设置)"),
     new Rule("time", "(?:现在|当前)几点钟?了?|现在的时间|当前时间"),
     new Rule("date", "今天是?(?:星期几|周几|几月几号|几号)|今天的日期")
   );
@@ -383,8 +421,10 @@ final class VoiceLanguage {
     new Rule("volumeDown", "(?:the volume is |its )too loud|"
         + "(?:turn (?:the )?volume down|turn down (?:the )?volume|(?:lower|decrease) (?:the )?volume)" + LITTLE
         + "|(?:make it )?" + AMOUNT + "quieter"),
-    new Rule("remaining", "how (?:much time|long) (?:do we have |is )?(?:left|remaining)(?: on the print)?"
-        + "|how long (?:until|till) (?:the print|my print|it) (?:is (?:done|finish(?:ed)?)|finishes)|time (?:left|remaining)"),
+    new Rule("remaining", "(?:know |tell me )?how (?:much time|long) (?:do we have |is )?(?:left|remaining)(?: on the print)?"
+        + "|(?:know |tell me )?how (?:much longer|long) (?:does (?:this|the|my) print (?:need|have left)|"
+        + "will (?:this|the|my) print take|do (?:i|we) (?:still )?have to wait)"
+        + "|(?:know |tell me )?how long (?:until|till) (?:the print|my print|it) (?:is (?:done|finish(?:ed)?)|finishes)|time (?:left|remaining)"),
     new Rule("progress", "(?:show (?:me )?|whats |what is )?(?:the )?(?:print |printing )?progress|how far along is the print"),
     new Rule("eta", "when will (?:the print|it) (?:finish|be done)|what time will (?:it|the print) (?:finish|be done)"),
     new Rule("layer", "(?:what|which) layer (?:are we|is it) on|current layer"),
@@ -410,26 +450,29 @@ final class VoiceLanguage {
     new Rule("batteryTemp", ASK + "(?:battery|phone) temperature|how hot is the battery"),
     new Rule("filament", "how much filament (?:is |do we have )?left|" + ASK + "filament(?: status)?"),
     new Rule("alerts", "(?:are there )?any (?:alerts|warnings|errors)|show (?:me )?(?:the )?alerts"),
-    new Rule("voice", "what can i say|what commands (?:can i use|do you support)|show me the commands"),
+    new Rule("voiceGuide", "what can i (?:say|do here)|what commands (?:can i use|do you support)|show (?:me the commands|options?)"),
     new Rule("time", "what time is it(?: now)?|tell me the time"),
     new Rule("date", "what day is it(?: today)?|what(?:s| is) (?:todays|the) date"),
     new Rule("undo", "undo (?:the |my )?(?:last )?(?:adjustment|change)")
   );
 
+  private static final Set<String> CHART_CONTEXT = new HashSet<>(Arrays.asList(
+      "history", "historyHour", "historySix", "historyDay", "historyWeek", "chartIn", "chartOut",
+      "chartEarlier", "chartLater", "chartLatest", "bedTrace", "bedHide", "ptcTrace", "ptcHide"));
   private static final int SCREEN = 1, AUDIO = 2;
   private static final Pattern UP = Pattern.compile(
       "(?:再|在|稍微)?(?:调|调得)?(?:大|高|多)" + STEP
-      + "|(?:再)?(?:调高|调大|提高)|(?:a little |a bit )?(?:higher|more)|turn it up");
+      + "|(?:再)?(?:调高|调大|提高)|(?:a little |a bit )?(?:higher|more|bigger)|turn it up");
   private static final Pattern DOWN = Pattern.compile(
       "(?:再|稍微)?(?:调|调得)?(?:小|低|少)" + STEP
-      + "|(?:再)?(?:调低|调小|降低)|(?:a little |a bit )?(?:lower|less)|turn it down");
+      + "|(?:再)?(?:调低|调小|降低)|(?:a little |a bit )?(?:lower|less|smaller)|turn it down");
   private static final Pattern LEFT = Pattern.compile(
       "(?:现在)?还(?:剩下?|有)多少了?|剩下多少|how much (?:is |do we have )?left");
 
   private static String change(int target, boolean up) {
     if (target == SCREEN) return up ? "brighter" : "dimmer";
     if (target == AUDIO) return up ? "volumeUp" : "volumeDown";
-    return up ? "choiceUp" : "choiceDown";
+    return UNKNOWN;
   }
 
   private static final Pattern PRIOR_LEVEL = Pattern.compile("(brightnessLevel|volumeLevel):(?:0|[1-9][0-9]?|100)");
@@ -526,27 +569,117 @@ final class VoiceLanguage {
     return (target == SCREEN ? "brightnessLevel:" : "volumeLevel:") + n;
   }
 
-  // Match a complete ordinal. A bare number is neither an option nor a percentage.
-  private static final String ORDINAL_NUM = "([一二三四五六七八九十两0-9]{1,3})";
-  private static final Pattern ORDINAL = Pattern.compile(
-      "(?:(?:点一下|点击|点|选择?|打开|查看|看看?|切到|跳到)?第" + ORDINAL_NUM + "(?:个|项|条|路|卷|盘|段|号|个文件|个录像|个选项|个耗材|个料槽)?"
-      + "|(?:点一下|点击|点|选中|选择?|打开|编号|序号)" + ORDINAL_NUM + "(?:号|号位|号料槽|号槽|号选项)?"
-      + "|" + ORDINAL_NUM + "(?:号|号位|号料槽|号槽|号选项))");
-  private static final Pattern ORDINAL_EN = Pattern.compile(
-      "(?:(?:select|choose|pick|open|show|go to) )?(?:the )?(?:(?:option|number|item|slot|recording|file) "
-      + "([a-z0-9 -]{1,15})|(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(?: one| item| option| file| slot| recording)?)");
+  // Generic ordinals address the current semantic list only. A named object must
+  // retain its destination and is handled by VoicePlan, never as a bare pick.
+  private static final String NUM = "[一二三四五六七八九十两0-9]{1,3}";
   private static final String[] ORDINALS = {"first", "second", "third", "fourth", "fifth", "sixth",
       "seventh", "eighth", "ninth", "tenth"};
+  private static final String ORDER = "(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)";
+  private static final String SELECT = "(?:选中|选择?|打开|查看|看看?|切到|跳到)?";
+  private static final String SELECT_EN = "(?:(?:select|choose|pick|open|show(?: me)?|view|go to) )?(?:the )?";
+  private static final Pattern ORDINAL = Pattern.compile(
+      SELECT + "第(" + NUM + ")(?:个|项|条|段)?|选择?(" + NUM + ")号?"
+      + "|" + SELECT_EN + "(?:(?:item|number) ([a-z0-9 -]{1,15})|(" + ORDER + ")(?: one| item)?)");
+  private static final Pattern NAMED = Pattern.compile(SELECT + "(?:第(" + NUM + ")"
+      + "(个文件|条(?:警报|告警|报警|报错)|段(?:录像|视频|延时摄影)|个录像|卷耗材|个料槽)"
+      + "|(?:a ?m ?s ?的?)? ?(?:第(" + NUM + ")(?:个)?(?:料?槽|槽位)|(" + NUM + ")号(?:料?槽|槽位)))");
+  private static final String LIST = "(file?|(?:a ?m ?s )?slot|aler[t]?|warning|recording|timelapse)";
+  private static final Pattern NAMED_EN = Pattern.compile(SELECT_EN + "(?:(" + ORDER + ") " + LIST
+      + "|" + LIST + " (?:number )?([a-z0-9 -]{1,15}))");
+
+  private static int ordinal(String word) {
+    int index = Arrays.asList(ORDINALS).indexOf(word);
+    return index >= 0 ? index + 1 : number(word);
+  }
+
+  static String namedSelection(String text) {
+    Matcher m = NAMED.matcher(text);
+    String list;
+    int n;
+    if (m.matches()) {
+      String object = m.group(2);
+      n = number(m.group(1) != null ? m.group(1) : m.group(3) != null ? m.group(3) : m.group(4));
+      if ("个文件".equals(object)) list = "files";
+      else if (object != null && object.startsWith("条")) list = "alerts";
+      else if (object != null && (object.startsWith("段") || object.equals("个录像"))) list = "timelapses";
+      else list = "filament";
+    } else {
+      m = NAMED_EN.matcher(text);
+      if (!m.matches()) return null;
+      String object = m.group(2) != null ? m.group(2) : m.group(3);
+      n = ordinal(m.group(1) != null ? m.group(1) : m.group(4));
+      if ("file".equals(object) || "fil".equals(object)) list = "files";
+      else if (object.endsWith("slot")) list = "filament";
+      else if (object.startsWith("aler") || object.equals("warning")) list = "alerts";
+      else list = "timelapses";
+    }
+    return n > 0 && n <= 99 ? list + ",pick:" + n : null;
+  }
+
+  // A spoken search term is a label for a local list, never a path. Keep it
+  // out of the model contract, generic multi-step grammar and stored context.
+  // A spoken 叫 often decodes as 脚. Accept it only as the naming verb
+  // in 打开叫…的文件. Never substitute characters inside the search term.
+  private static final Pattern FIND_FILE = Pattern.compile(
+      "(?:打开|查看|预览|找一下|找到|选中|搜索)(?:一下)?(?:名字里有|名字包含|文件名包含|名称里有|名为|叫做?|脚|名称包含)"
+      + "([a-z0-9一-鿿 -]{2,38}?)的(?:打印)?文件|(?:打开|查看|预览|查找|搜索)(?:打印)?文件(?:名)? ?([a-z0-9一-鿿 -]{2,38})"
+      + "|(?:find|show|open|preview|select) (?:the )?(?:print )?file (?:called |named |containing )?([a-z0-9 -]{2,36})");
+  private static final Pattern TERM = Pattern.compile("[a-z0-9一-鿿][a-z0-9一-鿿 -]{0,34}[a-z0-9一-鿿]");
+  private static final Pattern NOT_NAME = Pattern.compile(
+      "然后|并且|顺便|接着|之后|再(?:打|选|看|放|调|去|开|关)|取消|删除|启动|开始|停止|关机|加热|暂停|"
+      + "密码|密钥|第[一二三四五六七八九十两0-9]+|列表|设置|详情|(?:^| )(?:and|then|delete|print|stop|start|cancel|password|key|number)(?: |$)");
+  static boolean fileToken(String key) {
+    if (key == null || !key.startsWith("findFile:")) return false;
+    String name = key.substring(9);
+    return TERM.matcher(name).matches() && !NOT_NAME.matcher(name).find() && !VETO.matcher(name).find()
+        && !name.matches("[0-9 -]+");
+  }
+  private static String fileByName(String text) {
+    Matcher m = FIND_FILE.matcher(text);
+    if (!m.matches()) return null;
+    String name = m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : m.group(3);
+    String key = "findFile:" + name.trim();
+    return fileToken(key) ? key : UNKNOWN;
+  }
+
   private static final Pattern SENSITIVITY = Pattern.compile("^(?:把|将)?(?:唤醒词?)?灵敏度(.+)$");
   private static final Pattern SENSITIVITY_EN = Pattern.compile("^(?:set |change |adjust )?(?:the )?(?:wake )?sensitivity (.+)$");
-  private static final Pattern GCODE = Pattern.compile(
-      "(?:看一下|看看|显示|展开|打开|查看|看|给我看|显示当前|查看当前|收起|关闭|隐藏|折叠)? ?(?:g ?-? ?(?:代码|code)|[机基鸡记句]代码)");
+  private static final String CODE = "(?:g ?-? ?(?:代码|code)|[机基鸡记句剧]代码)";
+  private static final String HOME_CODE = "(?:(?:主页|首页|主屏幕?)(?:上|里)?的?)? ?" + CODE;
+  private static final String EN_CODE = "(?:the )?g[ -]?code(?: on (?:the )?home (?:page|screen))?";
+  private static final Pattern OPEN_CODE = Pattern.compile(
+      "(?:看一下|看看|显示|展开|打开|查看|看|给我看|显示当前|查看当前|调出)?" + HOME_CODE
+      + "|(?:把|将)?" + HOME_CODE + " ?(?:展开|打开|显示出来|展开来|调出来)|(?:show|expand|open) " + EN_CODE);
+  private static final Pattern CLOSE_CODE = Pattern.compile(
+      "(?:收起|关闭|隐藏|折叠)" + HOME_CODE + "|(?:把|将)?" + HOME_CODE
+      + " ?(?:收起来?|关掉|关闭|隐藏|折叠(?:起来)?)|(?:hide|collapse|close) " + EN_CODE);
+  private static final Pattern CHAMBER_SETTINGS = Pattern.compile(
+      "(?:进入|调出|查看|看看|打开|切换到|切到|去)?" + CHAMBER + "的?(?:设置|配置)(?:面板|界面|页面)?");
+  private static final Pattern LATEST = Pattern.compile(
+      "(?:播放|打开|看看?|回放|调出)(?:本地)?(?:最新|最近)(?:的)?(?:一段|一个)?(?:的)?(?:本地)?(?:已?下载(?:好)?的?)?"
+      + "(?:延时(?:摄影|录像|视频)|录像|视频)"
+      + "|(?:play|watch|show me) (?:the )?(?:latest|newest|most recent) (?:local |downloaded )?"
+      + "(?:recording|video|time ?lapse(?: video)?)");
 
   private static String handsFree(String text) {
     // Whole-utterance confusions from the on-device bilingual transcriber. Limit these to
-    // display and list operations. No fuzzy edit distance, number guesses or control verbs.
+    // display, list and player operations. No fuzzy edit distance, number guesses or control verbs.
     switch (text) {
       case "岩石摄影": case "延迟摄影": case "延时摄像": return "timelapses";
+      case "参观设置": return "settingsChamber";
+      case "现在达到几层了": return "layer";
+      case "我们下一个": return "next";
+      case "滚到底": case "翻到最下面": return "last";
+      case "show co": return "codeOpen";
+      case "欢迎回到顶部": return "first";
+      case "整开句代码": case "shogi co": return "codeOpen";
+      case "hi g co": return "codeClose";
+      case "exit full scre": return "cameraSmall";
+      case "play record": return "recordPlay";
+      case "hideb trace": return "bedHide";
+      case "device li": return "settingsDevice";
+      case "快腿": case "快腿十秒": case "快退十秒": case "快退10秒": return "recordBack";
+      case "快进十秒": case "快进10秒": return "recordForward";
       case "见面设置": return "settingsDisplay";
       case "欢迎收起代码": case "欢迎收起句代码": case "欢迎收起机代码": return "codeClose";
       case "shoji code": return "codeOpen";
@@ -556,17 +689,18 @@ final class VoiceLanguage {
       case "refresh lis": return "refreshView";
       case "software vers": return "settingsSoftware";
     }
-    Matcher ordinal = ORDINAL.matcher(text);
-    int index = -1;
-    if (ordinal.matches()) {
-      for (int i = 1; i <= 3; i++) if (ordinal.group(i) != null) index = number(ordinal.group(i));
-    } else {
-      ordinal = ORDINAL_EN.matcher(text);
-      if (ordinal.matches()) index = ordinal.group(1) == null
-          ? Arrays.asList(ORDINALS).indexOf(ordinal.group(2)) + 1 : number(ordinal.group(1));
+    Matcher pick = ORDINAL.matcher(text);
+    if (pick.matches()) {
+      for (int i = 1; i <= pick.groupCount(); i++) {
+        if (pick.group(i) == null) continue;
+        int n = ordinal(pick.group(i));
+        return n > 0 && n <= 99 ? "pick:" + n : UNKNOWN;
+      }
     }
-    if (index > 0 && index <= 99) return "pick:" + index;
-    if (GCODE.matcher(text).matches()) return text.matches("^(收起|关闭|隐藏|折叠).*") ? "codeClose" : "codeOpen";
+    if (OPEN_CODE.matcher(text).matches()) return "codeOpen";
+    if (CLOSE_CODE.matcher(text).matches()) return "codeClose";
+    if (LATEST.matcher(text.replaceFirst("^(?:本集|本章)(?=播放)", "")).matches()) return "recordLatest";
+    if (CHAMBER_SETTINGS.matcher(text).matches()) return "settingsChamber";
     Matcher sensitivity = SENSITIVITY.matcher(text);
     String amount = null;
     if (sensitivity.matches()) amount = level("亮度" + sensitivity.group(1), 0);
@@ -578,37 +712,6 @@ final class VoiceLanguage {
     return null;
   }
 
-  private static final Pattern PICK = Pattern.compile("我选择?|选择?|我要|i choose |i want |the ");
-  private static final Pattern FIRST = Pattern.compile(
-      "第?[一1](?:个|项|种|号)?|first(?: one| option)?|(?:option |number )?(?:one|1)");
-  private static final Pattern SECOND = Pattern.compile(
-      "第?[二2](?:个|项|种|号)?|second(?: one| option)?|(?:option |number )?(?:two|2)");
   private static final Pattern DISPLAY = Pattern.compile("(?:屏幕)?亮度|屏幕|(?:screen |display )?brightness|screen|display");
   private static final Pattern SOUND = Pattern.compile("(?:媒体)?音量|声音|(?:media )?volume|sound|audio");
-
-  /** A reply belongs only to the current pair. Never resolve it as a new command. */
-  String choose(String choiceKey, String transcript) {
-    boolean left = "choiceLeft".equals(choiceKey);
-    boolean up = "choiceUp".equals(choiceKey);
-    if (!left && !up && !"choiceDown".equals(choiceKey)) return UNKNOWN;
-    String text = request(normalize(transcript));
-    if (VETO.matcher(text).find()) return CANCEL;
-    Matcher pick = PICK.matcher(text);
-    if (pick.lookingAt()) text = text.substring(pick.end());
-    boolean first;
-    if (FIRST.matcher(text).matches()) first = true;
-    else if (SECOND.matcher(text).matches()) first = false;
-    else if (left) {
-      switch (text) {
-        case "剩余时间": case "时间": case "还要多久": case "还剩多久": case "time":
-        case "time remaining": case "remaining time": case "time left": case "remaining": return "remaining";
-        case "打印进度": case "进度": case "完成进度": case "progress": case "print progress": return "progress";
-        default: return UNKNOWN;
-      }
-    } else if (DISPLAY.matcher(text).matches()) first = true;
-    else if (SOUND.matcher(text).matches() || text.equals("volum")) first = false;
-    else return UNKNOWN;
-    if (left) return first ? "remaining" : "progress";
-    return change(first ? SCREEN : AUDIO, up);
-  }
 }

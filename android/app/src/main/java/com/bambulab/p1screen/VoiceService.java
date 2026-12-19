@@ -59,7 +59,7 @@ public final class VoiceService extends Service {
   void listenFor(String mode) { window = new Window(mode); }
 
   void accepted(String id) {
-    previous = id;
+    previous = VoiceLanguage.fileToken(id) ? "files" : id;
     previousUntil = SystemClock.elapsedRealtime() + 30000;
   }
 
@@ -187,7 +187,7 @@ public final class VoiceService extends Service {
           active[0] = owner;
           if ("wake".equals(owner.mode) || !detector.hasSpeech()) detector.reset();
           else {
-            detector.beginAnswer("confirming".equals(owner.mode));
+            detector.beginAnswer();
             main.post(() -> {
               if (generation == token && window == owner && listener != null) listener.event(owner.mode);
             });
@@ -197,7 +197,7 @@ public final class VoiceService extends Service {
         detector.setWakeSensitivity(wakeSensitivity);
         String key = detector.accept(samples, SystemClock.elapsedRealtime() < previousUntil ? previous : null);
         if (key != null) {
-          if (!key.equals("computer") && !key.startsWith("choice")) suppressFor(400);
+          if (!key.equals("computer")) suppressFor(400);
           String request = detector.takeProposal();
           main.post(() -> {
             if (generation != token || window != owner || listener == null) return;

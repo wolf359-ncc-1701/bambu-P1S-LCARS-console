@@ -6,7 +6,7 @@ import { lcarsMessages } from '../i18n'
 import { brightPref, kiosk, setBright } from '../kiosk'
 import { ui } from '../ui'
 import { voiceAction } from './actions'
-import { hideNumbers, numbers, registerSurface } from './context'
+import { registerSurface } from './context'
 import { connectVoice, voiceWindow, type Command } from './bridge'
 import catalog from './commands.json'
 import natural from './natural.json'
@@ -54,7 +54,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  hideNumbers()
   scope.stop()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -63,7 +62,20 @@ afterEach(() => {
 function setup() {
   const currentRoute = shallowRef({ path: '/setting', fullPath: '/setting' })
   const visit = (fullPath: string) => { currentRoute.value = { path: fullPath.split('?')[0], fullPath } }
-  const router = { currentRoute, replace: vi.fn(async (url: string): Promise<void | boolean> => visit(url)), back: vi.fn() }
+  const guards = new Set<(to: { fullPath: string }) => false | void>()
+  const router = {
+    currentRoute, guards,
+    beforeResolve(guard: (to: { fullPath: string }) => false | void) {
+      guards.add(guard)
+      return () => guards.delete(guard)
+    },
+    replace: vi.fn(async (url: string): Promise<void | boolean> => {
+      await Promise.resolve()
+      if (Array.from(guards).some(guard => guard({ fullPath: url }) === false)) return true
+      visit(url)
+    }),
+    back: vi.fn(),
+  }
   const plant = { connected: { value: true }, active: { value: false }, printing: { value: false }, condition: shallowRef('green'),
     device: { value: { mc_percent: 31, mc_remaining_time: 19, nozzle_temper: 210.2, bed_temper: 47,
       gcode_state: GcodeState.Idle, layer_num: 15, total_layer_num: 50, print_error: 0, hms: [] as DeviceHMS[] } } }
@@ -71,6 +83,19 @@ function setup() {
   const run = (id: Command, value?: number) => dispatch(id, 21, value)
   return { ...plant, ...router, run, visit, dispatch }
 }
+
+it('cancels a lazy voice navigation before it commits without blocking later touch navigation', async () => {
+  const a = setup()
+  const task = new AbortController()
+  const pending = a.dispatch('home', 31, undefined, task.signal)
+  expect(a.guards.size).toBe(1)
+  task.abort()
+  expect((await pending).accepted).toBe(false)
+  expect(a.currentRoute.value.fullPath).toBe('/setting')
+  expect(a.guards.size).toBe(0)
+  await a.replace('/home')
+  expect(a.currentRoute.value.fullPath).toBe('/home')
+})
 
 function running() {
   const a = setup()
@@ -83,8 +108,11 @@ it('leaves physical controls untouched except an explicit light command', async 
   const a = setup()
   for (const id of Object.keys(catalog) as Command[]) {
     if (id === 'cancel') continue // consumed by the native turn, before dispatch
-    const result = await a.run(id)
-    expect(result.accepted, id).toBe(true)
+    const release = id === 'files' ? registerSurface({ name: 'files', handle: key => key === 'files' }) : undefined
+    try {
+      const result = await a.run(id)
+      expect(result.accepted, id).toBe(true)
+    } finally { release?.() }
   }
   expect(v.printer.setLight.mock.calls).toEqual([['chamber_light', true], ['chamber_light', false]])
   expect(v.refresh).toHaveBeenCalledTimes(2)
@@ -497,38 +525,92 @@ it('goes back through known internal views only, preserving a failed navigation 
   expect(a.back).not.toHaveBeenCalled()
 })
 
-it('numbers resolve to a safe named action, never a lamp, an external app or a hidden row', async () => {
-  const a = setup()
-  const off = registerSurface({ name: 'home', options: () => ['lightOff', 'settingsDisplay', 'phoneCamera', 'alerts'],
-    handle: () => undefined })
+it('routes straight from a brief to home for G-code, and only asks the home view for a stop dialog', async () => {
+  const a = running()
+  await a.run('briefing')
+  const handle = vi.fn(() => true)
+  const off = registerSurface({ name: 'home', handle })
   try {
-    expect(await a.run('showNumbers', 5)).toEqual({ accepted: false })
-    expect((await a.run('showNumbers')).accepted).toBe(true)
-    expect(numbers.options.slice(0, 2)).toEqual(['settingsDisplay', 'alerts'])
-    for (const n of [-1, 0, 7, 99, 1.2]) expect((await a.run('pick', n)).accepted).toBe(false)
-    expect(numbers.visible).toBe(true)
-    ui.confirm.show = true
-    expect((await a.run('pick', 1)).accepted).toBe(false)
-    ui.confirm.show = false
-    expect(await a.run('pick', 1)).toEqual({ accepted: true, detail: natural.settingsDisplay[1] })
-    expect(a.replace).toHaveBeenCalledWith('/setting?v=display&turn=21')
-    expect(numbers.visible).toBe(false)
-    expect(v.printer.setLight).not.toHaveBeenCalled()
+    expect((await a.run('codeOpen')).accepted).toBe(true)
+    expect(a.replace).toHaveBeenCalledWith('/home')
+    expect(ui.voiceBrief).toBeNull()
+    expect(handle).toHaveBeenCalledWith('codeOpen', undefined)
+    expect((await a.run('stopRequest')).accepted).toBe(true)
+    expect(handle).toHaveBeenCalledWith('stopRequest', undefined)
+    a.active.value = false
+    expect((await a.run('stopRequest')).accepted).toBe(false)
+    expect(handle).toHaveBeenCalledTimes(2)
+    expect((await a.run('showNumbers' as Command)).accepted).toBe(false)
   } finally { off() }
 })
 
-it('permits playback and option browsing in the player without unlocking other modal controls', async () => {
+it('opens history before a chart action and drops late work when interrupted', async () => {
   const a = setup()
-  const off = registerSurface({ name: 'player', options: () => ['recordPause', 'recordClose'],
-    handle: id => id === 'recordPause' ? true : undefined })
+  const handle = vi.fn(() => true)
+  const task = new AbortController()
+  const turn = a.dispatch('chartIn', 7, undefined, task.signal)
+  expect(ui.chamberHistory).toBe(true)
+  task.abort()
+  const off = registerSurface({ name: 'history', handle })
   try {
-    ui.hold = 1
-    expect((await a.run('showNumbers')).accepted).toBe(true)
-    expect((await a.run('pick', 1)).accepted).toBe(true)
-    expect((await a.run('lightOn')).accepted).toBe(false)
-    expect((await a.run('settings')).accepted).toBe(false)
+    expect((await turn).accepted).toBe(false)
+    expect(handle).not.toHaveBeenCalled()
+    expect((await a.run('bedTrace')).accepted).toBe(true)
+    expect(handle).toHaveBeenCalledExactlyOnceWith('bedTrace', undefined)
+  } finally { off() }
+})
+
+it('plays a downloaded recording without requiring a LAN scan', async () => {
+  const a = setup()
+  const handle = vi.fn(() => true)
+  const off = registerSurface({ name: 'timelapse', handle, loading: () => true, localLoading: () => false })
+  try {
+    expect((await a.run('recordLatest')).accepted).toBe(true)
+    expect(a.replace).toHaveBeenCalledWith('/files?v=local')
+    expect(handle).toHaveBeenCalledExactlyOnceWith('recordLatest', undefined)
+  } finally { off() }
+})
+
+it('uses playback locally and exits the player for a new destination, never another modal', async () => {
+  const a = setup()
+  const off = registerSurface({ name: 'player', handle: id => {
+    if (id === 'recordPause') return true
+    if (id === 'recordClose') { ui.hold--; off(); return true }
+  } })
+  try {
     ui.hold = 2
     expect((await a.run('recordPause')).accepted).toBe(false)
-    expect(v.printer.setLight).not.toHaveBeenCalled()
+    expect((await a.run('settings')).accepted).toBe(false)
+    ui.hold = 1
+    expect((await a.run('recordPause')).accepted).toBe(true)
+    expect((await a.run('settingsChamber')).accepted).toBe(true)
+    expect(a.replace).toHaveBeenCalledWith('/setting?v=chamber&turn=21')
+    expect(ui.hold).toBe(0)
   } finally { off() }
+})
+
+it('uses the same mounted file view for a local name and leaves the phrase out of the route', async () => {
+  const a = running()
+  const findFile = vi.fn(() => ({ accepted: true }))
+  const remove = registerSurface({ name: 'files', handle: id => id === 'files', findFile })
+  try {
+    expect((await a.dispatch('findFile', 41, undefined, undefined, 'outer shell')).accepted).toBe(true)
+    expect(findFile).toHaveBeenCalledExactlyOnceWith('outer shell')
+    expect(a.currentRoute.value.fullPath).toBe('/files?v=files')
+    expect((await a.dispatch('findFile', 42, undefined, undefined, '../outer shell')).accepted).toBe(false)
+    expect((await a.dispatch('home', 43, undefined, undefined, 'outer shell')).accepted).toBe(false)
+    expect(findFile).toHaveBeenCalledOnce()
+  } finally { remove() }
+})
+
+it('cannot select tabs, buttons or settings by a number', async () => {
+  for (const name of ['control', 'voice', 'setting', 'home', 'camera'] as const) {
+    const a = setup()
+    const handle = vi.fn(() => true)
+    const off = registerSurface({ name, handle })
+    try {
+      expect((await a.run('pick', 2)).accepted).toBe(false)
+      expect(handle).not.toHaveBeenCalled()
+    } finally { off() }
+  }
 })

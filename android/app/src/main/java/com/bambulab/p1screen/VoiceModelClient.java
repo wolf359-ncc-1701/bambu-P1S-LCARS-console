@@ -33,6 +33,7 @@ final class VoiceModelClient {
 
   private static final int TIMEOUT_MS = 7000;
   private final VoiceModelStore store;
+  private final String conversation = java.util.UUID.randomUUID().toString();
   private final OkHttpClient http;
   private final AtomicReference<Exchange> active = new AtomicReference<>();
 
@@ -95,9 +96,15 @@ final class VoiceModelClient {
       JSONArray messages = new JSONArray()
           .put(new JSONObject().put("role", "system").put("content", system))
           .put(new JSONObject().put("role", "user").put("content", user));
-      String json = new JSONObject().put("model", config.model).put("stream", false)
-          .put("messages", messages).toString();
-      Request.Builder builder = new Request.Builder().url(endpoint.target).post(new ChatBody(json));
+      // Map the explicit OpenCode Go profile only at the wire boundary. Other
+      // OpenAI-compatible gateways can have literal model IDs ending in "_low".
+      boolean go = "https://opencode.ai/zen/go/v1/chat/completions".equals(endpoint.target.toString());
+      boolean flashLow = go && "deepseek-v4.1-flash_low".equals(config.model);
+      JSONObject body = new JSONObject().put("model", flashLow ? "deepseek-v4.1-flash" : config.model)
+          .put("stream", false).put("messages", messages);
+      if (flashLow) body.put("reasoning_effort", "low");
+      Request.Builder builder = new Request.Builder().url(endpoint.target).post(new ChatBody(body.toString()));
+      if (go) builder.header("User-Agent", "P1S-LCARS-Voice/1.3.52").header("x-opencode-session", conversation);
       store.authorize(builder, config, endpoint);
       Request request = builder.build();
       String result = exchange.run(http.newCall(request));

@@ -50,12 +50,14 @@ const parsePasvPort = (message: string): number | undefined => {
  * Parses a UNIX-style LIST response into file entries.
  * e.g. "-rw-r--r--    1 1000 1000 1048576 Aug 09 10:00 test.3mf"
  */
-const parseList = (text: string): FTPFileInfo[] => {
+export const parseList = (text: string): FTPFileInfo[] => {
   const files: FTPFileInfo[] = []
   for (const rawLine of text.split('\n')) {
     const line = rawLine.replace(/\r$/, '')
     if (!line.trim()) continue
-    const match = /^([dl-])[rwxstST-]{9}\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(.+?)\s+([^ ]+)$/.exec(line)
+    // The date, not the last space, separates the metadata from the filename.
+    // Keep the exact rest of the name for RETR, including repeated spaces.
+    const match = /^([dl-])[rwxstST-]{9}\s+\d+\s+\S+\s+\S+\s+(\d+)\s+((?:\S+\s+\d{1,2}\s+(?:\d{4}|\d{1,2}:\d{2}(?::\d{2})?)|\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}(?::\d{2})?))\s+(.+)$/.exec(line)
     if (!match) continue
     files.push({
       name: match[4],

@@ -139,6 +139,26 @@ public final class VoiceModelClientTest {
     eq("", c.save(true, BASE, "m", SECOND, false));
     eq("答复", c.chat("s", "u"));
     eq("Bearer " + SECOND, captured.get().header("Authorization"));
+    String profile = "deepseek-v4.1-flash_low";
+    for (boolean go : new boolean[]{true, false}) {
+      eq("", c.save(true, go ? "https://opencode.ai/zen/go/v1" : BASE, profile, SECOND, false));
+      eq("答复", c.chat("rules", "Go home"));
+      Request r = captured.get();
+      okio.Buffer buffer = new okio.Buffer();
+      r.body().writeTo(buffer);
+      JSONObject payload = new JSONObject(buffer.readUtf8());
+      eq(go ? "deepseek-v4.1-flash" : profile, payload.getString("model"));
+      eq(profile, c.settings().getString("model"));
+      eq(go ? 4 : 3, payload.length());
+      if (go) eq("low", payload.getString("reasoning_effort"));
+      eq(go, r.header("x-opencode-session") != null);
+      if (go) {
+        eq(true, r.header("User-Agent").startsWith("P1S-LCARS-Voice/"));
+        eq("答复", c.chat("rules", "Go home"));
+        eq(r.header("x-opencode-session"), captured.get().header("x-opencode-session"));
+      }
+    }
+    eq("", c.save(true, BASE, "m", SECOND, false));
     reply = OK.replace("答复", SECOND);
     fail(c, "invalid_response");
     reply = OK;

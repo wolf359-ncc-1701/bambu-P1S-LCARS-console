@@ -1,14 +1,16 @@
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import type { ActionResult, Command } from './bridge'
 
-type SurfaceName = 'home' | 'camera' | 'files' | 'timelapse' | 'player' | 'ams' |
+export type SurfaceName = 'home' | 'camera' | 'files' | 'timelapse' | 'player' | 'ams' |
   'setting' | 'voice' | 'history' | 'alerts' | 'control'
 export type Surface = {
   name: SurfaceName
-  options: () => Command[]
   handle: (command: Command, index?: number) => boolean | ActionResult | undefined
   active?: () => boolean
+  blocked?: () => boolean
   loading?: () => boolean
+  localLoading?: () => boolean
+  findFile?: (name: string) => ActionResult
 }
 const rank: Record<SurfaceName, number> = {
   home: 1, files: 1, setting: 1, ams: 1, control: 1, alerts: 1,
@@ -16,71 +18,55 @@ const rank: Record<SurfaceName, number> = {
 }
 const surfaces = shallowRef<Surface[]>([])
 export const currentSurface = computed(() => surfaces.value.find(v => !v.active || v.active()))
-export const numbers = reactive({ visible: false, page: 0, options: [] as Command[], revision: 0 })
-export const PAGE_SIZE = 6
-export const numberedOptions = computed(() => numbers.options.slice(numbers.page * PAGE_SIZE, (numbers.page + 1) * PAGE_SIZE))
-export const numberPages = computed(() => Math.ceil(numbers.options.length / PAGE_SIZE))
-
-export function hideNumbers() {
-  const was = numbers.visible
-  numbers.visible = false
-  numbers.options = []
-  numbers.page = 0
-  return was
-}
-export function turnNumbers(by: number) {
-  if (!numbers.visible || numberPages.value < 2) return false
-  numbers.page = (numbers.page + numberPages.value + by) % numberPages.value
-  numbers.revision++
-  return true
-}
-
-// A small list of explicitly safe destinations. Never select or click arbitrary DOM nodes.
-const globalOptions: Command[] = ['home', 'control', 'filament', 'files', 'alerts', 'settings',
-  'briefing', 'progress', 'thermalReport', 'history', 'battery', 'voice', 'goBack', 'voiceGuide']
-const allowed = new Set<Command>([...globalOptions, 'temperature', 'fans', 'chamber', 'speed', 'bed',
-  'camera', 'cameraSmall', 'codeOpen', 'codeClose', 'live', 'snapshot', 'eta', 'layer', 'remaining', 'remainingLayers',
-  'timelapses', 'recordPlay', 'recordPause', 'recordForward', 'recordBack', 'recordClose',
-  'chartIn', 'chartOut', 'chartEarlier', 'chartLater', 'chartLatest', 'bedTrace', 'bedHide', 'ptcTrace', 'ptcHide',
-  'historyHour', 'historySix', 'historyDay', 'historyWeek', 'nightWatch', 'diagnose', 'dismiss',
-  'settingsDevice', 'settingsNetwork', 'settingsChamber', 'settingsSoftware', 'settingsDiagnostics',
-  'settingsDisplay', 'settingsStandby', 'settingsModes', 'modelSettings', 'refreshView', 'first', 'last'])
-
-export function showNumbers(brief: boolean) {
-  const scene = currentSurface.value
-  const options: Command[] = brief ? ['dismiss', 'eta', 'layer', 'thermalReport', 'remaining', 'battery']
-    : scene?.options() ?? []
-  const items = scene?.name === 'player' ? options : [...options, ...globalOptions]
-  numbers.options = [...new Set(items.filter(item => allowed.has(item)))]
-  numbers.page = 0
-  numbers.visible = numbers.options.length > 0
-  numbers.revision++
-  return numbers.visible
-}
 
 export function registerSurface(surface: Surface) {
   surfaces.value = [surface, ...surfaces.value].sort((a, b) => rank[b.name] - rank[a.name])
   return () => {
-    if (currentSurface.value === surface) hideNumbers()
     surfaces.value = surfaces.value.filter(item => item !== surface)
   }
 }
 
-// Let a routed file browser finish its initial read before completing its first ticket.
-// This wait never selects a row. The next step must still obtain and claim a fresh permit.
-export async function waitForList(expected: 'files' | 'timelapse', budget = 1300): Promise<boolean> {
+// undefined means still pending. The timeout bounds a missing mount/read, never delays a ready one.
+function until(check: () => boolean | undefined, budget: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false)
+  const ready = check()
+  if (ready !== undefined) return Promise.resolve(ready)
+  return new Promise(resolve => {
+    const finish = (result: boolean) => {
+      clearTimeout(timer)
+      stop()
+      signal?.removeEventListener('abort', cancel)
+      resolve(result)
+    }
+    const cancel = () => finish(false)
+    const timer = setTimeout(cancel, budget)
+    const stop = watch(check, result => { if (result !== undefined) finish(result) }, { flush: 'sync' })
+    signal?.addEventListener('abort', cancel, { once: true })
+  })
+}
+
+// Router resolution may precede the entering view's mounted hook (out-in transition).
+export async function waitForSurface(names: SurfaceName[], signal?: AbortSignal) {
+  await nextTick()
+  const match = () => names.includes(currentSurface.value?.name as SurfaceName)
+  if (!await until(() => match() || undefined, 900, signal)) return
+  if (!signal?.aborted && match()) return currentSurface.value
+}
+
+export function waitForReady(surface: Surface, budget: number, signal?: AbortSignal, localOnly = false) {
+  const loading = localOnly && surface.localLoading ? surface.localLoading : surface.loading
+  return until(() => {
+    if (currentSurface.value !== surface) return false
+    return loading?.() ? undefined : true
+  }, budget, signal)
+}
+
+// For multi-step tickets the bridge still claims a new permit before selecting any row.
+export async function waitForList(expected: 'files' | 'timelapse', budget = 1300, signal?: AbortSignal) {
   await nextTick()
   const surface = currentSurface.value
-  if (!surface || surface.name !== expected) return false
-  if (!surface.loading?.()) return true
-  return new Promise(resolve => {
-    const finish = (ready: boolean) => { clearTimeout(timer); stop(); resolve(ready) }
-    const timer = setTimeout(() => finish(false), budget)
-    const stop = watch(() => [currentSurface.value, surface.loading?.()], () => {
-      if (currentSurface.value !== surface) finish(false)
-      else if (!surface.loading?.()) finish(true)
-    }, { flush: 'sync' })
-  })
+  if (surface?.name !== expected) return false
+  return await waitForReady(surface, budget, signal) && currentSurface.value === surface && !signal?.aborted
 }
 
 export function useVoiceSurface(surface: Surface) {
@@ -108,6 +94,23 @@ export function rowIndex(id: Command, total: number, current: number, number?: n
   }
 }
 
+export const validFileTerm = (phrase: string) =>
+  /^[a-z0-9\u4e00-\u9fff][a-z0-9\u4e00-\u9fff -]{0,34}[a-z0-9\u4e00-\u9fff]$/.test(phrase) && !/^[0-9 -]+$/.test(phrase)
+
+// Compare spoken labels, never construct storage paths. Prefer an exact
+// title to a partial match. Duplicate titles across folders stay ambiguous.
+export function fileMatch(rows: { name: string }[], phrase: string) {
+  const compact = (s: string) => s.toLowerCase().replace(/[\s._()-]+/g, '')
+  if (!validFileTerm(phrase)) return -1
+  const needle = compact(phrase)
+  const names = rows.map(row => compact(row.name.replace(/(?:\.gcode)?\.3mf$/i, '')))
+  const exact = names.indexOf(needle)
+  if (exact !== -1) return names.lastIndexOf(needle) === exact ? exact : -2
+  const index = names.findIndex(name => name.includes(needle))
+  if (index < 0) return -1
+  return names.some((name, i) => i !== index && name.includes(needle)) ? -2 : index
+}
+
 /** Use the same typed selection path as touch, without activating a print, delete or download. */
 export function browseRows<T>(id: Command, value: number | undefined, rows: T[], current: number,
   select: (row: T) => void, container: HTMLElement | null): ActionResult | undefined {
@@ -115,7 +118,12 @@ export function browseRows<T>(id: Command, value: number | undefined, rows: T[],
   const page = Math.max(1, Math.floor((container?.clientHeight ?? 0) / (entries?.[0]?.offsetHeight || 30)))
   const idx = rowIndex(id, rows.length, current, value, page)
   if (idx == null) return
-  if (idx < 0 || idx >= rows.length) return { accepted: false }
+  return selectRow(idx, rows, select, container)
+}
+
+export function selectRow<T>(idx: number, rows: T[], select: (row: T) => void, container: HTMLElement | null) {
+  if (!Number.isInteger(idx) || idx < 0 || idx >= rows.length) return { accepted: false }
+  const entries = container?.querySelectorAll<HTMLElement>('.rec')
   select(rows[idx])
   const el = entries?.[idx]
   if (el && container) {

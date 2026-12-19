@@ -13,9 +13,9 @@ import { brightPref, kiosk, readBattery, setBright } from '../kiosk'
 import { enterStandby, standby } from '../standby'
 import { closeChamberHistory, openChamberHistory, ui, type ChamberHistoryRange } from '../ui'
 import type { usePlant } from '../systems'
-import { phrase, type ActionResult, type Command } from './bridge'
+import { commandIds, type ActionResult, type Command } from './bridge'
 import { briefData, type BriefMode } from './brief'
-import { currentSurface, hideNumbers, numberedOptions, numbers, onScreen, showNumbers, turnNumbers } from './context'
+import { currentSurface, onScreen, validFileTerm, waitForReady, waitForSurface, type SurfaceName } from './context'
 
 type PlantState = ReturnType<typeof usePlant>
 type Plant = Pick<PlantState, 'device' | 'connected' | 'active' | 'condition'> & Partial<Pick<PlantState, 'printing'>>
@@ -41,7 +41,11 @@ const subpages: Partial<Record<Command, string>> = {
   voiceGuide: 'commands', modelSettings: 'model',
 }
 const playerCommands = new Set<Command>(['recordPlay', 'recordPause', 'recordForward', 'recordBack', 'recordClose',
-  'previous', 'next', 'first', 'last', 'goBack', 'dismiss', 'showNumbers', 'hideNumbers', 'pick', 'pageUp', 'pageDown'])
+  'previous', 'next', 'first', 'last', 'goBack', 'dismiss', 'pick', 'pageUp', 'pageDown'])
+const chartCommands = new Set<Command>(['chartIn', 'chartOut', 'chartEarlier', 'chartLater', 'chartLatest',
+  'bedTrace', 'bedHide', 'ptcTrace', 'ptcHide'])
+const overlays = new Set<Command>(['time', 'date', 'undo', 'volumeUp', 'volumeDown', 'mute', 'unmute',
+  'brighter', 'dimmer', 'autoBright', 'lowBright', 'midBright', 'fullBright', 'lightOn', 'lightOff'])
 
 const dismiss = () => {
   if (!ui.chamberHistory && !ui.voiceBrief) return false
@@ -68,12 +72,12 @@ function internalBack(router: Router) {
     }
   }, { flush: 'sync' })
 
-  return async () => {
+  return async (go: (path: string) => Promise<ActionResult>) => {
     if (dismiss()) return ok
     const path = trail[trail.length - 1]
     if (!path || returning) return no
     returning = true
-    try { return await router.replace(path) ? no : ok }
+    try { return await go(path) }
     finally { returning = false }
   }
 }
@@ -168,47 +172,49 @@ export const voiceAction = (router: Router, plant: Plant) => {
     if (condition === 'red') dismiss()
   }, { flush: 'sync' })
 
-  const go = async (path: string, result: ActionResult = ok) => {
-    if (router.currentRoute.value.fullPath !== path && await router.replace(path)) return no
-    dismiss()
-    await nextTick()
-    return result
-  }
-  const sensor = (path: string, reading?: number, unit = '°C') => {
-    if (reading == null || !Number.isFinite(reading)) return go(path, { accepted: true, detail: t('x.no_data') })
-    const detail = Math.round(reading * 10) / 10 + unit
-    return go(path, { accepted: true, detail, reading: unit === '°C' || unit === '%' ? reading : undefined })
-  }
-
-  return async function perform(id: Command, ticket: number, value?: number): Promise<ActionResult> {
-    if (typeof id !== 'string' || !Number.isSafeInteger(ticket) || ticket <= 0) return no
+  return async function perform(id: Command, ticket: number, value?: number, signal?: AbortSignal, search?: string): Promise<ActionResult> {
+    if (!commandIds.includes(id) || !Number.isSafeInteger(ticket) || ticket <= 0) return no
+    if ((id === 'findFile') !== !!search || (search && !validFileTerm(search))) return no
     if (value !== undefined && !['brightnessLevel', 'volumeLevel', 'wakeLevel', 'pick'].includes(id)) return no
     // Stop listening is always possible, even over a dialog. Voice cannot accept a dialog.
     if (id === 'micOff') return ok
     const route = router.currentRoute.value
     const player = ui.hold === 1 && currentSurface.value?.name === 'player'
-    if (demo.on || client.isDemo || align.editing || (ui.hold > 0 && !player) || ui.keypad.show || ui.confirm.show
-      || route.path.startsWith('/setting/device')) return no
+    const blocked = () => signal?.aborted || demo.on || client.isDemo || align.editing || ui.keypad.show ||
+      ui.confirm.show || router.currentRoute.value.path.startsWith('/setting/device') ||
+      (currentSurface.value?.blocked?.() && id !== 'dismiss' && id !== 'goBack') ||
+      (ui.hold > 0 && !(ui.hold === 1 && currentSurface.value?.name === 'player'))
+    const red = () => !!plant.device.value?.print_error || plant.condition.value === 'red'
+    const revoked = () => blocked() || (red() && id !== 'alerts' && id !== 'diagnose')
+    if (revoked()) return no
+    const go = async (path: string, result: ActionResult = ok) => {
+      if (revoked()) return no
+      if (router.currentRoute.value.fullPath !== path) {
+        // A lazy view can finish loading after touch took over or the ticket expired.
+        // Only veto this destination, and detach the guard on all exit paths.
+        const remove = router.beforeResolve(to => to.fullPath === path && revoked() ? false : undefined)
+        try { if (await router.replace(path)) return no }
+        finally { remove() }
+      }
+      if (revoked()) return no
+      dismiss()
+      await nextTick()
+      return signal?.aborted ? no : result
+    }
+    const sensor = (path: string, reading?: number, unit = '°C') => {
+      if (reading == null || !Number.isFinite(reading)) return go(path, { accepted: true, detail: t('x.no_data') })
+      const detail = Math.round(reading * 10) / 10 + unit
+      return go(path, { accepted: true, detail, reading: unit === '°C' || unit === '%' ? reading : undefined })
+    }
     const p = plant.connected.value ? plant.device.value : undefined
     const condition = p?.print_error ? 'red' : plant.condition.value
-    if (condition === 'red' && id !== 'alerts' && id !== 'diagnose') return no
-    if (player && !playerCommands.has(id)) return no
-    if (id === 'showNumbers') return showNumbers(!!ui.voiceBrief) ? ok : no
-    if (id === 'hideNumbers') return hideNumbers() ? ok : no
-    if (numbers.visible) {
-      if (id === 'dismiss' || id === 'goBack') { hideNumbers(); return ok }
-      if (id === 'next' || id === 'previous' || id === 'pageUp' || id === 'pageDown') {
-        return turnNumbers(id === 'next' || id === 'pageDown' ? 1 : -1) ? ok : no
-      }
-      if (id === 'pick') {
-        if (!value || !Number.isInteger(value)) return no
-        const target = numberedOptions.value[value - 1]
-        if (!target) return failed(t('x.v_bad_number'))
-        hideNumbers()
-        const result = await perform(target, ticket)
-        return !result.accepted || result.detail ? result : { ...result, detail: phrase(target, i18n.global.locale.value) }
-      }
-      hideNumbers()
+    // Only real, mounted surfaces can satisfy an action. A touch, overlay,
+    // route change, late fetch or red alert can revoke the rest of this turn.
+    const at = async (names: SurfaceName[], ready = false, local = false) => {
+      const surface = await waitForSurface(names, signal)
+      if (!surface || blocked() || red() || (ready && !await waitForReady(surface, 1300, signal, local))) return no
+      if (blocked() || red() || currentSurface.value !== surface) return no
+      return onScreen(id, value) ?? no
     }
     if (id === 'brightnessLevel' || id === 'volumeLevel' || id === 'wakeLevel') {
       if (value == null || !Number.isInteger(value) || value < 0 || value > 100) return no
@@ -216,16 +222,56 @@ export const voiceAction = (router: Router, plant: Plant) => {
       return id === 'brightnessLevel' ? adjust.brightness(value / 100) : adjust.volume()
     }
     if (id === 'pick') {
-      if (!Number.isInteger(value) || !value || value < 1 || value > 99 || ui.voiceBrief) return no
-      return onScreen(id, value) ?? failed(t('x.v_number_hint'))
+      if (!Number.isInteger(value) || !value || value < 1 || value > 99 || ui.voiceBrief ||
+          !['files', 'timelapse', 'alerts', 'ams', 'history'].includes(currentSurface.value?.name ?? '')) return no
+      return onScreen(id, value) ?? no
     }
     if ((id === 'dismiss' || id === 'goBack') && dismiss()) return ok
-    if (!ui.voiceBrief) {
+    if (player && (id === 'mediaPlay' || id === 'mediaPause')) {
+      return onScreen(id === 'mediaPlay' ? 'recordPlay' : 'recordPause') ?? no
+    }
+    if (player && playerCommands.has(id)) return onScreen(id) ?? no
+    if (player && !phone.has(id) && !overlays.has(id)) {
+      if (!onScreen('recordClose')?.accepted) return no
+      await nextTick()
+      if (blocked() || ui.hold > 0 || currentSurface.value?.name === 'player') return no
+    }
+    if (chartCommands.has(id)) {
+      if (!ui.chamberHistory) openChamberHistory(id === 'chartEarlier' || id === 'chartOut' ? '1h' : 'all')
+      return at(['history'], id.startsWith('chart') && id !== 'chartLatest')
+    }
+    if (id === 'files' || id === 'findFile' || id === 'timelapses' || id === 'recordPlay' || id === 'recordLatest') {
+      const play = id === 'recordPlay' || id === 'recordLatest'
+      const want = id === 'files' || id === 'findFile' ? 'files' : 'timelapse'
+      const query = play ? 'local' : want === 'files' ? 'files' : 'tl'
+      if (route.path !== '/files') {
+        if (!(await go('/files?v=' + query)).accepted) return no
+      } else if (play && currentSurface.value?.name !== 'timelapse' && route.query.v !== query) {
+        if (!(await go('/files?v=local')).accepted) return no
+      } else { dismiss(); await nextTick() }
+      const library = await waitForSurface(['files', 'timelapse'], signal)
+      if (!library || blocked() || red()) return no
+      if (library.name !== want || !play) {
+        if (!onScreen(want === 'files' ? 'files' : 'timelapses')?.accepted) return no
+      }
+      if (play) return at(['timelapse'], true, true)
+      const view = await waitForSurface([want], signal)
+      if (!view || blocked() || red()) return no
+      if (id !== 'findFile') return ok
+      if (!search || !await waitForReady(view, 1400, signal) || currentSurface.value !== view || blocked() || red()) return no
+      return view.findFile?.(search) ?? no
+    }
+    if (id === 'codeOpen' || id === 'codeClose' || id === 'cameraSmall' || id === 'stopRequest') {
+      if (id === 'cameraSmall' && (!cam.enabled || !p || !lanTarget())) return no
+      if (id === 'stopRequest' && (!p || !plant.active.value)) return no
+      const result = await go('/home')
+      return result.accepted ? at(['home', 'camera']) : result
+    }
+    if (!ui.voiceBrief && id !== 'camera') {
       const local = onScreen(id)
       if (local != null) return local
     }
-    if (player) return no
-    if (id === 'pageUp') return back()
+    if (id === 'pageUp') return back(go)
     if (id === 'pageDown' || id === 'next' || id === 'previous') {
       if (ui.chamberHistory || ui.voiceBrief) return no
       const routes = ['/home', '/control', '/ams', '/files', '/setting']
@@ -234,17 +280,6 @@ export const voiceAction = (router: Router, plant: Plant) => {
     }
     const sub = Object.prototype.hasOwnProperty.call(subpages, id) && subpages[id]
     if (sub) return go(`/setting?v=${sub}&turn=${ticket}`)
-    if (id === 'files' || id === 'timelapses') {
-      const result = await go('/files')
-      if (!result.accepted) return result
-      return onScreen(id) ?? (id === 'files' ? ok : no)
-    }
-    if (id === 'codeOpen' || id === 'codeClose' || id === 'cameraSmall') {
-      if (id === 'cameraSmall' && route.path !== '/home') return no
-      const result = await go('/home')
-      return result.accepted ? onScreen(id) ?? no : result
-    }
-
     // Diagnosis may only open the alert log under red. It never acknowledges the alert.
     if (id === 'diagnose' && (condition === 'red' || condition === 'yellow' || p?.hms?.length)) {
       const fault = p?.print_error ? errorCode(p.print_error) : p?.hms?.length ? `${t('x.fn_alerts')} ${p.hms.length}` : ''
@@ -268,11 +303,12 @@ export const voiceAction = (router: Router, plant: Plant) => {
     switch (id) {
       case 'wake': return ok
       case 'standby':
-        if (!standby.enabled || ui.chamberHistory || ui.voiceBrief) return no
+        if (!standby.enabled) return no
+        dismiss()
         enterStandby()
         return ok
       case 'dismiss': return dismiss() ? ok : no
-      case 'goBack': return back()
+      case 'goBack': return back(go)
       case 'briefing': case 'thermalReport': case 'nightWatch': case 'diagnose':
         readBattery()
         return report(id, plant)

@@ -468,8 +468,6 @@ const openIface = (g: IfacePage) => {
 const route = useRoute()
 useVoiceSurface({
   name: 'setting',
-  options: () => ['settingsDisplay', 'settingsStandby', 'battery', 'voice', 'modelSettings', 'settingsModes',
-    'settingsDevice', 'settingsNetwork', 'settingsChamber', 'settingsSoftware', 'settingsDiagnostics', 'goBack'],
   handle(id, n) {
     if (panel.value === 'iface' && id !== 'pageUp' && id !== 'pageDown') {
       const index = rowIndex(id, IFACE.length, IFACE.indexOf(iface.value), n)
@@ -485,7 +483,7 @@ useVoiceSurface({
     return true
   },
 })
-watch(() => route.query.turn, () => {
+watch(() => route.fullPath, () => {
   const target = route.query.v
   if (route.path !== '/setting' || typeof target !== 'string') return
   if (target === 'commands' || target === 'model' || IFACE.includes(target as IfacePage)) {

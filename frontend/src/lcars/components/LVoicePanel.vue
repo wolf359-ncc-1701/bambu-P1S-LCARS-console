@@ -83,12 +83,12 @@ const route = useRoute()
 const tabs = ['listen', 'commands', 'model'] as const
 const tab = ref<typeof tabs[number]>('listen')
 const page = ref(0)
-const top: Command[] = ['showNumbers', 'pick', 'pageDown', 'goBack', 'followOn', 'endTurn', 'codeOpen', 'historySix']
+const top: Command[] = ['codeOpen', 'recordLatest', 'findFile', 'historySix', 'settingsChamber', 'layer', 'goBack', 'followOn']
 const entries = [...top, ...commandIds.filter(key => !top.includes(key))]
 const groups = Math.ceil(entries.length / 8)
 const examples = computed(() => entries.slice(page.value * 8, page.value * 8 + 8))
 const next = (by: number) => { page.value = (page.value + groups + by) % groups }
-const hearing = computed(() => computer.state === 'listening' || computer.state === 'confirming')
+const hearing = computed(() => computer.state === 'listening')
 const fault = computed(() => ['error', 'denied'].includes(computer.state))
 const locked = computed(() => demo.on || !['off', 'ready', 'denied', 'error'].includes(computer.state))
 const level = computed(() => computer.wakeSensitivity ?? DEFAULT_WAKE_SENSITIVITY)
@@ -103,16 +103,10 @@ watch(() => route.query.turn, () => {
 }, { immediate: true })
 useVoiceSurface({
   name: 'voice',
-  options: () => ['voiceGuide', 'modelSettings', 'voice', 'battery', 'goBack', 'home'],
-  handle(id, value) {
+  handle(id) {
     if (id === 'goBack' || id === 'dismiss') {
       if (tab.value !== 'listen') { tab.value = 'listen'; return true }
       return
-    }
-    if (id === 'pick' && value) {
-      if (!tabs[value - 1]) return false
-      tab.value = tabs[value - 1]
-      return true
     }
     if (id === 'next' || id === 'previous' || id === 'pageDown' || id === 'pageUp' || id === 'first' || id === 'last') {
       const by = id === 'previous' || id === 'pageUp' ? -1 : 1

@@ -100,7 +100,7 @@
     </nav>
 
     <!-- ===== content ===== -->
-    <main v-show="!redAlert && !ui.chamberHistory" class="content" :style="{ width: `${532 + stage.wing}px` }">
+    <main v-show="!redAlert && !ui.chamberHistory" class="content" :class="{ 'voice-nav': voiceNav }" :style="{ width: `${532 + stage.wing}px` }">
       <RouterView v-slot="{ Component }">
         <component :is="Component" :key="routeKey" />
       </RouterView>
@@ -110,7 +110,6 @@
     <LDemo v-if="demo.on" />
     <LChamberHistory v-if="ui.chamberHistory && !redAlert" />
     <LVoiceBrief v-if="ui.voiceBrief && !blocked && !ui.chamberHistory" :mode="ui.voiceBrief" @close="ui.voiceBrief = null" />
-    <LVoiceOptions v-if="numbers.visible && !blocked" />
     <div v-if="computer.following && !blocked" class="follow-rail" role="status">
       <i></i><span>{{ t('x.v_continue') }}</span><b></b>
     </div>
@@ -153,7 +152,6 @@ import LBtn from './components/LBtn.vue'
 import LLights from './components/LLights.vue'
 import LChamberHistory from './components/LChamberHistory.vue'
 import LVoiceWindow from './components/LVoiceWindow.vue'
-import LVoiceOptions from './components/LVoiceOptions.vue'
 import LVoiceBrief from './components/LVoiceBrief.vue'
 import LKeypad from './components/LKeypad.vue'
 import LConfirm from './components/LConfirm.vue'
@@ -165,7 +163,7 @@ import LAlign from './components/LAlign.vue'
 import { demo } from './demo'
 import { align } from './align'
 import { cancelVoice, computer, connectVoice, phrase, reportVoiceScene, voiceWindow } from './voice/bridge'
-import { currentSurface, hideNumbers, numbers } from './voice/context'
+import { currentSurface } from './voice/context'
 import { voiceAction } from './voice/actions'
 
 const { t, locale } = useI18n()
@@ -213,6 +211,10 @@ watch(selectedPrinter, () => {
   resetTransfers()
   dropGcode()
 })
+// Keep the route's timing until the next navigation, so completing speech
+// never restarts an entry animation halfway through its stagger.
+const voiceNav = ref(false)
+watch(() => route.fullPath, () => { voiceNav.value = computer.state === 'working' }, { flush: 'sync' })
 const routeKey = computed(() => route.path === '/files' ? route.path + selectedPrinter.value : route.path)
 
 const go = (item: NavItem) => {
@@ -376,9 +378,7 @@ const touched = (e?: Event) => {
 // every press flashes the control under the finger at once, then counts as a touch
 const down = (e: PointerEvent) => {
   if (standby.on) return // the overlay handles waking and consumes both taps
-  if (e.target instanceof Element && !e.target.closest('.options')) hideNumbers()
-  if (['checking', 'confirming'].includes(computer.state) || computer.following ||
-      (computer.state === 'working' && voiceWindow.steps > 1)) cancelVoice()
+  if (['checking', 'working', 'listening'].includes(computer.state)) cancelVoice()
   hitFrom(e.target)
   touched(e)
 }
@@ -391,7 +391,7 @@ const toggleAuto = () => {
 const BOOT_AT = Date.now()
 const REFRESH_AFTER_MS = 12 * 3600 * 1000
 const mayReload = () => !active.value && !demo.on && !align.editing && ui.hold === 0 &&
-  !ui.keypad.show && !ui.confirm.show && !ui.chamberHistory && !ui.voiceBrief && !numbers.visible &&
+  !ui.keypad.show && !ui.confirm.show && !ui.chamberHistory && !ui.voiceBrief &&
   !computer.following && voiceWindow.phase === 'hidden' && condition.value !== 'red' &&
   !chamber.hold.on && !chamber.afterPrint && !chamber.timer && !tlDownload.name &&
   !tlDownload.queue.length && !ftpQueue.value && route.path === '/home'
@@ -400,7 +400,7 @@ const autoTick = () => {
   if (document.hidden) return
   // aligning the display: nothing may take the screen away, and it counts as use
   // (its controls are outside the stage, so their touches do not reach touched())
-  if (align.editing || ui.hold > 0 || ui.voiceBrief || numbers.visible || computer.following || voiceWindow.phase !== 'hidden') {
+  if (align.editing || ui.hold > 0 || ui.voiceBrief || computer.following || voiceWindow.phase !== 'hidden') {
     lastInput = Date.now()
     return
   }
@@ -430,18 +430,17 @@ const blocked = computed(() => booting.value || align.editing || standby.on || r
   ui.keypad.show || ui.confirm.show)
 const voiceScene = computed(() => {
   if (blocked.value || demo.on || client.isDemo || condition.value === 'red' || route.path.startsWith('/setting/device')) return 'blocked'
-  if (numbers.visible) return 'guide'
+  if (currentSurface.value?.blocked?.() || (ui.hold > 0 && currentSurface.value?.name !== 'player')) return 'blocked'
   if (ui.voiceBrief) return 'brief'
   if (ui.chamberHistory) return 'history'
   if (route.path === '/control' && route.query.m === 'chamber') return 'chamber'
   const name = currentSurface.value?.name
-  return name === 'player' ? 'timelapse' : name ?? 'console'
+  return name ?? 'console'
 })
-watch(voiceScene, scene => {
-  reportVoiceScene(scene)
-  if (scene === 'blocked') hideNumbers()
-}, { flush: 'post' })
-watch(() => [route.fullPath, ui.chamberHistory, ui.voiceBrief, computer.enabled], () => hideNumbers())
+watch(voiceScene, scene => reportVoiceScene(scene), { flush: 'post' })
+watch(() => route.fullPath, () => {
+  if (computer.state === 'checking') cancelVoice()
+}, { flush: 'sync' })
 watch(blocked, on => { if (on) ui.voiceBrief = null })
 watch(alertState, state => { if (state) ui.voiceBrief = null })
 let briefTimer: number | undefined
@@ -599,7 +598,6 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disconnectVoice()
-  hideNumbers()
   window.clearTimeout(briefTimer)
   alertStop(false)
   unbindPrinterClient()

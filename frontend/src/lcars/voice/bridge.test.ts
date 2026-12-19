@@ -24,7 +24,7 @@ async function setup(native = true) {
   const close = api.connectVoice(handlers)
   const send = (state: string, extra = {}) => host.__lcarsVoice?.({
     state, enabled: true, cues: true, replies: false, readouts: false,
-    ticket: 0, action: '', outcome: '', ...extra,
+    turn: 1, ticket: 0, action: '', outcome: '', ...extra,
   })
   return { ...api, ...bridge, ...handlers, set: api.configureVoice, send, close, host }
 }
@@ -98,7 +98,7 @@ it('only dispatches a known command after an active wake and acknowledges exactl
   expect(a.wake).toHaveBeenCalledTimes(1)
   expect(a.perform).toHaveBeenCalledTimes(1)
   expect(a.claimVoice).toHaveBeenCalledExactlyOnceWith(1, 'battery')
-  expect(a.perform).toHaveBeenCalledWith('battery', 1)
+  expect(a.perform).toHaveBeenCalledWith('battery', 1, undefined, expect.any(AbortSignal))
   expect(a.completeVoice).toHaveBeenCalledExactlyOnceWith(1, true, 43)
   expect(a.notify).toHaveBeenCalledWith('ok', 'battery', 'value')
   a.close()
@@ -134,7 +134,7 @@ it.each(['expired', 'bridge closed'])('rejects queued work before changing the c
   await a.send('ready')
   await a.send('listening')
   await a.send('working', { ticket: 2, action: 'home' })
-  expect(a.perform).toHaveBeenCalledExactlyOnceWith('home', 2)
+  expect(a.perform).toHaveBeenCalledExactlyOnceWith('home', 2, undefined, expect.any(AbortSignal))
   a.close()
 })
 
@@ -162,7 +162,7 @@ it('routes both wake words to the same single-turn detector and keeps near misse
   expect(entries.filter(t => t[t.length - 1] !== 'ignore')).toHaveLength(2)
 })
 
-it('isolates captions, level and choice prompts from executable commands', async () => {
+it('isolates captions, level and legacy messages from executable commands', async () => {
   const a = await setup()
   const caption = { caption: '再大一点', level: 19, action: 'lightOn', ticket: 2 }
   await a.send('working', caption)
@@ -172,7 +172,7 @@ it('isolates captions, level and choice prompts from executable commands', async
   expect(a.voiceWindow).toMatchObject({ phase: 'listening', text: '再大一点', level: 12 })
   await a.send('listening', { action: 'choiceUp' })
   await a.send('listening', { caption: '', level: 3 })
-  expect(a.voiceWindow).toMatchObject({ phase: 'choice', text: '再大一点', prompt: 'choiceUp' })
+  expect(a.voiceWindow).toMatchObject({ phase: 'listening', text: '', level: 3 })
   await a.send('listening', { caption: '音量', level: 8 })
   expect(a.voiceWindow.text).toBe('音量')
   expect(a.wake).toHaveBeenCalledTimes(1)
@@ -191,10 +191,11 @@ it('claims exact numeric tickets, shows the actual media level and erases old re
   await a.send('listening', { caption: '音量百分之二十五', level: 6 })
   await a.send('working', { ticket: 7, action: 'volumeLevel:25' })
   expect(a.claimVoice).toHaveBeenCalledWith(7, 'volumeLevel:25')
-  expect(a.perform).toHaveBeenCalledWith('volumeLevel', 7, 25)
+  expect(a.perform).toHaveBeenCalledWith('volumeLevel', 7, 25, expect.any(AbortSignal))
   await a.send('ready', { outcome: 'ok', volume: 27 })
   expect(a.voiceWindow).toMatchObject({ phase: 'ok', detail: '27%', text: '音量百分之二十五' })
-  vi.advanceTimersByTime(2900)
+  vi.advanceTimersByTime(2400)
+  expect(a.voiceWindow.phase).toBe('ok')
   await a.send('listening')
   vi.advanceTimersByTime(500)
   expect(a.voiceWindow).toMatchObject({ phase: 'listening', text: '', detail: '' })
@@ -233,101 +234,107 @@ it('keeps the Android grammar and all three command guides in sync', async () =>
 
 async function planShell() {
   const a = await setup()
-  const displayed = vi.fn()
   const cancel = vi.fn()
-  const frames: FrameRequestCallback[] = []
-  vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => frames.push(f))
-  vi.stubGlobal('document', { hidden: false })
-  Object.assign(a.host.P1ScreenBridge, { voiceReviewDisplayed: displayed, cancelVoiceTurn: cancel })
-  const paint = () => frames.splice(0).forEach(f => f(0))
-  const review = async (tokens = ['brightnessLevel:40', 'historySix']) => {
+  Object.assign(a.host.P1ScreenBridge, { cancelVoiceTurn: cancel })
+  const begin = async () => {
     await a.send('listening')
-    await a.send('listening', { caption: '帮我看趋势', level: 8 })
+    await a.send('listening', { caption: '调到四成再看六小时仓温', level: 8 })
     await a.send('checking', { viaModel: true })
-    await a.send('confirming', { viaModel: true, review: tokens, reviewId: 83 })
   }
-  return { ...a, displayed, cancel, paint, review }
+  const step = (ticket: number, action: string, plan = ['brightnessLevel:40', 'historySix'], turn = 1) =>
+    a.send('working', { viaModel: true, plan, step: ticket, steps: plan.length, ticket, action, turn })
+  return { ...a, cancel, begin, step }
 }
 
-it('requires a visible review and then claims the same steps in order', async () => {
+it('checks all model actions against the public protocol independent of the native parser', async () => {
+  const { modelActions } = await import('./bridge')
+  const { readFileSync } = await import('node:fs')
+  const schema = JSON.parse(readFileSync(new URL('../../../public/voice/v1.json', import.meta.url), 'utf8'))
+  expect(new Set(Object.keys(schema.actions))).toEqual(modelActions)
+})
+
+it('runs a fresh validated plan without painting or waiting for an extra utterance', async () => {
   const a = await planShell()
-  await a.review()
-  a.paint()
-  expect(a.displayed).not.toHaveBeenCalled()
-  expect(a.voiceWindow.phase).toBe('confirming')
-  a.paint()
-  expect(a.displayed).toHaveBeenCalledExactlyOnceWith(83)
-  await a.send('confirming', { caption: '确认执行', level: 9 })
-  expect(a.voiceWindow.text).toBe('帮我看趋势')
+  await a.begin()
+  expect(a.voiceWindow.phase).toBe('checking')
   expect(a.perform).not.toHaveBeenCalled()
-  await a.send('working', { ticket: 22, action: 'brightnessLevel:40', step: 1, steps: 2, viaModel: true })
-  await a.send('working', { ticket: 23, action: 'historySix', step: 2, steps: 2, viaModel: true })
-  expect(a.claimVoice.mock.calls).toEqual([[22, 'brightnessLevel:40'], [23, 'historySix']])
-  expect(a.perform.mock.calls).toEqual([['brightnessLevel', 22, 40], ['historySix', 23]])
-  expect(a.voiceWindow.completed).toEqual([{ id: 'brightnessLevel', value: 40, detail: 'value' }])
+  await a.step(1, 'brightnessLevel:40')
+  expect(a.perform).toHaveBeenCalledWith('brightnessLevel', 1, 40, expect.any(AbortSignal))
+  await a.step(2, 'historySix')
+  await a.step(2, 'historySix')
+  expect(a.perform).toHaveBeenCalledTimes(2)
+  expect(a.claimVoice.mock.calls).toEqual([[1, 'brightnessLevel:40'], [2, 'historySix']])
   await a.send('ready', { outcome: 'ok' })
-  expect(a.notify).toHaveBeenCalledExactlyOnceWith('ok', 'historySix', 'value')
+  expect(a.voiceWindow).toMatchObject({ phase: 'ok', command: 'historySix', viaModel: true, steps: 2 })
   a.close()
 })
 
-it('discards hidden, cancelled, malformed and unpainted proposals', async () => {
-  const a = await planShell()
-  await a.review(['constructor'])
-  expect(a.cancel).toHaveBeenCalledOnce()
-  await a.send('ready', { outcome: 'cancel' })
-  await a.review()
-  a.paint()
-  // stale paint cannot trigger a new review
-  await a.send('suspended')
-  a.paint()
-  expect(a.displayed).not.toHaveBeenCalled()
-  await a.review()
-  vi.stubGlobal('document', { hidden: true })
-  a.paint()
-  a.paint()
-  expect(a.cancel).toHaveBeenCalledTimes(2)
-  expect(a.displayed).not.toHaveBeenCalled()
-  await a.send('working', { ticket: 1, action: 'brightnessLevel:40', step: 1, steps: 2, viaModel: true })
-  expect(a.claimVoice).not.toHaveBeenCalled()
-  a.close()
+it('rejects forbidden later steps, duplicate settings, stale responses and a substituted value', async () => {
+  for (const later of ['micOff', 'lightOff', 'phoneCamera', 'stopRequest', 'camera', 'recordPlay', 'pick:2',
+    'brightnessLevel:5', 'brightnessLevel:4', 'dimmer', 'constructor', 'historySix ', 'volumeLevel:101']) {
+    const a = await planShell()
+    await a.begin()
+    await a.step(1, 'brightnessLevel:40', ['brightnessLevel:40', later])
+    expect(a.cancel, later).toHaveBeenCalledOnce()
+    expect(a.claimVoice).not.toHaveBeenCalled()
+    a.close()
+  }
+  for (const issue of ['value', 'turn', 'cancel', 'unexpected']) {
+    const a = await planShell()
+    if (issue !== 'unexpected') await a.begin()
+    if (issue === 'cancel') a.cancelVoice()
+    await a.step(1, issue === 'value' ? 'brightnessLevel:45' : 'brightnessLevel:40', undefined, issue === 'turn' ? 99 : 1)
+    expect(a.cancel).toHaveBeenCalled()
+    expect(a.perform).not.toHaveBeenCalled()
+    a.close()
+  }
 })
 
-it('cancels a substituted value and never runs the second step after failure', async () => {
-  const a = await planShell()
-  await a.review()
-  a.paint()
-  a.paint()
-  await a.send('working', { ticket: 1, action: 'brightnessLevel:44', step: 1, steps: 2, viaModel: true })
-  expect(a.cancel).toHaveBeenCalledOnce()
-  expect(a.claimVoice).not.toHaveBeenCalled()
-  await a.send('ready', { outcome: 'cancel' })
-  await a.send('listening')
-  a.perform.mockResolvedValueOnce({ accepted: false, reading: NaN, detail: '' })
-  await a.send('working', { ticket: 2, action: 'history', step: 1, steps: 2 })
-  await a.send('working', { ticket: 3, action: 'chartIn', step: 2, steps: 2 })
-  expect(a.perform).toHaveBeenCalledExactlyOnceWith('history', 2)
-  expect(a.completeVoice.mock.calls).toEqual([[2, false, -1], [3, false, -1]])
-  a.close()
+it('does not advance a changed, failed or interrupted sequence', async () => {
+  for (const reason of ['substitution', 'failure', 'interrupted']) {
+    const a = await planShell()
+    await a.begin()
+    if (reason === 'failure') a.perform.mockResolvedValueOnce({ accepted: false, reading: -1, detail: '' })
+    await a.step(1, 'brightnessLevel:40')
+    if (reason === 'interrupted') a.cancelVoice()
+    if (reason === 'substitution') await a.step(2, 'volumeUp', ['brightnessLevel:40', 'volumeUp'])
+    else await a.step(2, 'historySix')
+    expect(a.perform).toHaveBeenCalledOnce()
+    expect(a.cancel).toHaveBeenCalled()
+    a.close()
+  }
 })
 
-it('keeps a quiet follow-up local and drops the previous caption even without partial text', async () => {
+it('aborts pending work synchronously on contact and ignores any eventual result', async () => {
   const a = await planShell()
   await a.send('listening')
-  await a.send('listening', { caption: '显示编号', level: 5 })
-  await a.send('working', { ticket: 1, action: 'showNumbers' })
+  const pending = a.send('working', { ticket: 1, action: 'chartIn' })
+  a.cancelVoice()
+  await pending
+  expect(a.perform).toHaveBeenCalledWith('chartIn', 1, undefined, expect.objectContaining({ aborted: true }))
+  expect(a.completeVoice).not.toHaveBeenCalled()
+  a.close()
+})
+
+it('keeps quiet follow-ups local and drops previous text even without partial captions', async () => {
+  const a = await planShell()
+  await a.send('listening')
+  await a.send('listening', { caption: '查看文件', level: 5 })
+  await a.send('working', { ticket: 1, action: 'files' })
   await a.send('ready', { outcome: 'ok' })
-  await a.send('listening', { following: true })
+  await a.send('listening', { following: true, turn: 2 })
   expect(a.voiceWindow.phase).toBe('ok')
-  await a.send('checking', { viaModel: true })
-  expect(a.cancel).toHaveBeenCalledOnce()
-  await a.send('working', { ticket: 2, action: 'pick:3' })
+  await a.send('working', { ticket: 2, action: 'pick:3', turn: 2 })
   expect(a.voiceWindow.text).toBe('')
-  expect(a.perform).toHaveBeenLastCalledWith('pick', 2, 3)
+  expect(a.perform).toHaveBeenLastCalledWith('pick', 2, 3, expect.any(AbortSignal))
   await a.send('ready', { outcome: 'ok' })
-  await a.send('listening', { following: true })
+  await a.send('listening', { following: true, turn: 3 })
   await a.send('ready', { following: true, outcome: 'timeout' })
   expect(a.notify).toHaveBeenCalledTimes(2)
   expect(a.voiceWindow.phase).toBe('hidden')
+  await a.send('listening', { following: true, turn: 4 })
+  await a.send('checking', { viaModel: true, turn: 4 })
+  expect(a.cancel).toHaveBeenCalledOnce()
   a.close()
 })
 
@@ -354,4 +361,17 @@ it('keeps provider secrets and error bodies out of web state and defers editing 
   expect(a.perform).not.toHaveBeenCalled()
   a.close()
   expect(model.config.hasKey).toBe(false)
+})
+
+it('routes a local file label as text only with an exact ticket and refuses that parameter in a model response', async () => {
+  const a = await planShell()
+  await a.send('listening')
+  await a.send('working', { ticket: 1, action: 'findFile:风扇支架' })
+  expect(a.perform).toHaveBeenCalledWith('findFile', 1, undefined, expect.any(AbortSignal), '风扇支架')
+  await a.send('ready', { outcome: 'ok' })
+  await a.begin()
+  await a.send('working', { ticket: 2, action: 'findFile:duct', viaModel: true, plan: ['findFile:duct'] })
+  expect(a.cancel).toHaveBeenCalledOnce()
+  expect(a.perform).toHaveBeenCalledOnce()
+  a.close()
 })

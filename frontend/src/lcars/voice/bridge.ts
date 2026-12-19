@@ -2,7 +2,7 @@ import { reactive } from 'vue'
 import { zhHantVoice } from '../../i18n/zhHant'
 import fixed from './commands.json'
 import natural from './natural.json'
-import { waitForList } from './context'
+import { validFileTerm, waitForList } from './context'
 import { modelResult, receiveModel, resetModel, type ModelBridge, type ModelEvent } from './model'
 
 const catalog = { ...fixed, ...natural }
@@ -14,12 +14,12 @@ export const phrase = (key: Command, lang: string) => lang === 'zh-Hant'
 
 type Pref = { enabled: boolean, cues: boolean, replies: boolean, readouts: boolean }
 const states = ['off', 'permission', 'starting', 'listening', 'working', 'ready', 'suspended', 'denied', 'error',
-  'checking', 'confirming'] as const
+  'checking'] as const
 type State = typeof states[number]
 type Event = Pref & {
   state: State, ticket: number, action: string, outcome: string, volume?: number, transcribing?: boolean,
   wakeSensitivity?: number, continuous?: boolean, following?: boolean, step?: number, steps?: number,
-  review?: string[], reviewId?: number, viaModel?: boolean, modelError?: string,
+  plan?: string[], turn?: number, viaModel?: boolean, modelError?: string,
 }
 type Caption = { caption: string, level: number }
 type Bridge = ModelBridge & {
@@ -28,7 +28,6 @@ type Bridge = ModelBridge & {
   setWakeSensitivity?: (percent: number) => void
   setContinuousVoice?: (enabled: boolean) => void
   cancelVoiceTurn?: () => void
-  voiceReviewDisplayed?: (id: number) => void
   voiceScene?: (name: string) => void
   claimVoice: (ticket: number, action: string) => boolean
   completeVoice: (ticket: number, accepted: boolean, reading: number) => void
@@ -44,29 +43,68 @@ export const computer = reactive({
 })
 
 type Outcome = 'ok' | 'failed' | 'timeout' | 'cancel' | 'unknown'
-type Choice = 'choiceUp' | 'choiceDown' | 'choiceLeft'
-type Phase = 'hidden' | 'listening' | 'working' | 'choice' | 'checking' | 'confirming' | Outcome
-export type Step = { id: Command, value?: number }
+type Phase = 'hidden' | 'listening' | 'working' | 'checking' | Outcome
+export type Step = { id: Command, value?: number, search?: string }
 const blank = () => ({
-  phase: 'hidden' as Phase, text: '', level: 0, prompt: '' as Choice | '',
+  phase: 'hidden' as Phase, text: '', level: 0,
   command: undefined as Command | undefined, detail: '', value: undefined as number | undefined,
-  step: 0, steps: 0, review: [] as Step[], viaModel: false, error: '',
+  step: 0, steps: 0, viaModel: false, error: '',
   completed: [] as (Step & { detail?: string })[],
 })
 /** One transient caption surface. Only the live DOM sees it, never logs or storage. */
 export const voiceWindow = reactive(blank())
-export const resultTime = (detail: string) => detail ? 3200 : 1900
+// Keep measurements readable. A simple route should reveal its content as
+// soon as the 600 ms completion trace and acknowledgement chime have finished.
+export const resultTime = (detail: string, count = 1) => count > 1 ? 2200 : detail ? 2650 : 940
 const decode = (token: string): Step | undefined => {
   if (typeof token !== 'string') return
+  if (token.startsWith('findFile:')) {
+    const search = token.slice(9)
+    return validFileTerm(search) ? { id: 'findFile', search } : undefined
+  }
   const numeric = /^(brightnessLevel|volumeLevel|wakeLevel|pick):(0|[1-9]\d?|100)$/.exec(token)
   if (numeric && numeric[0] === token) {
     const value = Number(numeric[2])
     if (numeric[1] === 'pick' && (value < 1 || value > 99)) return
     return { id: numeric[1] as Command, value }
   }
-  if (!['brightnessLevel', 'volumeLevel', 'wakeLevel', 'pick', 'endTurn', 'cancel'].includes(token) &&
+  if (!['brightnessLevel', 'volumeLevel', 'wakeLevel', 'pick', 'findFile', 'endTurn', 'cancel'].includes(token) &&
       Object.prototype.hasOwnProperty.call(catalog, token)) return { id: token as Command }
 }
+
+// Kept separate from the native parser. Only explicitly listed model actions
+// can reach a component. Contract tests compare these with public/voice/v1.json.
+export const modelActions = new Set<Command>([
+  'home', 'progress', 'remaining', 'control', 'temperature', 'bed',
+  'fans', 'speed', 'chamber', 'history', 'filament', 'files',
+  'alerts', 'settings', 'battery', 'batteryTemp', 'voice', 'time',
+  'date', 'briefing', 'diagnose', 'thermalReport', 'nightWatch', 'eta',
+  'layer', 'remainingLayers', 'historyHour', 'historySix', 'historyDay', 'historyWeek',
+  'brightnessLevel', 'volumeLevel', 'brighter', 'dimmer', 'autoBright', 'volumeUp',
+  'volumeDown', 'goBack', 'dismiss', 'next', 'previous', 'pageDown',
+  'pageUp', 'first', 'last', 'codeOpen', 'codeClose', 'chartIn',
+  'chartOut', 'chartEarlier', 'chartLater', 'chartLatest', 'bedTrace', 'bedHide',
+  'ptcTrace', 'ptcHide', 'settingsDevice', 'settingsNetwork', 'settingsChamber', 'settingsSoftware',
+  'settingsDiagnostics', 'settingsDisplay', 'settingsStandby', 'settingsModes', 'voiceGuide',
+])
+
+const validatePlan = (tokens: unknown, count: number) => {
+  if (!Array.isArray(tokens) || tokens.length !== count || count < 1 || count > 3) return false
+  const ids = new Set<string>()
+  for (const token of tokens) {
+    const step = decode(token)
+    if (!step || !modelActions.has(step.id)) return false
+    if (step.id === 'brightnessLevel' && (step.value ?? 0) < 5) return false
+    const key = /^(?:brightnessLevel|brighter|dimmer|autoBright)$/.test(step.id) ? 'brightness'
+      : step.id.startsWith('volume') ? 'volume'
+        : step.id.startsWith('history') ? 'history' : step.id
+    if (ids.has(key)) return false
+    ids.add(key)
+  }
+  return true
+}
+
+let interrupt: (() => void) | undefined
 
 export const setContinuous = (on: boolean) => {
   if (!computer.canFollow || !['ready', 'off', 'denied', 'error'].includes(computer.state)) return
@@ -76,6 +114,7 @@ export const reportVoiceScene = (scene: string) => {
   try { host().P1ScreenBridge?.voiceScene?.(scene) } catch { /* optional on legacy shells */ }
 }
 export const cancelVoice = () => {
+  interrupt?.()
   try { host().P1ScreenBridge?.cancelVoiceTurn?.() } catch { /* native ticket expires independently */ }
 }
 
@@ -101,7 +140,7 @@ export const setWakeSensitivity = (value: number) => {
 export type ActionResult = { accepted: boolean, reading?: number, detail?: string }
 type Handlers = {
   wake: () => void
-  perform: (id: Command, ticket: number, value?: number) => Promise<ActionResult>
+  perform: (id: Command, ticket: number, value?: number, signal?: AbortSignal, search?: string) => Promise<ActionResult>
   notify: (result: Outcome, id?: Command, info?: string) => void
 }
 
@@ -115,13 +154,23 @@ export const connectVoice = (handlers: Handlers) => {
   let info: string | undefined
   let live = true
   let canAdvance = false
-  let activeReview = 0
+  let turn: number | undefined
+  let stopped = false
+  let batch: string[] | undefined
+  let inFlight: AbortController | undefined
+  const revoke = () => {
+    stopped = true
+    batch = undefined
+    canAdvance = false
+    inFlight?.abort()
+    inFlight = undefined
+  }
+  interrupt = revoke
   let timer: ReturnType<typeof setTimeout> | undefined
   const reset = () => {
     clearTimeout(timer)
     Object.assign(voiceWindow, blank())
-    activeReview = 0
-    canAdvance = false
+    revoke()
     pending = undefined
     info = undefined
   }
@@ -135,18 +184,15 @@ export const connectVoice = (handlers: Handlers) => {
     if ('caption' in event) {
       if (!computer.enabled) return
       if (computer.following && computer.state === 'listening' && event.caption &&
-          voiceWindow.phase !== 'listening' && voiceWindow.phase !== 'choice') {
+          voiceWindow.phase !== 'listening') {
         reset()
+        stopped = false
         voiceWindow.phase = 'listening'
         expire(10_000)
         handlers.wake()
       }
-      if (computer.state === 'confirming' && voiceWindow.phase === 'confirming') {
-        voiceWindow.level = Math.max(0, Math.min(12, Math.floor(event.level) || 0))
-        return
-      }
-      if (computer.state !== 'listening' || (voiceWindow.phase !== 'listening' && voiceWindow.phase !== 'choice')) return
-      if (typeof event.caption === 'string' && (event.caption || !voiceWindow.prompt)) {
+      if (stopped || computer.state !== 'listening' || voiceWindow.phase !== 'listening') return
+      if (typeof event.caption === 'string') {
         voiceWindow.text = event.caption.slice(0, 128).replace(/[\u0000-\u001f\u007f\u2028-\u202e]/g, ' ').trim()
       }
       voiceWindow.level = Number.isFinite(event.level) ? Math.max(0, Math.min(12, Math.floor(event.level))) : 0
@@ -159,19 +205,28 @@ export const connectVoice = (handlers: Handlers) => {
     const steps = event.steps ?? 1
     const step = event.step ?? 1
     const validStep = Number.isInteger(step) && Number.isInteger(steps) && step >= 1 && step <= steps && steps <= 3
-    const start = step === 1 && (wasListening && !event.viaModel || computer.state === 'confirming' &&
-      event.viaModel && activeReview > 0 && voiceWindow.review.length === steps)
-    const next = step > 1 && canAdvance && computer.state === 'working' && step === voiceWindow.step + 1 &&
+    const wasFollowing = computer.following
+    const sameTurn = !stopped && event.turn === turn
+    const checking = computer.state === 'checking'
+    if (state === 'checking' && (!sameTurn || !wasListening || wasFollowing || event.following || !event.viaModel ||
+        !Number.isSafeInteger(turn) || (turn ?? 0) < 1 || voiceWindow.phase !== 'listening')) {
+      cancelVoice()
+      return
+    }
+    const start = step === 1 && sameTurn && (wasListening && !event.viaModel || checking && event.viaModel)
+    const next = step > 1 && sameTurn && canAdvance && computer.state === 'working' && step === voiceWindow.step + 1 &&
       steps === voiceWindow.steps && !!event.viaModel === voiceWindow.viaModel
     const dispatch = state === 'working' && action && event.enabled === true && validStep && (start || next) && decode(action)
-    const wasFollowing = computer.following
-    if (state === 'checking' && (!wasListening || wasFollowing || !event.viaModel)) { cancelVoice(); return }
-    if (state === 'confirming' && (computer.state !== 'checking' || !event.viaModel)) { cancelVoice(); return }
-    if (dispatch) {
-      if (event.viaModel) {
-        const expected = voiceWindow.review[step - 1]
-        if (!expected || dispatch.id !== expected.id || dispatch.value !== expected.value) { cancelVoice(); return }
+    if (state === 'working' && action && (checking || event.viaModel || voiceWindow.viaModel && computer.state === 'working')) {
+      const tokens = event.plan
+      if (!dispatch || !event.viaModel || !tokens || !validatePlan(tokens, steps) || tokens[step - 1] !== action ||
+          (next && (!batch || batch.some((token, i) => token !== tokens[i])))) {
+        cancelVoice()
+        return
       }
+      if (start) batch = tokens.slice()
+    }
+    if (dispatch) {
       // WebView can deliver queued JS after stop, suspension or timeout. Claim the exact
       // action synchronously before any local effect, including routing and chamber light.
       try { if (b.claimVoice(ticket, action) !== true) return } catch { return }
@@ -191,41 +246,20 @@ export const connectVoice = (handlers: Handlers) => {
       expire(9500)
       return
     }
-    if (state === 'confirming') {
-      const entries = Array.isArray(event.review) ? event.review.map(decode) : []
-      const id = event.reviewId
-      if (!id || id < 1 || !Number.isSafeInteger(id) || !b.voiceReviewDisplayed ||
-          !entries.length || entries.length > 3 || entries.some(s => !s)) { cancelVoice(); return }
-      voiceWindow.phase = 'confirming'
-      voiceWindow.review = entries as Step[]
-      expire(10_000)
-      // Wait for a paint between frames. A stale, hidden or suspended page must not
-      // arm the native confirmation listener. This acknowledgement cannot execute a step.
-      const review = voiceWindow.review
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (!live || voiceWindow.review !== review || voiceWindow.phase !== 'confirming') return
-        if (document.hidden) { cancelVoice(); return }
-        activeReview = id
-        try { b.voiceReviewDisplayed?.(id) } catch { activeReview = 0; cancelVoice() }
-      }))
-      return
-    }
-    if (state === 'listening' && !computer.following && (!wasListening || wasFollowing || !action && voiceWindow.phase === 'ok')) {
-      reset()
-      voiceWindow.phase = 'listening'
-      expire(10_000)
-      handlers.wake()
-    }
-    if (wasListening && state === 'listening' &&
-        (action === 'choiceUp' || action === 'choiceDown' || action === 'choiceLeft')) {
-      voiceWindow.prompt = action
-      voiceWindow.phase = 'choice'
-      expire(10_000)
+    if (state === 'listening' && (!wasListening || turn !== event.turn || wasFollowing && !computer.following)) {
+      if (!computer.following) reset()
+      else revoke()
+      turn = event.turn
+      stopped = false
+      if (!computer.following) {
+        voiceWindow.phase = 'listening'
+        expire(10_000)
+        handlers.wake()
+      }
     }
     if (state === 'ready' && (outcome === 'cancel' || outcome === 'timeout' || outcome === 'ok' ||
         outcome === 'failed' || outcome === 'unknown')) {
-      activeReview = 0
-      canAdvance = false
+      revoke()
       if (event.following && (outcome === 'timeout' || outcome === 'cancel' && voiceWindow.phase === 'ok')) {
         reset()
         return
@@ -235,8 +269,8 @@ export const connectVoice = (handlers: Handlers) => {
             event.volume >= 0 && event.volume <= 100) info = event.volume + '%'
         if (outcome === 'ok' && pending?.startsWith('wake') && pending !== 'wake' && computer.wakeSensitivity != null)
           info = computer.wakeSensitivity + '%'
-        Object.assign(voiceWindow, { phase: outcome, detail: info || '', level: 0, prompt: '', error: modelResult(event.modelError) })
-        expire(outcome === 'ok' ? resultTime(info || '') : outcome === 'cancel' ? 1100 : 2300)
+        Object.assign(voiceWindow, { phase: outcome, detail: info || '', level: 0, error: modelResult(event.modelError) })
+        expire(outcome === 'ok' ? resultTime(info || '', voiceWindow.steps) : outcome === 'cancel' ? 1100 : 2300)
       }
       handlers.notify(outcome, pending, info)
       pending = undefined
@@ -247,21 +281,31 @@ export const connectVoice = (handlers: Handlers) => {
     canAdvance = false
     let result: ActionResult = { accepted: false }
     if (dispatch) {
-      if (start && wasFollowing && !['listening', 'choice'].includes(voiceWindow.phase)) {
+      if (start && wasFollowing && voiceWindow.phase !== 'listening') {
         reset()
+        stopped = false
         handlers.wake()
       }
       if (next && pending) voiceWindow.completed.push({ id: pending, value: voiceWindow.value, detail: info })
       pending = dispatch.id
-      Object.assign(voiceWindow, { phase: 'working', command: pending, value: dispatch.value, prompt: '', level: 0,
+      Object.assign(voiceWindow, { phase: 'working', command: pending, value: dispatch.value, level: 0,
         step, steps, viaModel: !!event.viaModel })
       expire(3500)
+      const task = new AbortController()
+      inFlight = task
+      // Stop any pending mount/list read before the native 2.2 s ticket expires.
+      const timeout = setTimeout(() => task.abort(), 1950)
       try {
-        result = await (dispatch.value == null
-          ? handlers.perform(pending, ticket) : handlers.perform(pending, ticket, dispatch.value))
+        result = dispatch.search
+          ? await handlers.perform(pending, ticket, undefined, task.signal, dispatch.search)
+          : await handlers.perform(pending, ticket, dispatch.value, task.signal)
         if (result.accepted && step < steps && (dispatch.id === 'files' || dispatch.id === 'timelapses') &&
-            !await waitForList(dispatch.id === 'files' ? 'files' : 'timelapse')) result = { accepted: false }
-      } catch { /* rejected locally */ }
+            !await waitForList(dispatch.id === 'files' ? 'files' : 'timelapse', 1300, task.signal)) result = { accepted: false }
+      } catch { result = { accepted: false } }
+      finally { clearTimeout(timeout) }
+      if (inFlight !== task) return
+      inFlight = undefined
+      if (task.signal.aborted) result = { accepted: false }
     }
     if (!live || ticket !== last || computer.state !== 'working') return
     canAdvance = result.accepted && step < steps
@@ -273,6 +317,8 @@ export const connectVoice = (handlers: Handlers) => {
   try { b.connectVoice() } catch { computer.state = 'unavailable' }
   return () => {
     live = false
+    revoke()
+    if (interrupt === revoke) interrupt = undefined
     if (w.__lcarsVoice === receive) {
       reset()
       resetModel()

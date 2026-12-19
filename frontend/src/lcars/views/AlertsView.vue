@@ -50,8 +50,6 @@ const sel = ref<DeviceHMS | null>(null)
 const list = ref<HTMLElement | null>(null)
 useVoiceSurface({
   name: 'alerts',
-  options: () => items.value.length ? ['first', 'last', 'diagnose', 'briefing', 'goBack', 'home']
-    : ['diagnose', 'briefing', 'goBack', 'home'],
   handle: (id, value) => browseRows(id, value, items.value, items.value.findIndex(m => m === sel.value),
     m => { sel.value = m }, list.value),
 })

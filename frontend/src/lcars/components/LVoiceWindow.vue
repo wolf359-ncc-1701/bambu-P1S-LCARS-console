@@ -34,23 +34,19 @@
       </g>
     </svg>
     <div class="comm">COMPUTER</div>
-    <div class="rx">{{ receiving ? 'RX' : frame.phase === 'checking' ? 'LINK' : frame.phase === 'confirming' ? 'PLAN' : 'ACK' }}</div>
+    <div class="rx">{{ receiving ? 'RX' : frame.phase === 'checking' ? 'LINK' : 'ACK' }}</div>
     <div class="status">{{ status }}</div>
     <div class="name ell">
       {{ t(frame.viaModel ? 'x.v_model_path' : 'x.v_cmd') }}
       <span v-if="frame.steps > 1"> · {{ t('x.v_step') }} {{ frame.step }} / {{ frame.steps }}</span>
-      <span v-if="frame.phase === 'confirming'"> · {{ frame.text }}</span>
     </div>
-    <ol v-if="frame.phase === 'confirming'" class="review" :class="{ triple: frame.review.length === 3 }">
-      <li v-for="(step, i) in frame.review" :key="i"><b class="num">0{{ i + 1 }}</b>{{ stepLabel(step) }}</li>
-    </ol>
-    <div v-else class="caption" :class="{ placeholder: !frame.text, long }" dir="auto">
+    <div class="caption" :class="{ placeholder: !frame.text, long }" dir="auto">
       <span>{{ caption }}<i v-if="receiving" aria-hidden="true"></i></span>
     </div>
     <div class="outcome body-t" :class="{ small: size(line) > 19 }" role="status" aria-atomic="true">
       <span>{{ line }}</span>
     </div>
-    <button v-if="frame.phase === 'confirming' || frame.phase === 'checking'" type="button"
+    <button v-if="frame.phase === 'checking'" type="button"
       class="cancel" :aria-label="t('x.cancel')" @click="cancelVoice" />
   </section>
 </template>
@@ -74,10 +70,9 @@ const lower = elbow({ x: 0, y: 64, w: 156, h: 44, stem: 62, bar: 6, R: 25, r: 12
 const rim = computed(() => `M${width.value} -.6H25A25.6 25.6 0 0 0 -.6 25V83A25.6 25.6 0 0 0 25 108.6H${width.value}`)
 const inset = computed(() => `M${width.value} 9.5H76A10.5 10.5 0 0 0 65.5 20V88A10.5 10.5 0 0 0 76 98.5H${width.value}`)
 
-const receiving = computed(() => props.frame.phase === 'listening' || props.frame.phase === 'choice')
+const receiving = computed(() => props.frame.phase === 'listening')
 const status = computed(() => {
   switch (props.frame.phase) {
-    case 'choice': return t('x.v_check')
     case 'failed': case 'unknown': case 'timeout': return 'NACK'
     default: return t('x.v_' + props.frame.phase)
   }
@@ -95,18 +90,17 @@ const caption = computed(() => {
 })
 const long = computed(() => size(caption.value) > (width.value - 105) / 22)
 const stepLabel = ({ id, value, detail }: Step & { detail?: string }) => {
-  const label = id === 'brightnessLevel' ? t('x.v_level_b') : id === 'volumeLevel' ? t('x.v_level_v')
+  const label = id === 'findFile' ? t('x.v_file_search')
+    : id === 'brightnessLevel' ? t('x.v_level_b') : id === 'volumeLevel' ? t('x.v_level_v')
     : id === 'wakeLevel' ? t('x.v_sensitivity') : id === 'pick' ? t('x.v_pick') : phrase(id, locale.value)
   const amount = value == null ? '' : id === 'pick' ? String(value) : value + '%'
   return [label, detail || amount].filter(Boolean).join('  ·  ')
 }
 const line = computed(() => {
-  const { phase, prompt, command, value, detail, text } = props.frame
-  if (phase === 'confirming') return t('x.v_answer')
+  const { phase, command, value, detail, text } = props.frame
   if (phase === 'checking') return t('x.v_trial')
   if (props.frame.error) return t('x.vm_' + props.frame.error)
-  if (phase === 'unknown') return t('x.v_number_hint')
-  if (prompt) return t(prompt === 'choiceUp' ? 'x.v_pick_up' : prompt === 'choiceDown' ? 'x.v_pick_down' : 'x.v_pick_left')
+  if (phase === 'unknown') return t('x.v_retry_hint')
   if (phase === 'listening') return t(text ? 'x.v_heard' : 'x.v_wait')
   if (phase === 'failed') return detail || t('x.v_unavailable_action')
   if ((phase === 'working' || phase === 'ok') && command) {
@@ -145,15 +139,10 @@ const line = computed(() => {
   stroke-dasharray: 100 100;
   animation: erase-arc 600ms linear both;
 }
-.voice-window[data-phase=choice], .voice-window[data-phase=working], .voice-window[data-phase=confirming] { --ink: var(--y4); --edge: #8f6a2a; }
+.voice-window[data-phase=working] { --ink: var(--y4); --edge: #8f6a2a; }
 .voice-window[data-phase=checking] { --ink: var(--c5); --edge: var(--g4); }
 .resolving rect { fill: var(--c5); animation: cascade 1.08s ease-in-out infinite; }
 @keyframes cascade { 0%, 70%, 100% { opacity: .22; } 24%, 34% { opacity: 1; } }
-.review { display: flex; flex-direction: column; justify-content: center; position: absolute; left: 80px; right: 9px;
-  top: 29px; height: 41px; list-style: none; padding: 0; margin: 0; font: 15px/19px var(--lfont-body); color: #f5f7ff; }
-.review.triple { font-size: 12px; line-height: 13px; }
-.review li { white-space: nowrap; }
-.review b { margin-right: 9px; color: var(--ink); }
 .cancel { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; border-radius: inherit; }
 .cancel:focus-visible { outline: 1px solid var(--ink); }
 .voice-window[data-phase=ok] { --ink: var(--c5); --edge: var(--c3); }
