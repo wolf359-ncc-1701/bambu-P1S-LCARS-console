@@ -53,7 +53,7 @@
       </div>
       <div :key="page" class="vx-examples">
         <div v-for="key in examples" :key="key" class="vx-example">
-          <span class="ell">{{ phrase(key, locale) }}</span>
+          <span class="ell" :class="{ compact: locale === 'en' && !stage.wing && phrase(key, locale).length > 32 }">{{ phrase(key, locale) }}</span>
           <span class="vx-alt ell">{{ phrase(key, locale === 'en' ? 'zh' : 'en') }}</span>
         </div>
       </div>
@@ -159,7 +159,9 @@ useVoiceSurface({
 .vx-guide .num { margin: 0 8px; }
 .vx-step { width: 69px; height: 28px; font-size: 12px; margin-left: 2px; }
 .vx-examples { margin: 5px 0; min-height: 112px; grid-template-rows: repeat(4, 25px); grid-row-gap: 4px; }
-.vx-example { display: flex; align-items: baseline; justify-content: space-between; min-width: 0; height: 25px; line-height: 25px; font-size: 14px; color: var(--g6); border-left: 5px solid var(--c2); padding: 0 5px; background: var(--g1); }
+/* Each language owns a full line. Long targets must not lose the final digits to an ellipsis. */
+.vx-example { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 14px 11px; align-items: center; min-width: 0; height: 25px; line-height: 14px; font-size: 13px; color: var(--g6); border-left: 5px solid var(--c2); padding: 0 5px; background: var(--g1); }
 .vx-example:nth-child(even) { border-color: var(--o3); }
-.vx-alt { color: var(--g5); font-size: 11px; margin-left: 4px; }
+.vx-example .compact { font-size: 12px; }
+.vx-alt { color: var(--g5); font-size: 10px; line-height: 10px; align-self: start; text-align: right; }
 </style>
