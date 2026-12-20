@@ -111,5 +111,5 @@ jobs:
           fi
           options=(--title "P1S LCARS Console $TAG_NAME")
           # Keep the active V1 series as the default download.
-          if [[ "$TAG_NAME" == V1.3.54 ]]; then options=(--title "$TAG_NAME" --latest); fi
+          if [[ "$TAG_NAME" == V1.3.55 ]]; then options=(--title "$TAG_NAME" --latest); fi
           gh release create "$TAG_NAME" dist/assets/* --verify-tag "${options[@]}" --notes-file "$RUNNER_TEMP/notes.md"

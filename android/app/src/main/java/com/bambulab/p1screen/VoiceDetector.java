@@ -29,11 +29,13 @@ final class VoiceDetector implements AutoCloseable {
   private OnlineStream alternate;
   private boolean listening;
   private boolean continuation;
-  private String proposal, finalText;
+  private String proposal, finalText, pendingValue;
   private int finalQuiet;
+  private String checkedPartial, quick;
 
   VoiceLanguage language() { return speech == null ? null : speech.language(); }
   String finalText() { return finalText; }
+  String pendingValue() { return pendingValue; }
   int finalQuiet() { return finalQuiet; }
   private int frames;
   private int tailSamples;
@@ -139,8 +141,9 @@ final class VoiceDetector implements AutoCloseable {
     stream = wake.createStream(wakeKeywords);
     listening = false;
     continuation = false;
-    proposal = finalText = null;
+    proposal = finalText = pendingValue = null;
     finalQuiet = 0;
+    checkedPartial = quick = null;
     frames = 0;
     onset.clear();
     turn.clear();
@@ -217,11 +220,25 @@ final class VoiceDetector implements AutoCloseable {
     float[] localSamples = onset.accept(samples, turn.quietMs());
     if (localSamples != null) speech.accept(localSamples);
     caption(false);
-    if (!turn.endOfSpeech(!speech.text().isEmpty() || continuation && speech.wakeOnly(), false,
-        speech.text())) return null;
+    boolean early = !turn.endOfSpeech(!speech.text().isEmpty() || continuation && speech.wakeOnly(), false,
+        speech.text());
+    String readback = null;
+    if (turn.canFinishQuery()) {
+      if (!speech.text().equals(checkedPartial)) {
+        checkedPartial = speech.text();
+        quick = speech.language().quickAction(checkedPartial);
+      }
+      readback = quick;
+    }
     // Never dispatch the beginning of a sentence cut short by the time limit.
     int quiet = turn.quietMs();
-    String result = turn.late() ? "timeout" : finish(previous);
+    if (early && !VoiceLanguage.canEndEarly(readback, quiet)) return null;
+    String result = turn.late() ? "timeout" : finish(previous, quiet, readback != null);
+    // A later word, a veto or a different final interpretation invalidates
+    // the short path. It must never turn a partial query into a printer write.
+    if (readback != null && (!readback.equals(result) || !readback.equals(speech.language().quickAction(speech.text())))) {
+      result = "cancel";
+    }
     caption(true);
     if (continuation && speech.wakeOnly() && !turn.late()) {
       // A speaker may deliberately repeat the wake word during a follow-up window.
@@ -231,7 +248,12 @@ final class VoiceDetector implements AutoCloseable {
     }
     String text = !continuation && "unknown".equals(result) ? speech.unresolved() : null;
     String local = continuation ? null : speech.text();
+    // Withhold doubtful numeric commands even without a network connection.
+    // Only a fresh wake may ask for an independent transcription of the slot.
+    String check = speech.weakValue(result) ? result : null;
+    if (check != null) result = "unknown";
     reset();
+    pendingValue = local == null ? null : check;
     finalQuiet = quiet;
     finalText = local;
     proposal = text;
@@ -244,7 +266,7 @@ final class VoiceDetector implements AutoCloseable {
     if (speech != null) turn.collectVote();
   }
 
-  private String finish(String previous) {
+  private String finish(String previous, int quietMs, boolean readback) {
     // The two keyword streams are offset by 60 ms. A real end of speech can
     // fall between their final chunks. Supply right context to both; never
     // substitute one stream's vote for the other or wait for another utterance.
@@ -254,7 +276,7 @@ final class VoiceDetector implements AutoCloseable {
         decodeCommands(SILENCE);
       }
     }
-    return speech.finish(turn, previous);
+    return speech.finish(turn, previous, quietMs, readback);
   }
 
   private void decode(OnlineStream input, float[] samples, int source) {

@@ -38,6 +38,7 @@ public final class VoiceContractTest {
     assert VoicePlan.parse(schema.get("unsupported").toString()) == null;
     Set<String> publicIds = new HashSet<>(schema.getAsJsonObject("actions").keySet());
     Set<String> seen = new HashSet<>();
+    Set<String> examples = new HashSet<>();
     VoiceLanguage lang = new VoiceLanguage();
     for (String file : Arrays.asList("commands", "natural")) {
       JsonObject group = read("frontend/src/lcars/voice/" + file + ".json");
@@ -47,10 +48,29 @@ public final class VoiceContractTest {
         assert VoiceLanguage.executable(example(id)) ||
             id.equals("cancel") || id.equals("endTurn") : id;
         assert VoicePlan.allowed(example(id), true) == publicIds.contains(id) : id;
-        for (JsonElement phrase : item.getValue().getAsJsonArray()) lang.add(id, phrase.getAsString());
+        for (JsonElement phrase : item.getValue().getAsJsonArray()) {
+          examples.add(phrase.getAsString());
+          lang.add(id, phrase.getAsString());
+        }
       }
     }
     assert seen.containsAll(publicIds);
+    // Do this after loading both catalogs, so a duplicate cannot conceal a
+    // conflict. Guarded actions and context-only replies still need their votes.
+    int local = 0;
+    for (String phrase : examples) {
+      String id = lang.resolve(phrase, null, null);
+      String quick = lang.quickAction(phrase);
+      if (quick != null) {
+        assert quick.equals(id) && !VoicePrinter.write(id) && !VoiceParameters.physical(id) : phrase;
+        assert !Arrays.asList("stopRequest", "lightOn", "lightOff", "micOff", "phoneCamera").contains(id) : phrase;
+      }
+      if (!VoiceLanguage.executable(id)) continue;
+      assert !new VoiceDictation(id, phrase, null).needsAudio(lang) : phrase + " -> " + id;
+      local++;
+    }
+    assert local > 1000;
+    System.out.println("Exact standalone local examples: " + local + " of " + examples.size());
     for (String id : Arrays.asList("lightOn", "lightOff", "phoneCamera", "micOff", "wakeLevel", "followOn",
         "modelSettings", "pick", "startPrint", "delete", "shell")) assert !publicIds.contains(id) : id;
     assert "files,pick:2".equals(VoicePlan.compose(lang, "打开文件然后选第二个", null));

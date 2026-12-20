@@ -45,6 +45,12 @@ public final class VoicePrinterTest {
     expect("bedTarget", "热床目标是多少", "热床设了几度");
     expect("nozzleTarget", "喷头设定温度是多少", "What is the nozzle target?");
     expect("partFanSet:60", "部件风扇调到百分之六十", "请把模型风扇开到六成", "set the part fan to sixty percent");
+    expect("partFanSet:6", "零件风扇开到百分之六", "部件风扇开6%");
+    expect("partFanSet:60", "零件风扇开六成", "冷却风扇调到六十");
+    for (String shortValue : new String[]{"零件风扇开六", "辅助风扇调到一", "排风扇开5", "冷却风扇开七"}) {
+      noWrite(shortValue);
+      assert !VoicePrinter.write(vote(shortValue, shortValue));
+    }
     expect("auxFanSet:50", "辅助风扇开一半", "把辅助风扇调到50%", "set the aux fan to half");
     expect("chamberFanSet:0", "关闭排风扇", "把仓内风扇关掉", "turn off the chamber fan");
     expect("chamberFanSet:100", "仓内风扇全开", "打开腔体风扇", "switch the chamber fan on");
@@ -110,12 +116,20 @@ public final class VoicePrinterTest {
     assert "cancel".equals(vote("仓温35度", "热床35度"));
     for (String[] pair : new String[][]{
         {"这床掉到七十度", "热床调到70度", "bedSet:70"},
+        {"喷头加热道二百一十度", "喷头加热到210度", "nozzleSet:210"},
+        {"把辅助风扇掉到一半", "辅助风扇开一半", "auxFanSet:50"},
+        {"把零件封上开到六成", "零件风扇60%", "partFanSet:60"},
         {"这个床六十度", "热床60度", "bedSet:60"},
         {"部件封上开到百分之六十", "部件风扇60%", "partFanSet:60"},
         {"布件风扇开到百分之六十", "部件风扇开六成", "partFanSet:60"},
         {"辅助风尚开一半", "辅助风扇50%", "auxFanSet:50"},
         {"模型风尚开到六成", "模型风扇60%", "partFanSet:60"},
         {"把部件封上开到六成", "部件风扇开到60%", "partFanSet:60"},
+        {"零件峰上开六成", "零件风扇60%", "partFanSet:60"},
+        {"把弓箭风扇调到百分之六十", "工件风扇60%", "partFanSet:60"},
+        {"弓箭风扇百分之六十", "部件风扇开六成", "partFanSet:60"},
+        {"仓时风扇百分之五十", "机箱风扇50%", "chamberFanSet:50"},
+        {"把仓式风扇开到百分之四十", "排风扇开四成", "chamberFanSet:40"},
         {"机箱封上开到五成", "机箱风扇开一半", "chamberFanSet:50"},
         {"排气上开到百分之五十", "排气扇50%", "chamberFanSet:50"},
         {"仓内封上开到一半", "排风扇开五成", "chamberFanSet:50"},
@@ -129,11 +143,19 @@ public final class VoicePrinterTest {
       assert "cancel".equals(language.resolve(pair[0], "veto", null));
     }
     assert "cancel".equals(vote("辅助风尚开一半", "部件风扇开一半"));
+    assert "cancel".equals(vote("弓箭风扇百分之六十", "辅助风扇60%"));
+    assert "cancel".equals(vote("弓箭风扇百分之六十", "零件风扇6%"));
+    assert "cancel".equals(vote("弓箭风扇六十", "零件风扇60%"));
+    assert "cancel".equals(vote("弓箭风扇开六城", "零件风扇60%"));
+    assert "cancel".equals(vote("仓时风扇开到五十", "机箱风扇50%"));
     assert "cancel".equals(vote("这床掉到六十度", "热床六十五度"));
     assert "cancel".equals(vote("机箱封上开到五成", "部件风扇50%"));
     assert "cancel".equals(vote("set the auxiliary fan to have", "set the auxiliary fan to half"));
     assert "cancel".equals(vote("喝醉二百二十度", "喷嘴二百二十度"));
     assert "cancel".equals(vote("这床六十", "热床六十度"));
+    assert "cancel".equals(vote("喷头加热道二百一十度", "喷头加热到220度"));
+    assert "cancel".equals(vote("喷头加热道二百一十", "喷头加热到210度"));
+    assert "cancel".equals(vote("把辅助风扇掉到一半", "零件风扇开一半"));
     assert "cancel".equals(vote("这床六十度", "喷嘴六十度"));
     assert VoiceTurn.silenceBudget("热床") >= 1500;
     assert VoiceTurn.silenceBudget("打印速度") >= 1500;

@@ -10,11 +10,38 @@ final class VoiceDictation {
   final String action;
   final String text;
   final String proposal;
+  private final String pendingValue;
 
   VoiceDictation(String action, String text, String proposal) {
+    this(action, text, proposal, null);
+  }
+
+  VoiceDictation(String action, String text, String proposal, String pendingValue) {
     this.action = action;
     this.text = text;
     this.proposal = proposal;
+    this.pendingValue = pendingValue;
+  }
+
+  // This decoder reports per-token log scores. Use a weak value only to
+  // withhold a write, never to infer or increase a missing digit. "零件" is
+  // the name of a fan. "温度" is a noun, not a unit following a number.
+  private static final Pattern VALUE_TOKEN = Pattern.compile(
+      "[零〇一二三四五六七八九十百两点成半摄氏度%°]|[0-9]+|(?i:zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+      + "eleven|twelve|[a-z]*teen|[a-z]+ty|hundred|degrees?|celsius|percent|half)");
+
+  static boolean weakValue(String id, String[] tokens, float[] scores) {
+    if (id == null || !(id.startsWith("chamberSet:") || id.startsWith("nozzleSet:") || id.startsWith("bedSet:")
+        || id.startsWith("partFanSet:") || id.startsWith("auxFanSet:") || id.startsWith("chamberFanSet:"))) return false;
+    if (tokens == null || scores == null || tokens.length != scores.length || tokens.length == 0) return true;
+    for (int i = 0; i < tokens.length; i++) {
+      if (scores[i] >= -3.0f) continue;
+      String part = tokens[i].replace("▁", "");
+      if ("零".equals(part) && i + 1 < tokens.length && tokens[i + 1].endsWith("件")) continue;
+      if ("度".equals(part) && i > 0 && tokens[i - 1].matches(".*[温速]")) continue;
+      if (VALUE_TOKEN.matcher(part).matches()) return true;
+    }
+    return false;
   }
 
   private static final Pattern PRIVATE_ACTION = Pattern.compile(
@@ -29,6 +56,10 @@ final class VoiceDictation {
         && text.length() <= 120 && !VoicePlan.privateText(text);
   }
 
+  boolean needsAudio(VoiceLanguage language) {
+    return eligible() && (language == null || !language.direct(text, action));
+  }
+
   private VoiceDictation result(String id, String caption) {
     return new VoiceDictation(id, caption, null);
   }
@@ -40,6 +71,14 @@ final class VoiceDictation {
       return VoiceParameters.physical(action) || VoicePrinter.write(action) ? result("cancel", text) : this;
     }
     String other = language.resolve(cloud, null, previous);
+    if (pendingValue != null) {
+      // An uncertain value leaves the detector as "unknown". It cannot fall
+      // through to the planner or execute on timeout, disagreement or a veto.
+      boolean agree = "unknown".equals(action) && pendingValue.equals(other)
+          && (VoicePrinter.write(other) || VoiceParameters.physical(other))
+          && other.equals(language.resolve(text, null, null));
+      return result(agree ? other : "cancel", cloud);
+    }
     // An audio model cannot create a printer command, change a target, clear
     // a question or choose a different actuator. Unknown audio is not consent.
     if (VoicePrinter.write(action) || VoicePrinter.write(other)) {

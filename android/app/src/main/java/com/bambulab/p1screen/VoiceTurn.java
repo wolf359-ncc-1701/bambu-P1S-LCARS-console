@@ -55,6 +55,9 @@ final class VoiceTurn {
   }
 
   private final float[][] history = new float[HISTORY][FRAME];
+  // RMS only, never audio. Estimate the ambient level before the wake word.
+  private final float[] ambient = new float[90], sortedLevels = new float[90];
+  private int levelIndex, levelCount;
   // Cumulative above-floor time only. No command audio is retained here.
   private final int[] speechMs = new int[MAX_MS / 20 + 1];
   private int index;
@@ -75,11 +78,25 @@ final class VoiceTurn {
     System.arraycopy(samples, 0, history[index], 0, FRAME);
     index = (index + 1) % HISTORY;
     float rms = rms(samples);
+    ambient[levelIndex] = rms;
+    levelIndex = (levelIndex + 1) % ambient.length;
+    if (levelCount < ambient.length) levelCount++;
     // Adapt slowly upwards (steady fan) and quickly downwards (room becomes quiet).
     floor += (Math.min(rms, .06f) - floor) * (rms < floor ? .18f : .006f);
   }
 
   float[] begin() {
+    // The slow floor can lag behind a fan that starts between two commands.
+    // Exclude the most recent 400 ms, skip speech-like variation and bound the
+    // correction so that a softly spoken suffix can still reopen the window.
+    int nLevels = levelCount - 20;
+    if (nLevels >= 24) {
+      int oldest = (levelIndex + ambient.length - levelCount) % ambient.length;
+      for (int i = 0; i < nLevels; i++) sortedLevels[i] = ambient[(oldest + i) % ambient.length];
+      java.util.Arrays.sort(sortedLevels, 0, nLevels);
+      float low = sortedLevels[nLevels / 5];
+      if (sortedLevels[nLevels / 2] <= 1.45f * low) floor = Math.max(floor, Math.min(.020f, low));
+    }
     float[] prefix = new float[HISTORY_SAMPLES];
     for (int n = 0; n < HISTORY; n++) {
       System.arraycopy(history[(index + n) % HISTORY], 0, prefix, n * FRAME, FRAME);
@@ -100,6 +117,7 @@ final class VoiceTurn {
     for (float[] block : history) java.util.Arrays.fill(block, 0);
     java.util.Arrays.fill(speechMs, 0);
     index = 0;
+    levelIndex = levelCount = 0;
   }
 
   private static float rms(float[] samples) {
@@ -231,6 +249,13 @@ final class VoiceTurn {
   }
 
   int quietMs() { return quiet; }
+
+  // A stable partial is only an opportunity to check the read-only grammar.
+  // It never authorizes execution, and a trailing noun or an open slot stays open.
+  boolean canFinishQuery() {
+    return ms >= 760 && ms < MAX_MS && quiet >= 520 && ms - stableSince >= 180 &&
+        partial.length() > 1 && !OPEN_END.matcher(partial).find();
+  }
 
   boolean late() {
     return ms >= MAX_MS && (quiet < silenceBudget(partial) || ms - stableSince < 180);

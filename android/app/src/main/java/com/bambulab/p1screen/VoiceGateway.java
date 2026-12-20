@@ -188,8 +188,8 @@ final class VoiceGateway {
     boolean[] submitted = {false};
     dialog = new AlertDialog.Builder(activity)
         .setTitle(zh ? "允许云端听写" : "Allow cloud dictation")
-        .setMessage((zh ? "识别到唤醒词后，发送本句短音频（最长 12 秒）。可能包含旁人声音或误唤醒，可能产生费用。唤醒与连续追问留在本机。"
-            : "Send up to 12 seconds of audio after wake detection. May include bystanders or false wakes. Charges may apply. Wake and follow-ups stay local.")
+        .setMessage((zh ? "明确的单句在本机处理。唤醒后，未听清、改口或复杂指令可能发送本句短音频（最长 12 秒）。可能包含旁人声音或误唤醒，可能产生费用。唤醒与连续追问留在本机。"
+            : "Clear single commands stay local. Unclear, corrected or complex requests may send up to 12 seconds of audio after wake detection. May include bystanders or false wakes. Charges may apply. Wake and follow-ups stay local.")
             + "\n\nOpenCode Go · " + VoiceModelClient.AUDIO_MODEL + "\nhttps://opencode.ai/zen/go/v1")
         .setNegativeButton(android.R.string.cancel, null)
         .setPositiveButton(zh ? "允许" : "Allow", (d, which) -> {

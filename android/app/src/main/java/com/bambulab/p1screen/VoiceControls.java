@@ -19,6 +19,11 @@ import org.json.JSONObject;
 /** Main-thread coordinator. The web side can acknowledge one matching ticket, never submit a phone action. */
 final class VoiceControls implements ServiceConnection, VoiceService.Listener {
   static final int PERMISSION = 5755;
+  // One monotonic deadline across both requests. A delayed main-thread
+  // callback must not get a fresh planning window, even after device sleep.
+  private static final long CLOUD_BUDGET_MS = 7600;
+  private static final String TIMING = "LCARS-VoiceTiming";
+  private long endpointAt, dispatchedAt;
   interface Sink { void send(String json); void wake(); }
   private final Activity activity;
   private final Sink sink;
@@ -289,6 +294,13 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     } catch (org.json.JSONException ignored) {}
   }
 
+  // Opt-in ADB timing only. No transcripts, actions, audio, IDs or device state.
+  @Override public void endpoint(long frameAt, int quietMs) {
+    if (!android.util.Log.isLoggable(TIMING, android.util.Log.DEBUG)) return;
+    endpointAt = SystemClock.elapsedRealtime();
+    android.util.Log.d(TIMING, "quietMs=" + quietMs + " finishMs=" + (endpointAt - frameAt));
+  }
+
   @Override public void transcript(VoiceDictation local, VoiceLanguage language, String prior, byte[] wav) {
     if (closed || !session.visible() || !enabled || !connectedPage || service == null || following ||
         awaitingAudio || !"listening".equals(status) || session.pending()) {
@@ -301,10 +313,10 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
       return;
     }
     final int owner = turn;
-    final long expires = SystemClock.elapsedRealtime() + 7600;
+    final long expires = SystemClock.elapsedRealtime() + CLOUD_BUDGET_MS;
     awaitingAudio = true;
     caption(local.text, 0);
-    main.postDelayed(abandonRequest, 7600);
+    main.postDelayed(abandonRequest, CLOUD_BUDGET_MS);
     gateway.transcribe(wav, text -> {
       if (closed || !awaitingAudio || turn != owner || !session.visible() || service == null || !connectedPage ||
           !enabled || following || session.pending() || !"listening".equals(status)) return;
@@ -313,21 +325,29 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
       if (SystemClock.elapsedRealtime() >= expires) { cancelTurn(); return; }
       VoiceDictation result = local.settle(text, language, prior);
       caption(result.text, 0);
-      if (result.proposal != null) unresolved(result.proposal);
+      if (result.proposal != null) unresolved(result.proposal, expires);
       else event(result.action);
     });
   }
 
   @Override public void unresolved(String text) {
+    unresolved(text, SystemClock.elapsedRealtime() + CLOUD_BUDGET_MS);
+  }
+
+  private void unresolved(String text, long expires) {
     if (closed || !session.visible() || !enabled || service == null || !connectedPage ||
         !"listening".equals(status) || session.pending()) return;
     if (following || !gateway.ready() || gateway.blocked()) { event("unknown"); return; }
+    long remaining = expires - SystemClock.elapsedRealtime();
+    if (remaining <= 0) { cancelTurn(); return; }
+    final int owner = turn;
     report("checking");
-    main.postDelayed(abandonRequest, 8500);
+    main.postDelayed(abandonRequest, remaining);
     gateway.plan(text, (steps, failure) -> {
-      if (closed || !connectedPage || !session.visible() || !enabled || service == null ||
+      if (closed || turn != owner || !connectedPage || !session.visible() || !enabled || service == null ||
           !"checking".equals(status) || session.pending()) return;
       main.removeCallbacks(abandonRequest);
+      if (SystemClock.elapsedRealtime() >= expires) { cancelTurn(); return; }
       if (!failure.isEmpty() || !sequence.fromModel(steps, SystemClock.elapsedRealtime())) {
         modelError = failure.isEmpty() ? "unsupported" : failure;
         reject("unknown");
@@ -356,6 +376,7 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
       case "ready": report("ready"); return;
       case "computer":
         if (session.pending()) return;
+        endpointAt = dispatchedAt = 0;
         if (awaitingAudio || "checking".equals(status)) gateway.cancel();
         awaitingAudio = false;
         main.removeCallbacks(abandonRequest);
@@ -371,6 +392,7 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
         return;
       case "follow":
         if (!"ready".equals(status) || session.pending() || !session.visible()) return;
+        endpointAt = dispatchedAt = 0;
         turn = turn == Integer.MAX_VALUE ? 1 : turn + 1;
         following = true;
         report("listening");
@@ -390,6 +412,11 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     String key = sequence.current(now);
     int id = key == null ? 0 : session.issue(key, now);
     if (id == 0) { cancelTurn(); return; }
+    if (endpointAt > 0 && android.util.Log.isLoggable(TIMING, android.util.Log.DEBUG)) {
+      dispatchedAt = now;
+      android.util.Log.d(TIMING, "routingMs=" + (now - endpointAt));
+    }
+    endpointAt = 0;
     service.suppressFor(2600);
     report("working", key, "");
     main.postDelayed(() -> {
@@ -407,6 +434,10 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
         || id != session.ticket() || !session.pending()) return;
     String key = session.finish(id, SystemClock.elapsedRealtime());
     boolean ok = accepted && key != null && actions.run(key, value);
+    if (dispatchedAt > 0 && android.util.Log.isLoggable(TIMING, android.util.Log.DEBUG)) {
+      android.util.Log.d(TIMING, "ackMs=" + (SystemClock.elapsedRealtime() - dispatchedAt));
+    }
+    dispatchedAt = 0;
     if (ok) service.accepted(key);
     if (ok && "micOff".equals(key)) { enable(false); return; }
     if (ok && ("followOn".equals(key) || "followOff".equals(key))) applyContinuous("followOn".equals(key));

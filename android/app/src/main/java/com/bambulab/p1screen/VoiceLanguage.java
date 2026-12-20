@@ -50,8 +50,63 @@ final class VoiceLanguage {
   }
 
   private final Map<String, String> catalog = new HashMap<>();
+  // Exact bilingual report examples qualify for local routing after final
+  // recognition. Keeping them separate avoids changing parsing or endpointing.
+  private final Set<String> reportPhrases = new HashSet<>();
+
+  // Only reversible navigation and complete questions may take a shorter
+  // endpoint. The general printer report parser also accepts substrings,
+  // so qualify those reports with a whole-utterance pattern here.
+  private static final Pattern QUICK_REPORT = Pattern.compile(
+      "(?:(?:现在|当前)?(?:正在打印什么|打印的是什么|用的什么耗材|正在用什么耗材|"
+      + "(?:打印速度|料箱湿度|机箱风扇|辅助风扇|部件风扇|零件风扇|三个风扇|风扇|"
+      + "(?:喷嘴|喷头|热床|仓温|舱温)(?:的?目标)?(?:温度)?)"
+      + "(?:现在)?(?:是|各开了|开了|有)?(?:多少度?|几度|几档)|[一二三四1-4]号料槽还剩多少)|"
+      + "(?:what is|whats) (?:printing|the print speed|the current filament|the ams humidity))");
+
+  String quickAction(String raw) {
+    String text = normalize(raw);
+    if (text.isEmpty() || text.length() > 48 || VETO.matcher(text).find() || CORRECTION.matcher(text).find()) return null;
+    String id = resolve(raw, null, null);
+    if (VoicePrinter.read(id)) return QUICK_REPORT.matcher(query(request(text))).matches() ? id : null;
+    if (READ_ONLY.contains(id) || NAVIGATION.contains(id) || "home".equals(id)
+        || "camera".equals(id) || "cameraClose".equals(id) || "settings".equals(id)
+        || "chamberTarget".equals(id)) return id;
+    return null;
+  }
+
+  // A chart destination is often the first half of a spoken plan. The
+  // streaming decoder may still be holding "然后" even after a stable pause.
+  static boolean canEndEarly(String readback, int quietMs) {
+    return readback != null && quietMs >= 680 && !CHART_CONTEXT.contains(readback);
+  }
+
+  // This is a routing decision on the final transcript, never an authorization
+  // to dispatch. No keyword-only rescue, unresolved slot, pronoun or sequence.
+  boolean direct(String raw, String action) {
+    if (!executable(action) || raw == null || raw.isEmpty() || raw.length() > 96) return false;
+    if (VoicePrinter.write(action)) return action.equals(VoicePrinter.parse(raw));
+    if (VoiceParameters.physical(action)) {
+      // Sound-alike nouns, corrections and question particles keep the second pass.
+      if (VoiceParameters.veto(raw) || VoiceParameters.question(raw)
+          || raw.matches(".*(?:[苍沧参餐][温问瘟]|[仓舱]瘟|[吊钓掉射]到).*")) return false;
+      return action.equals(VoiceParameters.parse(raw));
+    }
+    String text = normalize(raw);
+    if (VoicePrinter.read(action) && reportPhrases.contains(text)) return action.equals(VoicePrinter.parse(raw));
+    // This complete command means unmute. A bare 取消 or a longer veto still wins.
+    if ("unmute".equals(action) && "取消静音".equals(text)) return action.equals(resolve(raw, null, null));
+    if (text.isEmpty() || CORRECTION.matcher(text).find() || VETO.matcher(text).find()) return false;
+    if (VoicePrinter.read(action)) return action.equals(quickAction(raw));
+    return action.equals(resolve(raw, null, null));
+  }
 
   void add(String id, String phrase) {
+    if (VoicePrinter.read(id) || "trayInfo".equals(id)) {
+      String report = normalize(phrase);
+      if (!report.isEmpty()) reportPhrases.add(report);
+      return;
+    }
     // Numeric examples in natural.json go through the same range-checked grammar as novel values.
     if (!LOCAL.contains(id) && !GUARDED.contains(id)) return;
     String text = normalize(phrase);
@@ -351,9 +406,10 @@ final class VoiceLanguage {
     new Rule("remainingLayers", "(?:现在)?还(?:剩下?|有)(?:几|多少)层(?:没打印?|要打印?)?|剩余层数"),
     new Rule("thermalReport", NOW + "(?:(?:各个|各处|所有|全部|整体)的?温度(?:怎么样|如何)?"
         + "|温度(?:现在)?(?:怎么样|如何|情况|多少|总[览揽])了?)|现在多少度"),
-    new Rule("temperature", NOW + "(?:喷嘴|喷头|喝嘴)" + HEAT),
+    new Rule("temperature", NOW + "(?:喷嘴|喷头|喝嘴|和嘴)" + HEAT),
     new Rule("bed", NOW + "(?:热床|这床|热板|打印床)" + HEAT),
     new Rule("chamber", NOW + CHAMBER + "(?:现在)?(?:是?多少度?|怎么样|高吗)?|"
+        + NOW + "(?:参观|三温|汤温)(?:现在)?(?:是?多少度|几度)|"
         + "(?:[仓舱](?:内|里(?:面)?)|箱子里(?:面)?|机箱里)" + HEAT),
     new Rule("history", "(?:" + CHAMBER + "|温度|参问)的?(?:历史(?:变化|曲线|记录)?|曲线|趋势|走势|变化)|历史曲线"),
     new Rule("historyHour", PERIOD + "(?:一|1)个?小时" + HISTORY),

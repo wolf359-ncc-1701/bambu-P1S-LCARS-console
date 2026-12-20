@@ -101,16 +101,23 @@ final class VoicePrinter {
     if (raw == null || raw.length() > 96 || VoiceParameters.veto(raw) || VoiceParameters.question(raw)
         || ASK.matcher(raw).find() || NEGATIVE.matcher(raw).find()) return null;
     String repaired = raw.replaceFirst("^这个?床", "热床")
-        .replaceFirst("^(热床(?:温度)?)[掉钓吊]到", "$1调到")
+        .replaceFirst("^(把?热床(?:温度)?)[掉钓吊]到", "$1调到")
+        .replaceFirst("^(把?喷[头嘴](?:加热|预热))道", "$1到")
+        .replaceFirst("^(把?" + FAN + ")[掉钓吊]到", "$1调到")
         .replaceFirst("^布件(?=风扇|封上|封赏)", "部件")
-        .replaceFirst("^(把?(?:部件|模型|冷却|辅助|侧面|机箱|[舱仓]内))(?:封上|封赏|封扇|封闪|风上|风尚)(?=开|调|设|百分之)", "$1风扇")
+        .replaceFirst("^(把?(?:部件|零件|模型|冷却|辅助|侧面|机箱|[舱仓]内))(?:封上|峰上|封赏|封扇|封闪|风上|风尚)(?=开|调|设|百分之)", "$1风扇")
+        // A sound-alike part name requires both an intact fan noun and a
+        // spoken percentage. Do not extend the direct command vocabulary.
+        .replaceFirst("^(把?)弓箭(?=风扇(?:调到|开到)?百分之)", "$1工件")
+        .replaceFirst("^(把?)仓[时式](?=风扇(?:调到|开到)?百分之)", "$1仓室")
         .replaceFirst("^(排气|排风)上(?=开|调|设)", "$1扇")
         .replaceFirst("^打印速度接到", "打印速度切到");
     if (repaired.equals(raw)) return null;
     String token = parse(repaired);
     if (!write(token)) return null;
-    if (token.startsWith("bedSet:") && !repaired.matches(".*(?:度|℃|°[cC]?)[。.!]?")) return null;
-    return token.matches("(?:bedSet|partFanSet|auxFanSet|chamberFanSet|speedSet):[1-9][0-9]*") ? token : null;
+    if ((token.startsWith("bedSet:") || token.startsWith("nozzleSet:"))
+        && !repaired.matches(".*(?:度|℃|°[cC]?)[。.!]?")) return null;
+    return token.matches("(?:bedSet|nozzleSet|partFanSet|auxFanSet|chamberFanSet|speedSet):[1-9][0-9]*") ? token : null;
   }
 
   // VoiceLanguage.number deliberately recognises at most 100 for UI levels.
@@ -253,6 +260,8 @@ final class VoicePrinter {
       if (m.group(3) == null) return slot(id, s.matches(".*(?:一半|半速)") ? 50 : 100);
       if (!m.group(2).isEmpty() && m.group(4) != null) return "cancel";
       int n = number(m.group(3));
+      // A clipped 六成 / 一半 must not become a request for 6% / 1%.
+      if (n < 10 && m.group(2).isEmpty() && m.group(4) == null) return "cancel";
       return slot(id, "成".equals(m.group(4)) ? n * 10 : n);
     }
     m = MODE_SET.matcher(s);

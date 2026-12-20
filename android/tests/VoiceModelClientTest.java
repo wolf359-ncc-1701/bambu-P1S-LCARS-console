@@ -311,19 +311,27 @@ public final class VoiceModelClientTest {
     }
   }
 
-  private void timeout(VoiceModelStore store) throws Exception {
+  private void timeout(VoiceModelStore store, boolean audio) throws Exception {
     CountDownLatch blocked = new CountDownLatch(1);
     VoiceModelClient client = new VoiceModelClient(store, builder().dns(host -> {
       try { blocked.await(12, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
       throw new UnknownHostException();
     }));
-    eq("", client.save(true, BASE, "m", "", true));
+    if (audio) {
+      eq("", client.save(true, "https://opencode.ai/zen/go/v1", "m", FIRST, false));
+      eq("", client.dictation(true));
+    } else {
+      eq("", client.save(true, BASE, "m", "", true));
+    }
     long start = System.nanoTime();
     try {
-      fail(client, "timeout");
+      if (audio) {
+        try { client.transcribe(new byte[6400]); throw new AssertionError("late dictation accepted"); }
+        catch (VoiceModelClient.Failure expected) { eq("timeout", expected.code); }
+      } else fail(client, "timeout");
       long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-      eq(true, ms >= 6000 && ms < 10000);
-      System.out.println("Blocked DNS deadline: " + ms + " ms");
+      eq(true, audio ? ms >= 4000 && ms < 6500 : ms >= 6000 && ms < 10000);
+      System.out.println((audio ? "Audio" : "Text") + " blocked DNS deadline: " + ms + " ms");
     } finally {
       blocked.countDown();
     }
@@ -338,7 +346,8 @@ public final class VoiceModelClientTest {
     try {
       test.config(dir, store);
       test.transport(store);
-      test.timeout(store);
+      test.timeout(store, false);
+      test.timeout(store, true);
       System.out.println("VoiceModelClientTest passed");
     } finally {
       test.dispatcher.executorService().shutdownNow();

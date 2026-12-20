@@ -39,6 +39,8 @@ final class VoiceModelClient {
       + "Possible vocabulary: 仓温, 热床, 喷嘴, 恒温, 部件风扇, 辅助风扇, 机箱风扇, 打印速度, "
       + "静音, 标准, 运动, 狂暴, 料箱, 料槽, 耗材, AMS, G代码. Never fill in missing words or values.";
   private static final int TIMEOUT_MS = 7000;
+  // Leave time for the optional text fallback inside the same voice turn.
+  private static final int AUDIO_TIMEOUT_MS = 4500;
   private final VoiceModelStore store;
   private final String conversation = java.util.UUID.randomUUID().toString();
   private final OkHttpClient http;
@@ -113,7 +115,7 @@ final class VoiceModelClient {
   }
 
   private String request(String system, String user, byte[] wav) throws Failure {
-    Exchange exchange = new Exchange();
+    Exchange exchange = new Exchange(wav == null ? TIMEOUT_MS : AUDIO_TIMEOUT_MS);
     active.set(exchange);
     try {
       VoiceModelStore.Config config = store.read();
@@ -142,7 +144,7 @@ final class VoiceModelClient {
         if (flashLow) body.put("reasoning_effort", "low");
       }
       Request.Builder builder = new Request.Builder().url(endpoint.target).post(new ChatBody(body.toString()));
-      if (go) builder.header("User-Agent", "P1S-LCARS-Voice/1.3.54").header("x-opencode-session", conversation);
+      if (go) builder.header("User-Agent", "P1S-LCARS-Voice/1.3.55").header("x-opencode-session", conversation);
       store.authorize(builder, config, endpoint);
       Request request = builder.build();
       String result = exchange.run(http.newCall(request));
@@ -178,12 +180,16 @@ final class VoiceModelClient {
   // A synchronous execute() can remain stuck in platform DNS even after Call.cancel().
   // Bound the worker's wait separately; late callbacks belong only to this exchange.
   private static final class Exchange implements Callback {
-    private final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS);
+    private final long deadline;
     private final CountDownLatch done = new CountDownLatch(1);
     private volatile Call call;
     private volatile boolean cancelled;
     private String result;
     private Failure failure;
+
+    Exchange(int budgetMs) {
+      deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs);
+    }
 
     void cancel() {
       cancelled = true;

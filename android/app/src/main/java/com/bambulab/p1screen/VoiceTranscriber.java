@@ -4,6 +4,7 @@ import android.content.res.AssetManager;
 import com.k2fsa.sherpa.onnx.OnlineModelConfig;
 import com.k2fsa.sherpa.onnx.OnlineRecognizer;
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig;
+import com.k2fsa.sherpa.onnx.OnlineRecognizerResult;
 import com.k2fsa.sherpa.onnx.OnlineStream;
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig;
 import java.io.BufferedReader;
@@ -18,14 +19,16 @@ import org.json.JSONObject;
 /** One local decoder, with a new stream only for the time between wake and endpoint. */
 final class VoiceTranscriber implements AutoCloseable {
   private static final String ROOT = "voice/natural/";
-  // Flush right context with synthetic silence, not an extra wait on the microphone.
-  private static final float[] PAD = new float[VoiceTurn.RATE * 128 / 100];
+  // The real trailing silence has already gone through the encoder. Only
+  // synthesize the remaining right context in 160 ms decoder chunks.
+  private static final float[] PAD = new float[VoiceTurn.RATE * 160 / 1000];
   private final OnlineRecognizer decoder;
   private final VoiceLanguage language = new VoiceLanguage();
   private OnlineStream stream;
   private String partial = "";
   private boolean wakeOnly;
   private String unresolved;
+  private OnlineRecognizerResult hypothesis;
 
   VoiceTranscriber(AssetManager assets) throws IOException, JSONException {
     phrases(assets, "voice/commands.json");
@@ -37,13 +40,19 @@ final class VoiceTranscriber implements AutoCloseable {
     OnlineModelConfig model = new OnlineModelConfig();
     model.setTransducer(net);
     model.setTokens(ROOT + "tokens.txt");
+    model.setModelingUnit("cjkchar");
     model.setProvider("cpu");
     model.setNumThreads(2);
     model.setDebug(false);
     OnlineRecognizerConfig config = new OnlineRecognizerConfig();
     config.setModelConfig(model);
     config.setEnableEndpoint(false);
-    config.setDecodingMethod("greedy_search");
+    // Bias object names, questions and negation, never a target number or
+    // an imperative. All hypotheses still go through the same local grammar.
+    config.setDecodingMethod("modified_beam_search");
+    config.setMaxActivePaths(4);
+    config.setHotwordsFile("voice/printer-terms.txt");
+    config.setHotwordsScore(2.25f);
     decoder = new OnlineRecognizer(assets, config);
   }
 
@@ -83,7 +92,8 @@ final class VoiceTranscriber implements AutoCloseable {
       changed = true;
     }
     if (!changed) return;
-    String text = decoder.getResult(stream).getText().trim();
+    hypothesis = decoder.getResult(stream);
+    String text = hypothesis.getText().trim();
     wakeOnly = text.equalsIgnoreCase("computer") || text.equals("电脑");
     // Keep the replayed wake out of captions, text planning and slot parsing.
     if (text.startsWith("电脑")) text = text.substring(2).trim();
@@ -96,8 +106,16 @@ final class VoiceTranscriber implements AutoCloseable {
   boolean wakeOnly() { return wakeOnly; }
   String unresolved() { return unresolved; }
 
-  String finish(VoiceTurn turn, String previous) {
-    stream.acceptWaveform(PAD, VoiceTurn.RATE);
+  boolean weakValue(String id) {
+    return hypothesis != null && VoiceDictation.weakValue(id, hypothesis.getTokens(), hypothesis.getYsProbs());
+  }
+
+  String finish(VoiceTurn turn, String previous, int quietMs, boolean readback) {
+    // Shorten only the synthetic tail of a recognized query. The detector
+    // requires the final transcript to resolve to that same read-only action.
+    int contextMs = readback ? 1120 : 1800;
+    int chunks = Math.max(1, Math.min(8, (contextMs - quietMs + 159) / 160));
+    for (int i = 0; i < chunks; i++) stream.acceptWaveform(PAD, VoiceTurn.RATE);
     stream.inputFinished();
     drain();
     String vote = turn.vote();
@@ -117,6 +135,7 @@ final class VoiceTranscriber implements AutoCloseable {
   void reset() {
     if (stream != null) stream.release();
     stream = null;
+    hypothesis = null;
     partial = "";
     wakeOnly = false;
     unresolved = null;

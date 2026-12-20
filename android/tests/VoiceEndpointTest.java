@@ -105,6 +105,48 @@ public final class VoiceEndpointTest {
     eq(true, t.endOfSpeech(true, true));
     eq(false, t.late());
     eq(null, t.vote());
+    // Only an unchanged, complete readback can take the short path.
+    t.begin();
+    feed(t, 1000, .1f);
+    eq(false, t.endOfSpeech(true, false, "打印进度"));
+    feed(t, 440, 0);
+    eq(false, t.canFinishQuery());
+    feed(t, 80, 0);
+    eq(false, t.endOfSpeech(true, false, "打印进度"));
+    eq(true, t.canFinishQuery());
+    eq(false, t.endOfSpeech(true, false, "打印进度然后"));
+    eq(false, t.canFinishQuery());
+    feed(t, 240, 0);
+    eq(false, t.canFinishQuery());
+    for (String open : new String[]{"仓温", "喷头温度", "热床六十", "百分之", "设置为", "set to", "nozzle temperature"}) {
+      t.begin();
+      feed(t, 900, .12f);
+      t.endOfSpeech(true, false, open);
+      feed(t, 660, 0);
+      eq(false, t.canFinishQuery());
+    }
+    t.begin();
+    feed(t, 1000, .13f);
+    t.endOfSpeech(true, false, "打印进度");
+    feed(t, 520, 0);
+    eq(true, t.canFinishQuery());
+    feed(t, 100, .08f);
+    eq(false, t.canFinishQuery());
+    // A newly running fan can dominate the old slow floor. Its steady hum
+    // must not keep the command open, but a soft suffix still interrupts it.
+    VoiceTurn fan = new VoiceTurn();
+    float[] noise = new float[VoiceTurn.FRAME];
+    java.util.Arrays.fill(noise, .012f);
+    for (int i = 0; i < 64; i++) fan.remember(noise);
+    fan.begin();
+    feed(fan, 950, .1f);
+    fan.endOfSpeech(true, false, "热床六十度");
+    feed(fan, 860, .012f);
+    eq(false, fan.endOfSpeech(true, false, "热床六十度"));
+    feed(fan, 100, .026f);
+    eq(false, fan.endOfSpeech(true, false, "热床六十度了吗"));
+    feed(fan, 1300, .012f);
+    eq(true, fan.endOfSpeech(true, false, "热床六十度了吗"));
     System.out.println("VoiceEndpoint PASS");
   }
 }

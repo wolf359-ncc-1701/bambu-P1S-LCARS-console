@@ -36,8 +36,10 @@ def deps = tasks.register('prepareVoiceRuntime') {
     fetch(speech, 'asr-models', 'bdf2c0f2474d34bf479871b0f298c74a6f6bf15f24a492dc5401aa3041811915')
   }
 }
+def printerTerms = file('src/main/assets/voice/printer-terms.txt')
 def model = tasks.register('stageVoiceModel', Sync) {
   dependsOn deps
+  inputs.file(printerTerms)
   from({ tarTree(resources.bzip2(archive)) }) {
     include '*/tokens.txt', '*/encoder-*-chunk-8-left-64.int8.onnx',
         '*/decoder-*-chunk-8-left-64.onnx', '*/joiner-*-chunk-8-left-64.int8.onnx'
@@ -46,6 +48,13 @@ def model = tasks.register('stageVoiceModel', Sync) {
   }
   from({ tarTree(resources.bzip2(speech)) }) {
     include '*/tokens.txt', '*/encoder.int8.onnx', '*/decoder.onnx', '*/joiner.int8.onnx'
+    // This particular X-ASR vocabulary marks every Han character as a word
+    // start. cjkchar hotword lookup needs the literal character. Preserve all
+    // IDs and English boundaries; never filter the acoustic model binaries.
+    filteringCharset = 'UTF-8'
+    filesMatching('*/tokens.txt') {
+      filter { String line -> line.replaceFirst(/^▁(?=[\u3400-\u9FFF])/, '') }
+    }
     eachFile { f -> f.path = 'voice/natural/' + f.name }
     includeEmptyDirs = false
   }
@@ -67,6 +76,15 @@ def model = tasks.register('stageVoiceModel', Sync) {
     into 'voice'
   }
   into layout.buildDirectory.dir('generated/voiceAssets')
+  doLast {
+    def vocab = new File(destinationDir, 'voice/natural/tokens.txt').readLines('UTF-8')
+    def symbols = vocab.collect { it.substring(0, it.lastIndexOf(' ')) }.toSet()
+    if (symbols.size() != vocab.size()) throw new GradleException('Duplicate ASR token after normalization')
+    def terms = printerTerms.readLines('UTF-8')
+    if (!terms || terms.any { word -> !word || !word.every { ch -> symbols.contains(ch.toString()) } }) {
+      throw new GradleException('Unknown or empty ASR hotword in printer-terms.txt')
+    }
+  }
 }
 dependencies {
   implementation files(runtime).builtBy(deps)

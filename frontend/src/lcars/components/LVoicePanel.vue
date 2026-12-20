@@ -5,7 +5,7 @@
         <i v-for="i in 7" :key="i" :class="{ lit: hearing && voiceWindow.level >= (i - 1) * 2 }" />
       </span>
       <span class="vx-id">{{ t('x.v_wake_words') }}</span>
-      <span v-if="computer.enabled && computer.state === 'ready'" class="vx-kind ell">{{ t(!computer.transcribing ? 'x.v_fixed' : model.config.dictation ? 'x.v_audio_toggle' : 'x.v_on_device') }}</span>
+      <span v-if="computer.enabled && computer.state === 'ready'" class="vx-kind ell">{{ t(!computer.transcribing ? 'x.v_fixed' : model.config.dictation ? 'x.v_audio_ok' : 'x.v_on_device') }}</span>
       <span role="status" class="vx-state ell">{{ t(voiceWindow.dictating ? 'x.v_dictating' : computer.following ? 'x.v_continue' : 'x.v_' + computer.state) }}</span>
     </div>
     <div class="vx-nav">

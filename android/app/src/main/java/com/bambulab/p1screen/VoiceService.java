@@ -52,6 +52,7 @@ public final class VoiceService extends Service {
 
   interface Listener {
     void event(String key);
+    void endpoint(long frameAt, int quietMs);
     void unresolved(String text);
     void transcript(VoiceDictation local, VoiceLanguage language, String previous, byte[] wav);
     void caption(String text, int level);
@@ -204,21 +205,24 @@ public final class VoiceService extends Service {
         // Neither the local look-back nor any implicit follow-up can enter a network clip.
         if (!dictation) clip.clear();
         else clip.append(raw);
+        long frameAt = SystemClock.elapsedRealtime();
         String key = detector.accept(samples, prior);
         if (key != null) {
           boolean wake = "computer".equals(key);
           if (!wake) suppressFor(400);
           String request = detector.takeProposal();
-          VoiceDictation local = new VoiceDictation(key, detector.finalText(), request);
-          byte[] audio = !wake && dictation && local.eligible() ? clip.finish(detector.finalQuiet()) : null;
+          VoiceDictation local = new VoiceDictation(key, detector.finalText(), request, detector.pendingValue());
+          VoiceLanguage language = detector.language();
+          int quietMs = detector.finalQuiet();
+          byte[] audio = !wake && dictation && local.needsAudio(language) ? clip.finish(quietMs) : null;
           clip.clear();
           if (wake && dictation && detector.hasSpeech()) clip.start();
-          VoiceLanguage language = detector.language();
           main.post(() -> {
             if (generation != token || window != owner || listener == null) {
               if (audio != null) Arrays.fill(audio, (byte) 0);
               return;
             }
+            if (!wake) listener.endpoint(frameAt, quietMs);
             if (audio != null) listener.transcript(local, language, prior, audio);
             else if (request != null) listener.unresolved(request);
             else listener.event(key);

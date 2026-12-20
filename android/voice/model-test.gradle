@@ -16,7 +16,7 @@ def modelClasses = layout.buildDirectory.dir('voiceModelTests/client')
 def adapters = layout.buildDirectory.dir('voiceModelTests/adapters')
 def compile = tasks.register('compileVoiceModelTest', JavaCompile) {
   source fileTree('src/main/java/com/bambulab/p1screen') {
-    include 'VoiceModel*.java', 'VoiceParameters.java', 'VoicePrinter.java', 'VoiceLanguage.java', 'VoicePlan.java'
+    include 'VoiceModel*.java', 'VoiceParameters.java', 'VoicePrinter.java', 'VoiceLanguage.java', 'VoicePlan.java', 'VoiceDictation.java'
   }
   source rootProject.file('tests/VoiceModelClientTest.java'), rootProject.file('tests/VoiceContractTest.java')
   classpath = modelLibs + api
