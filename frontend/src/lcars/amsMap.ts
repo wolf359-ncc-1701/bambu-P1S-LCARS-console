@@ -8,6 +8,7 @@
    no sensor, so its stored type may describe a spool long gone; with "use AMS" off the printer
    takes the external spool. */
 import type { DevicePrint } from '@bambulab-p1screen/printer-api'
+import { amsTarget } from '../utils/ams'
 
 export type FileFilament = { id: number, type: string, color: string }
 export type Tray = { value: number, label: string, type: string, color: string }
@@ -49,7 +50,7 @@ export const loadedTrays = (p: DevicePrint | undefined): Tray[] => {
       // AMS HT units (ids from 128) hold one spool; the firmware addresses it by the unit id
       const ht = amsId >= 128
       out.push({
-        value: ht ? amsId : amsId * 4 + slot,
+        value: amsTarget(amsId, slot),
         label: ht ? `HT${amsId - 127}` : `${String.fromCharCode(65 + amsId)}${slot + 1}`,
         type: tray.tray_type,
         color: normColor(tray.tray_color ?? ''),

@@ -55,6 +55,8 @@ export class PrinterClient {
   failures = 0
   /** When the last report from the printer arrived (ms since epoch). */
   lastMessageAt = 0
+  /** Last print.push_status on this connection. Acks and version replies don't count. */
+  lastPrintStatusAt = 0
   /** Whether the link has ever connected since connect() was called. */
   everConnected = false
   private retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -289,6 +291,7 @@ export class PrinterClient {
     this.failures = 0
     this.everConnected = false
     this.lastMessageAt = 0
+    this.lastPrintStatusAt = 0
     this.lastError = null
     if (this.mqttClient) {
       this.mqttClient.removeAllListeners()
@@ -342,6 +345,7 @@ export class PrinterClient {
 
   private onClose() {
     console.log('[PrintClient] closed')
+    this.lastPrintStatusAt = 0
     this.rejectPendingPublishes('socket closed')
     this.scheduleRetry()
     this.emit(PrinterEvent.MQTT_STATE_CHANGE, null)
@@ -416,6 +420,7 @@ export class PrinterClient {
   }
 
   private handlePushStatus(printData: any) {
+    if (Object.keys(printData).length) this.lastPrintStatusAt = Date.now()
     if (!this.device.print) {
       this.device.print = printData
     } else {
@@ -446,7 +451,7 @@ export class PrinterClient {
     this.device.module = result.module
   }
 
-  async request(command: string, params?: Record<string, any>) {
+  async request(command: string, params?: Record<string, any>, timeoutMs = 0) {
     if (!this.mqttClient?.connected) throw new Error('Not connected')
 
     const [type, name] = command.split('.')
@@ -459,21 +464,26 @@ export class PrinterClient {
         ...params,
       }
     }
-    const response = new Promise<any>((resolve, reject) => {
-      this.pendingPublishes.set(sequenceId, { resolve, reject })
-    })
+    const client = this.mqttClient
+    const topic = this.requestTopic
     console.debug(`[PrintClient] request: sequenceId=${sequenceId}, command=${command}, params=${JSON.stringify(params)}`)
-    try {
-      await this.mqttClient.publishAsync(this.requestTopic, JSON.stringify(req))
-    } catch (err) {
-      const pending = this.pendingPublishes.get(sequenceId)
-      if (pending) {
-        this.pendingPublishes.delete(sequenceId)
-        pending.reject(err)
+    // Reject the same promise on publish failure, disconnect or a missing ack.
+    // A late response must not update the UI after a voice ticket has expired.
+    return new Promise<any>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const pending = {
+        resolve: (data: unknown) => { clearTimeout(timer); resolve(data) },
+        reject: (error: unknown) => { clearTimeout(timer); reject(error) },
       }
-      throw err
-    }
-    return response
+      const fail = (error: unknown) => {
+        if (this.pendingPublishes.get(sequenceId) !== pending) return
+        this.pendingPublishes.delete(sequenceId)
+        pending.reject(error)
+      }
+      this.pendingPublishes.set(sequenceId, pending)
+      if (timeoutMs > 0) timer = setTimeout(() => fail(new Error('Printer acknowledgement timed out')), timeoutMs)
+      try { void client.publishAsync(topic, JSON.stringify(req)).catch(fail) } catch (error) { fail(error) }
+    })
   }
 
   private requestWithoutResponse(command: string, params?: Record<string, any>) {
@@ -535,10 +545,10 @@ export class PrinterClient {
    * @param speed Fan speed value in range 0-255.
    * @returns No return value.
    */
-  async setFanSpeed(type: FanType, speed: number) {
+  async setFanSpeed(type: FanType, speed: number, timeoutMs?: number) {
     if (!this.device.print) return
     const param = `M106 P${type as number} S${speed}\n`
-    const result = await this.request('print.gcode_line', { param })
+    const result = await this.request('print.gcode_line', { param }, timeoutMs)
     if (result.param === param) {
       const fanBit = 8 * (type as number - 1)
       const fanGear = this.device.print.fan_gear ?? 0
@@ -551,10 +561,10 @@ export class PrinterClient {
    * @param level Speed level: 1=silent, 2=standard, 3=sport, 4=ludicrous.
    * @returns No return value.
    */
-  async setPrintSpeedLevel(level: PrintSpeedLevel) {
+  async setPrintSpeedLevel(level: PrintSpeedLevel, timeoutMs?: number) {
     if (!this.device.print) return
     const param = `${level}`
-    const result = await this.request('print.print_speed', { param })
+    const result = await this.request('print.print_speed', { param }, timeoutMs)
     if (result.param === param) {
       this.device.print.spd_lvl = level
     }
@@ -604,6 +614,13 @@ export class PrinterClient {
    * @returns No return value.
    */
   setTemperature(type: TemperatureType, temperature: number) {
+    this.requestTemperature(type, temperature)?.catch((err: Error) => {
+      console.debug(`[PrintClient] ignored temperature request error: ${err.message}`)
+    })
+  }
+
+  /** Resolve on the printer's acknowledgement, not on reaching the target. */
+  requestTemperature(type: TemperatureType, temperature: number, timeoutMs?: number) {
     let param = ''
     switch (type) {
       case TemperatureType.Nozzle:
@@ -623,7 +640,7 @@ export class PrinterClient {
       case TemperatureType.Chamber:
         return
     }
-    this.requestWithoutResponse('print.gcode_line', { param })
+    return this.request('print.gcode_line', { param }, timeoutMs)
   }
 
   /**

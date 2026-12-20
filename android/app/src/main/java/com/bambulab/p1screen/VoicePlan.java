@@ -13,6 +13,8 @@ final class VoicePlan {
 
   // Kept independent of web updates. A contract test checks the public /voice/v1.json.
   private static final Set<String> MODEL = new HashSet<>(Arrays.asList(
+      "nozzleTarget", "bedTarget", "fanStatus", "partFanStatus", "auxFanStatus", "chamberFanStatus",
+      "speedStatus", "materialStatus", "amsOverview", "amsHumidity", "printerSignal", "lightStatus", "storageStatus", "jobName",
       "home", "progress", "remaining", "control", "temperature",
       "bed", "fans", "speed", "chamber", "history",
       "filament", "files", "alerts", "settings", "battery",
@@ -73,7 +75,9 @@ final class VoicePlan {
   }
 
   static boolean shareable(String raw) {
-    if (raw == null || raw.length() > 120 || VoiceParameters.blockFallback(raw) || VoiceParameters.evidence(raw) != null || raw.matches("(?s).*[\\p{Cntrl}@/\\\\:_=＃＄：].*")) return false;
+    if (raw == null || raw.length() > 120 || VoiceParameters.blockFallback(raw) || VoicePrinter.changing(raw)
+        || VoicePrinter.write(VoicePrinter.parse(raw)) || VoicePrinter.evidence(raw) != null
+        || VoiceParameters.evidence(raw) != null || raw.matches("(?s).*[\\p{Cntrl}@/\\\\:_=＃＄：].*")) return false;
     String text = VoiceLanguage.normalize(raw);
     if (text.length() < 4 || PRIVATE.matcher(text).find() || VETO.matcher(text).find()
         || UNSHARED.matcher(text).find() || !INTENT.matcher(text).find()) return false;
@@ -108,6 +112,19 @@ final class VoicePlan {
   private static boolean relevant(String text, String id) {
     switch (id) {
       case "home": return text.matches(".*(?:首页|主页|主界面|主屏|打印|进度|home|main screen|print|progress).*");
+      case "nozzleTarget": return text.matches(".*(?:喷嘴|喷头|热端|nozzle|hot ?end).*");
+      case "bedTarget": return text.matches(".*(?:热床|热板|打印平台|bed|plate).*");
+      case "fanStatus": return text.matches(".*(?:风扇|排风|fan).*");
+      case "partFanStatus": return text.matches(".*(?:部件|零件|模型风扇|part fan|part cooling).*");
+      case "auxFanStatus": return text.matches(".*(?:辅助|侧风扇|aux).*");
+      case "chamberFanStatus": return text.matches(".*(?:仓内风扇|腔体风扇|排风|排气|chamber fan|exhaust).*");
+      case "speedStatus": return text.matches(".*(?:打印速度|速度档|打印模式|打印.*快|how fast|print(?:ing)? speed).*");
+      case "materialStatus": case "amsOverview": return text.matches(".*(?:料[盘槽箱卷]|耗材|材料|ams|filament|spool).*");
+      case "amsHumidity": return text.matches(".*(?:湿度|humid).*");
+      case "printerSignal": return text.matches(".*(?:信号|signal|wi-?fi).*");
+      case "lightStatus": return text.matches(".*(?:灯|light).*");
+      case "storageStatus": return text.matches(".*(?:存储卡|内存卡|sd卡|sd card).*");
+      case "jobName": return text.matches(".*(?:打.*什么|任务名称|print.*name|what.*print).*");
       case "control": case "speed": case "fans":
         return text.matches(".*(?:控制|设备|风扇|速度|转速|打印|control|fan|speed|printer).*");
       case "temperature": case "bed": case "chamber": case "thermalReport":
@@ -168,7 +185,7 @@ final class VoicePlan {
   }
 
   static boolean followAllowed(String token) {
-    return allowed(token, false) || "undo".equals(token) || "followOff".equals(token) || "micOff".equals(token)
+    return allowed(token, false) || VoicePrinter.read(token) || "undo".equals(token) || "followOff".equals(token) || "micOff".equals(token)
         || "endTurn".equals(token) || "wakeUp".equals(token) || "wakeDown".equals(token)
         || "wakeDefault".equals(token) || token != null && token.matches("wakeLevel:(0|[1-9][0-9]?|100)");
   }

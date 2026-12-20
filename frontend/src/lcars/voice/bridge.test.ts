@@ -66,6 +66,32 @@ it('blocks heater tickets from a plan, an answer window, a malformed slot or an 
   a.close()
 })
 
+it('claims a single typed printer request only in its own newly awakened turn', async () => {
+  const a = await setup()
+  let ticket = 0
+  for (const extra of [{ action: 'bedSet:101' }, { action: 'nozzleSet' }, { action: 'partFanSet:040' },
+    { action: 'speedSet:0' }, { action: 'moveX:-2' }, { action: 'pausePrint:1' }, { action: 'loadTray:99' },
+    { turn: 0 }, { action: 'resumePrint', following: true }, { action: 'axesHome', steps: 2 },
+    { viaModel: true, plan: ['bedSet:60'] }]) {
+    await a.send('listening', { turn: ++ticket })
+    if ('viaModel' in extra) await a.send('checking', { turn: ticket, viaModel: true })
+    await a.send('working', { ticket, turn: ticket, action: 'bedSet:60', ...extra })
+    await a.send('ready')
+  }
+  await a.send('listening', { turn: ++ticket, following: true })
+  await a.send('working', { ticket, turn: ticket, action: 'nozzleSet:220' })
+  expect(a.perform).not.toHaveBeenCalled()
+  expect(a.claimVoice).not.toHaveBeenCalled()
+  await a.send('ready')
+  await a.send('listening', { turn: ++ticket })
+  const action = { ticket, turn: ticket, action: 'auxFanSet:40' }
+  await a.send('working', action)
+  await a.send('working', action)
+  expect(a.claimVoice).toHaveBeenCalledExactlyOnceWith(ticket, 'auxFanSet:40')
+  expect(a.perform).toHaveBeenCalledExactlyOnceWith('auxFanSet', ticket, 40, expect.any(AbortSignal))
+  a.close()
+})
+
 it('only registers in a compatible shell, without enabling the microphone', async () => {
   const a = await setup(false)
   a.set({ enabled: true })

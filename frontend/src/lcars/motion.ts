@@ -2,7 +2,7 @@
    One motion command at a time (taps cannot queue moves or race a homing), and none while a
    job holds the part on the pad (running, preparing or paused). */
 import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { i18n } from '../i18n'
 import { GcodeState } from '@bambulab-p1screen/printer-api'
 import { client } from '../printer'
 import { homeEstimate, jogEstimate } from './plant3d'
@@ -14,9 +14,13 @@ export type Axis = 'x' | 'y' | 'z'
 
 const sending = ref(false)
 
-export const useJog = () => {
-  const { t } = useI18n()
-  const { device } = usePlant()
+export const useJog = () => createJog(usePlant().device)
+
+export const extrusionLine = (step: 10 | -10) =>
+  `M211 S\nM211 X1 Y1 Z1\nM1002 push_ref_mode\nM83\nG1 E${step} F150\nM1002 pop_ref_mode\nM211 R\n`
+
+export const createJog = (device: ReturnType<typeof usePlant>['device']) => {
+  const { t } = i18n.global
   // a paused print still has the part on the pad: motion stays locked
   const busy = computed(() => !device.value || [GcodeState.Running, GcodeState.Prepare, GcodeState.Pause, GcodeState.Slicing].includes(device.value.gcode_state))
   const fail = (m: string) => t('x.failed', { message: m })

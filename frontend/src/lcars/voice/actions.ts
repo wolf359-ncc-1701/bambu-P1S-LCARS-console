@@ -15,6 +15,8 @@ import { closeChamberHistory, openChamberHistory, ui, type ChamberHistoryRange }
 import type { usePlant } from '../systems'
 import { commandIds, type ActionResult, type Command } from './bridge'
 import { briefData, type BriefMode } from './brief'
+import { printerControl } from './printer'
+import { isPrinterAction } from './printerProtocol'
 import { currentSurface, onScreen, validFileTerm, waitForReady, waitForSurface, type SurfaceName } from './context'
 
 type PlantState = ReturnType<typeof usePlant>
@@ -168,14 +170,15 @@ function report(id: Report, plant: Plant): ActionResult {
 export const voiceAction = (router: Router, plant: Plant) => {
   const back = internalBack(router)
   const adjust = adjustments()
+  const printer = printerControl(plant)
   watch(() => plant.condition.value, condition => {
     if (condition === 'red') dismiss()
   }, { flush: 'sync' })
 
-  return async function perform(id: Command, ticket: number, value?: number, signal?: AbortSignal, search?: string): Promise<ActionResult> {
+  async function perform(id: Command, ticket: number, value?: number, signal?: AbortSignal, search?: string): Promise<ActionResult> {
     if (!commandIds.includes(id) || !Number.isSafeInteger(ticket) || ticket <= 0) return no
     if ((id === 'findFile') !== !!search || (search && !validFileTerm(search))) return no
-    if (value !== undefined && !['brightnessLevel', 'volumeLevel', 'wakeLevel', 'pick', 'chamberSet', 'chamberStopIn'].includes(id)) return no
+    if (value !== undefined && !isPrinterAction(id) && !['brightnessLevel', 'volumeLevel', 'wakeLevel', 'pick', 'chamberSet', 'chamberStopIn'].includes(id)) return no
     // Stop listening is always possible, even over a dialog. Voice cannot accept a dialog.
     if (id === 'micOff') return ok
     const route = router.currentRoute.value
@@ -187,6 +190,7 @@ export const voiceAction = (router: Router, plant: Plant) => {
     const red = () => !!plant.device.value?.print_error || plant.condition.value === 'red'
     const revoked = () => blocked() || (red() && id !== 'alerts' && id !== 'diagnose')
     if (revoked()) return no
+    if (isPrinterAction(id)) return printer.perform(id, value, revoked)
     if (id === 'chamberTarget') {
       return { accepted: true, detail: t('x.v_ch_target') + ' ' + chamber.hold.target + '°C' }
     }
@@ -366,4 +370,5 @@ export const voiceAction = (router: Router, plant: Plant) => {
       default: return no
     }
   }
+  return Object.assign(perform, { beginPrinterTurn: printer.begin })
 }

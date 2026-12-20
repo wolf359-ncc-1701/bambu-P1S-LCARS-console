@@ -118,6 +118,7 @@ import { refreshPrinter } from '../../../stores/printer'
 import { play } from '../../sfx'
 import { ambientAdd, ambientRemove } from '../../ambient'
 import { usePlant, t0 } from '../../systems'
+import { extrusionLine } from '../../motion'
 import { keypad, notice, run } from '../../ui'
 import LBtn from '../../components/LBtn.vue'
 import LSlider from '../../components/LSlider.vue'
@@ -246,7 +247,7 @@ const keyBed = async () => {
   const v = await keypad({ title: t('x.pad_set'), sub: t('x.pad_fn'), value: padTarget.value, min: 0, max: 110, presets: PAD_PRESETS.map(x => ({ label: x.k === 'off' ? t('x.shutdown') : x.k, value: x.v })) })
   if (v !== null) setBed(v)
 }
-const extrude = (step: number) => {
+const extrude = (step: 10 | -10) => {
   if (cold.value) {
     notice(t('x.core_cold'), 'r')
     play('deny')
@@ -255,7 +256,7 @@ const extrude = (step: number) => {
   }
   feedDir.value = step > 0 ? 1 : -1
   feedSeq.value++
-  const gcode = `M211 S\nM211 X1 Y1 Z1\nM1002 push_ref_mode\nM83\nG1 E${step} F150\nM1002 pop_ref_mode\nM211 R\n`
+  const gcode = extrusionLine(step)
   run(t(step > 0 ? 'x.extrude' : 'x.retract'), () => client.request('print.gcode_line', { param: gcode }), fail)
 }
 </script>

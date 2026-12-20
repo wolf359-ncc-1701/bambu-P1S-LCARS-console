@@ -37,9 +37,16 @@ final class VoiceDictation {
     if (!eligible() || remote == null) return this; // Unavailable or timed out. Exactly one local decision.
     String cloud = remote.trim();
     if (cloud.isEmpty() || cloud.length() > 120 || BAD_TRANSCRIPT.matcher(cloud).find() || VoicePlan.privateText(cloud)) {
-      return VoiceParameters.physical(action) ? result("cancel", text) : this;
+      return VoiceParameters.physical(action) || VoicePrinter.write(action) ? result("cancel", text) : this;
     }
     String other = language.resolve(cloud, null, previous);
+    // An audio model cannot create a printer command, change a target, clear
+    // a question or choose a different actuator. Unknown audio is not consent.
+    if (VoicePrinter.write(action) || VoicePrinter.write(other)) {
+      if (action.equals(other)) return result(action, cloud);
+      if ("unknown".equals(action) && other.equals(VoicePrinter.evidence(text))) return result(other, cloud);
+      return result("cancel", cloud);
+    }
     boolean thermal = VoiceParameters.physical(action) || VoiceParameters.physical(other);
     if (thermal) {
       if (VoiceParameters.question(text) || VoiceParameters.question(cloud)) return result("chamber", cloud);

@@ -202,10 +202,10 @@ public final class VoiceLanguageTest {
         "打开仓灯部队看电量", "别看耗材部队是看电量", "打开摄像头不队是打开仓灯",
         "里面", "他打得怎么样", "把屏幕调大一点", "把屏幕调小一点", "画面太暗了",
         "别看耗材算了看看手机电量", "查看耗材不对看手机电量不对看仓温", "把声音和亮度都调低",
-        "风扇调大一点", "把画面放大一点", "门灯打开一下", "关闭报警", "关闭热床", "把仓温提高一点",
+        "风扇调大一点", "把画面放大一点", "门灯打开一下", "关闭报警", "不要关闭热床", "把仓温提高一点",
         "我们在讨论屏幕亮度", "明天几点能打车", "电脑卡了", "打印进度和剩余时间", "我看不清打印进度了吗",
         "don't turn up the volume", "do not make it brighter", "do not stop printing", "can you turn it on and then off",
-        "set the nozzle temperature to fifty", "open camera then go home", "not the volume, I mean brightness"}) {
+        "set the nozzle temperature to fifty Fahrenheit", "open camera then go home", "not the volume, I mean brightness"}) {
       blocked(t, language.resolve(t, null, "volumeUp"));
     }
   }

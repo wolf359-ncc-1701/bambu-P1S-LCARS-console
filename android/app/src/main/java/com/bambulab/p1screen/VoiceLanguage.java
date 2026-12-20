@@ -44,7 +44,8 @@ final class VoiceLanguage {
 
   static boolean executable(String key) {
     return key != null && !CANCEL.equals(key) && !"endTurn".equals(key)
-        && (LOCAL.contains(key) || VoiceParameters.physical(key) || "chamberTarget".equals(key) || GUARDED.contains(key) || fileToken(key)
+        && (LOCAL.contains(key) || VoiceParameters.physical(key) || VoicePrinter.executable(key)
+        || "chamberTarget".equals(key) || GUARDED.contains(key) || fileToken(key)
         || key.matches("(?:brightnessLevel|volumeLevel|wakeLevel):(?:0|[1-9][0-9]?|100)|pick:[1-9][0-9]?"));
   }
 
@@ -118,12 +119,18 @@ final class VoiceLanguage {
 
   String resolve(String transcript, String keyword, String previous) {
     if (CANCEL.equals(keyword) || "veto".equals(keyword)) return CANCEL;
+    String printer = VoicePrinter.parse(transcript);
+    if (printer != null) {
+      if (VoicePrinter.write(printer) && keyword != null) return CANCEL;
+      return printer;
+    }
     String parameter = VoiceParameters.parse(transcript);
     if (parameter != null) {
       if (VoiceParameters.physical(parameter) && keyword != null) return CANCEL;
       return parameter;
     }
-    if (VoiceParameters.evidence(transcript) != null) return keyword == null ? UNKNOWN : CANCEL;
+    if (VoiceParameters.evidence(transcript) != null || VoicePrinter.evidence(transcript) != null)
+      return keyword == null ? UNKNOWN : CANCEL;
     if (VoiceParameters.blockFallback(transcript)) return CANCEL;
     String text = normalize(transcript);
     if (text.isEmpty()) return UNKNOWN;

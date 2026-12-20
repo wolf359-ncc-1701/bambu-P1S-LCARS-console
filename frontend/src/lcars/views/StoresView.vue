@@ -190,7 +190,7 @@ import {
 import { colord } from 'colord'
 import { client } from '../../printer'
 import { refreshPrinter } from '../../stores/printer'
-import { DRYING_PRESETS, amsModelName, amsPrefix, formatDryRemaining, type DryingPreset } from '../../utils/ams'
+import { DRYING_PRESETS, amsModelName, amsPrefix, amsTarget, formatDryRemaining, type DryingPreset } from '../../utils/ams'
 import { ambientAdd, ambientRemove, releaseChain } from '../ambient'
 import { usePlant } from '../systems'
 import { confirmPanel, run } from '../ui'
@@ -217,7 +217,7 @@ const selectUnit = (id: string) => {
 
 const trayNow = computed(() => Number(device.value?.ams?.tray_now ?? 255))
 const trayTar = computed(() => Number(device.value?.ams?.tray_tar ?? 255))
-const globalIndex = (u: DeviceAMS, tray: DeviceTray) => Number(u.id) * 4 + Number(tray.id)
+const globalIndex = (u: DeviceAMS, tray: DeviceTray) => amsTarget(Number(u.id), Number(tray.id))
 
 const inkFor = (hex: string) => {
   const c = colord(`#${hex.slice(0, 6)}`)
@@ -303,7 +303,7 @@ const selColor = computed(() => (selTray.value?.tray_color ? `#${selTray.value.t
 const selRange = computed(() => (selTray.value?.tray_type ? `${selTray.value.nozzle_temp_min}–${selTray.value.nozzle_temp_max}°` : t('x.empty_slot')))
 const selIsCurrent = computed(() => {
   if (selKey.value === 'ext') return trayNow.value === 254
-  return !!unit.value && trayNow.value === Number(unit.value.id) * 4 + Number(selKey.value)
+  return !!unit.value && trayNow.value === amsTarget(Number(unit.value.id), Number(selKey.value))
 })
 const loadingNow = computed(() => trayNow.value !== trayTar.value)
 const canLoad = computed(() => connected.value && !loadingNow.value && !selIsCurrent.value && !!selTray.value?.tray_type)
@@ -317,7 +317,7 @@ const load = () => {
   }
   const amsId = Number(unit.value!.id)
   const slot = Number(selKey.value)
-  run(`${selLabel.value} • ${t('x.feeding')}`, () => client.request('print.ams_change_filament', { ams_id: amsId, slot_id: slot, target: slot, curr_temp: -1, tar_temp: -1 }), fail)
+  run(`${selLabel.value} • ${t('x.feeding')}`, () => client.request('print.ams_change_filament', { ams_id: amsId, slot_id: slot, target: amsTarget(amsId, slot), curr_temp: -1, tar_temp: -1 }), fail)
 }
 const unload = () => run(t('x.unloading'), () => client.request('print.ams_change_filament', { ams_id: 255, slot_id: 255, target: 255, curr_temp: -1, tar_temp: -1 }), fail)
 const scan = () => run(`${selLabel.value} • ${t('x.scanning')}`, () => client.request('print.ams_get_rfid', { ams_id: Number(unit.value!.id), slot_id: Number(selKey.value) }), fail)

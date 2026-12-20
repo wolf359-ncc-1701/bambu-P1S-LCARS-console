@@ -34,7 +34,7 @@
       </g>
     </svg>
     <div class="comm">COMPUTER</div>
-    <div class="rx">{{ receiving ? 'RX' : linked ? 'LINK' : 'ACK' }}</div>
+    <div class="rx">{{ signal }}</div>
     <div class="status">{{ status }}</div>
     <div class="name ell">
       {{ t(frame.viaModel ? 'x.v_model_path' : 'x.v_cmd') }}
@@ -52,6 +52,7 @@
 </template>
 
 <script setup lang="ts">
+import { isPrinterAction } from '../voice/printerProtocol'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { elbow } from '../geom'
@@ -72,10 +73,14 @@ const inset = computed(() => `M${width.value} 9.5H76A10.5 10.5 0 0 0 65.5 20V88A
 
 const linked = computed(() => props.frame.phase === 'checking' || props.frame.dictating)
 const receiving = computed(() => props.frame.phase === 'listening' && !props.frame.dictating)
+const negative = computed(() => ['failed', 'unknown', 'timeout', 'cancel'].includes(props.frame.phase))
+const signal = computed(() => receiving.value ? 'RX' : linked.value ? 'LINK'
+  : negative.value ? 'NACK' : props.frame.phase === 'working' ? 'TX' : 'ACK')
 const status = computed(() => {
   if (props.frame.dictating) return t('x.v_dictating')
   switch (props.frame.phase) {
-    case 'failed': case 'unknown': case 'timeout': return 'NACK'
+    case 'failed': case 'unknown': case 'timeout': return t('x.v_pr_no')
+    case 'ok': return props.frame.command && isPrinterAction(props.frame.command) ? t('x.v_pr_done') : t('x.v_ok')
     default: return t('x.v_' + props.frame.phase)
   }
 })
@@ -92,6 +97,8 @@ const caption = computed(() => {
 })
 const long = computed(() => size(caption.value) > (width.value - 105) / 22)
 const stepLabel = ({ id, value, detail }: Step & { detail?: string }) => {
+  // Never show the example's number as the requested or measured value.
+  if (isPrinterAction(id)) return detail || t('x.v_pr_check')
   if (id === 'chamberSet') return detail || t('x.v_ch_target') + '  ·  ' + (value ?? 0) / 10 + '°C'
   if (id === 'chamberStopIn') return detail || t('x.v_ch_delay') + '  ·  ' + value + ' MIN'
   const label = id === 'findFile' ? t('x.v_file_search')
@@ -105,7 +112,13 @@ const line = computed(() => {
   if (props.frame.dictating) return 'MiMo  ·  ' + t('x.v_audio_cancel')
   if (phase === 'checking') return t('x.v_trial')
   if (props.frame.error) return t('x.vm_' + props.frame.error)
-  if (phase === 'unknown') return t('x.v_retry_hint')
+  if (phase === 'unknown') {
+    if (/风[扇尚上]|(?:部件|辅助|[仓舱]内)封[上赏]|排风|fan/i.test(text)) return t('x.v_try_fan')
+    if (/热床|这个?床|喷[嘴头]|热端|[仓舱]温|度数|°|nozzle|bed|chamber/i.test(text)) return t('x.v_try_heat')
+    if (/打印速度|调速|speed/i.test(text)) return t('x.v_try_speed')
+    if (/料槽|进料|退料|耗材|ams|slot/i.test(text)) return t('x.v_try_tray')
+    return t('x.v_retry_hint')
+  }
   if (phase === 'listening') return t(text ? 'x.v_heard' : 'x.v_wait')
   if (phase === 'failed') return detail || t('x.v_unavailable_action')
   if ((phase === 'working' || phase === 'ok') && command) {

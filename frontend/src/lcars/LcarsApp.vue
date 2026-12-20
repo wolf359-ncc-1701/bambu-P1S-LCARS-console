@@ -573,16 +573,18 @@ onMounted(() => {
   // a hand waved over the proximity sensor counts as a touch (Android shell)
   ;(window as any).__P1ScreenOnWave = () => touched()
   ;(window as any).__P1ScreenOnWake = () => { if (standby.on) touched() }
+  const perform = voiceAction(router, { device, connected, active, printing, condition })
   disconnectVoice = connectVoice({
     wake: () => {
+      perform.beginPrinterTurn()
       if (autoActive.value) quietHandback = true
       touched()
     },
-    perform: voiceAction(router, { device, connected, active, printing, condition }),
+    perform,
     notify: (result, id, details) => {
       if (!blocked.value) return
       if (result === 'ok' && id) {
-        notice([phrase(id, lang.value), details].filter(Boolean).join(' · '))
+        notice(details || phrase(id, lang.value))
       } else if (result !== 'ok') notice(t('x.v_' + result), result === 'failed' ? 'o' : 'c')
     },
   })

@@ -22,6 +22,9 @@ public final class VoiceContractTest {
 
   private static String example(String id) {
     if (id.equals("chamberSet")) return "chamberSet:350";
+    if (id.equals("speedSet")) return id + ":2";
+    if (id.matches("nozzleSet|bedSet|partFanSet|auxFanSet|chamberFanSet")) return id + ":60";
+    if (id.matches("move[XYZ]|loadTray|scanTray|trayInfo")) return id + ":1";
     if (id.equals("chamberStopIn")) return "chamberStopIn:30";
     if (id.equals("findFile")) return "findFile:bracket";
     return id.equals("pick") ? "pick:2" : id.endsWith("Level") ? id + ":40" : id;

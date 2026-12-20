@@ -83,7 +83,7 @@ const route = useRoute()
 const tabs = ['listen', 'commands', 'model'] as const
 const tab = ref<typeof tabs[number]>('listen')
 const page = ref(0)
-const top: Command[] = ['chamberSet', 'chamberOff', 'chamberAfter', 'chamberStopIn', 'historySix', 'codeOpen', 'recordLatest', 'findFile']
+const top: Command[] = ['nozzleSet', 'bedSet', 'chamberSet', 'auxFanSet', 'speedSet', 'pausePrint', 'resumePrint', 'materialStatus']
 const entries = [...top, ...commandIds.filter(key => !top.includes(key))]
 const groups = Math.ceil(entries.length / 8)
 const examples = computed(() => entries.slice(page.value * 8, page.value * 8 + 8))

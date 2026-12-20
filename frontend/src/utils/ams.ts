@@ -1,5 +1,8 @@
 import { AMSType, getAMSType, type DeviceAMS } from '@bambulab-p1screen/printer-api'
 
+/** Standard units use a global tray number. A single-spool HT uses its unit ID. */
+export const amsTarget = (unit: number, slot: number) => unit < 16 ? unit * 4 + slot : unit
+
 export const amsPrefix = (amsId: string) => {
   const id = Number(amsId ?? '0')
   // AMS HT ids start at 128

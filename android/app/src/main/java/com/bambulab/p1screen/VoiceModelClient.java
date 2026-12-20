@@ -36,7 +36,8 @@ final class VoiceModelClient {
   private static final String TRANSCRIBE = "Transcribe this one short Chinese or English voice command verbatim. "
       + "Output only the original words in the original language. Preserve negation, corrections, numbers and units. "
       + "No explanations or actions. If silent, unclear or not speech, return [inaudible]. "
-      + "Possible vocabulary: 仓温, 热床, 喷嘴, 恒温, 耗材, AMS, G代码.";
+      + "Possible vocabulary: 仓温, 热床, 喷嘴, 恒温, 部件风扇, 辅助风扇, 机箱风扇, 打印速度, "
+      + "静音, 标准, 运动, 狂暴, 料箱, 料槽, 耗材, AMS, G代码. Never fill in missing words or values.";
   private static final int TIMEOUT_MS = 7000;
   private final VoiceModelStore store;
   private final String conversation = java.util.UUID.randomUUID().toString();
@@ -141,7 +142,7 @@ final class VoiceModelClient {
         if (flashLow) body.put("reasoning_effort", "low");
       }
       Request.Builder builder = new Request.Builder().url(endpoint.target).post(new ChatBody(body.toString()));
-      if (go) builder.header("User-Agent", "P1S-LCARS-Voice/1.3.53").header("x-opencode-session", conversation);
+      if (go) builder.header("User-Agent", "P1S-LCARS-Voice/1.3.54").header("x-opencode-session", conversation);
       store.authorize(builder, config, endpoint);
       Request request = builder.build();
       String result = exchange.run(http.newCall(request));

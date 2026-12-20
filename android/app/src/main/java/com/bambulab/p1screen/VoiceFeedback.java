@@ -88,6 +88,14 @@ final class VoiceFeedback implements AutoCloseable {
       case "chamber": return value >= 0 && value <= 120 ? "Chamber, " + value + " degrees Celsius." : null;
       case "temperature": return value >= 0 && value <= 500 ? "Nozzle, " + value + " degrees Celsius." : null;
       case "bed": return value >= 0 && value <= 150 ? "Print bed, " + value + " degrees Celsius." : null;
+      case "nozzleTarget": return value >= 0 && value <= 300 ? "Nozzle target, " + value + " degrees Celsius." : null;
+      case "bedTarget": return value >= 0 && value <= 100 ? "Bed target, " + value + " degrees Celsius." : null;
+      case "speedStatus": return value >= 50 && value <= 166 ? "Print speed, " + value + " percent." : null;
+      case "partFanStatus": case "auxFanStatus": case "chamberFanStatus":
+        String fan = "partFanStatus".equals(id) ? "Part" : "auxFanStatus".equals(id) ? "Auxiliary" : "Chamber";
+        return value >= 0 && value <= 100 ? fan + " fan, " + value + " percent." : null;
+      case "amsHumidity": return value >= 0 && value <= 100 ? "A M S humidity, " + value + " percent." : null;
+      case "materialStatus": return value >= 0 && value <= 100 ? "Filament remaining, " + value + " percent." : null;
       case "batteryTemp": return value >= 0 && value <= 100 ? "Battery, " + value + " degrees Celsius." : null;
       case "battery": return value >= 0 && value <= 100 ? "Battery, " + value + " percent." : null;
       case "progress": return value >= 0 && value <= 100 ? "Print, " + value + " percent complete." : null;

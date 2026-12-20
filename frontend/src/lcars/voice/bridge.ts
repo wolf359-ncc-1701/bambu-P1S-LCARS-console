@@ -2,6 +2,7 @@ import { reactive } from 'vue'
 import { zhHantVoice } from '../../i18n/zhHant'
 import fixed from './commands.json'
 import natural from './natural.json'
+import { decodePrinter, isPrinterAction, printerWrites } from './printerProtocol'
 import { validFileTerm, waitForList } from './context'
 import { modelResult, receiveModel, resetModel, type ModelBridge, type ModelEvent } from './model'
 
@@ -57,6 +58,7 @@ export const voiceWindow = reactive(blank())
 export const resultTime = (detail: string, count = 1) => detail || count > 1 ? 3200 : 1900
 const decode = (token: string): Step | undefined => {
   if (typeof token !== 'string') return
+  if (isPrinterAction(token.split(':', 1)[0] as Command)) return decodePrinter(token)
   if (token.startsWith('findFile:')) {
     const search = token.slice(9)
     return validFileTerm(search) ? { id: 'findFile', search } : undefined
@@ -80,6 +82,8 @@ const decode = (token: string): Step | undefined => {
 // Kept separate from the native parser. Only explicitly listed model actions
 // can reach a component. Contract tests compare these with public/voice/v1.json.
 export const modelActions = new Set<Command>([
+  'nozzleTarget', 'bedTarget', 'fanStatus', 'partFanStatus', 'auxFanStatus', 'chamberFanStatus',
+  'speedStatus', 'materialStatus', 'amsOverview', 'amsHumidity', 'printerSignal', 'lightStatus', 'storageStatus', 'jobName',
   'home', 'progress', 'remaining', 'control', 'temperature', 'bed',
   'fans', 'speed', 'chamber', 'history', 'filament', 'files',
   'alerts', 'settings', 'battery', 'batteryTemp', 'voice', 'time',
@@ -233,7 +237,8 @@ export const connectVoice = (handlers: Handlers) => {
       }
       if (start) batch = tokens.slice()
     }
-    if (dispatch && ['chamberSet', 'chamberOff', 'chamberAfter', 'chamberStopIn'].includes(dispatch.id) &&
+    if (dispatch && (printerWrites.has(dispatch.id) ||
+        ['chamberSet', 'chamberOff', 'chamberAfter', 'chamberStopIn', 'stopRequest'].includes(dispatch.id)) &&
         (!start || wasFollowing || event.following || steps !== 1 || event.viaModel || !Number.isSafeInteger(turn) || (turn ?? 0) < 1)) {
       cancelVoice()
       return

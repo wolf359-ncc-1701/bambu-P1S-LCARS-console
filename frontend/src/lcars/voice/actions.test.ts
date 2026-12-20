@@ -123,7 +123,38 @@ function running() {
   return a
 }
 
-it('leaves physical controls untouched except an explicit light command', async () => {
+it('executes in place across the console and respects all modal locks', async () => {
+  const a = setup()
+  vi.stubGlobal('document', { hidden: false })
+  const requestTemperature = vi.fn(async () => ({}))
+  Object.assign(v.printer, { connectOptions: { serial: 'fixture' }, mqttClient: { connected: true },
+    lastPrintStatusAt: Date.now(), device: { print: a.device.value }, requestTemperature })
+  for (const page of ['/home', '/control', '/files', '/ams', '/setting']) {
+    a.visit(page)
+    a.dispatch.beginPrinterTurn()
+    expect((await a.run('bedSet', 60)).accepted, page).toBe(true)
+    expect((await a.run('bedSet', 60)).accepted).toBe(false)
+    expect(a.currentRoute.value.path).toBe(page)
+  }
+  a.visit('/setting/device')
+  a.dispatch.beginPrinterTurn()
+  expect((await a.run('nozzleSet', 220)).accepted).toBe(false)
+  a.visit('/home')
+  for (const modal of [ui.keypad, ui.confirm]) {
+    a.dispatch.beginPrinterTurn()
+    modal.show = true
+    expect((await a.run('nozzleSet', 220)).accepted).toBe(false)
+    modal.show = false
+  }
+  a.dispatch.beginPrinterTurn()
+  v.demo.on = true
+  expect((await a.run('nozzleSet', 220)).accepted).toBe(false)
+  expect(requestTemperature).toHaveBeenCalledTimes(5)
+  expect(a.replace).not.toHaveBeenCalled()
+  expect(v.requestChamber).not.toHaveBeenCalled()
+})
+
+it('keeps the original fixed keyword catalog limited to explicit light switches for device writes', async () => {
   const a = setup()
   for (const id of Object.keys(catalog) as Command[]) {
     if (id === 'cancel') continue // consumed by the native turn, before dispatch

@@ -90,7 +90,7 @@ import { PopoverAction, showToast } from 'vant'
 import { useRouter } from 'vue-router'
 import { client } from '../../printer'
 import { ROUTE_NAME } from '../../router/routes'
-import { amsModelName, amsPrefix, formatDryRemaining } from '../../utils/ams'
+import { amsModelName, amsPrefix, amsTarget, formatDryRemaining } from '../../utils/ams'
 import { humIcon } from '../../utils/icon'
 import { usePrinterStore } from '../../stores/printer'
 
@@ -129,7 +129,7 @@ const handleTrayAction = (amsId: number, tray: DeviceTray, action: PopoverAction
         client.request('print.ams_change_filament', {
           ams_id: amsId,
           slot_id: Number(tray.id),
-          target: Number(tray.id),
+          target: amsTarget(amsId, Number(tray.id)),
           curr_temp: -1,
           tar_temp: -1,
         })

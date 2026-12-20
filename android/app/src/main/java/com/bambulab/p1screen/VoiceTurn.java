@@ -212,11 +212,11 @@ final class VoiceTurn {
 
   private static final java.util.regex.Pattern OPEN_END = java.util.regex.Pattern.compile(
       "(?:然后|不对|错了|改为|不是|等下|呃|那个|再说|接着|再|再把|顺便|同时|还有|设置为|切换到|打开|查看|帮我|把|设为|调到|调成|调为|加热到|加热至|开到|升到|降到|设到|设置成|改到|改成|百分之|"
-      + "屏幕|屏幕亮|亮度|音量|灵敏度|灵敏|温度|恒温|调|百分|[仓舱苍沧参餐][温瘟问]|[零〇一二三四五六七八九十百0-9点]|"
-      + "(?:^| )(?:then|wait|actually|instead|and|to|turn|set|show|open|the|chamber|temperature|volume|brightness|at))$",
+      + "屏幕|屏幕亮|亮度|音量|灵敏度|灵敏|温度|恒温|喷嘴|喷头|热端|热床|风扇|打印速度|料槽|预热到|切到|开到|调|百分|[仓舱苍沧参餐][温瘟问]|[零〇一二三四五六七八九十百0-9点]|"
+      + "(?:^| )(?:then|wait|actually|instead|and|to|turn|set|show|open|the|chamber|temperature|volume|brightness|nozzle|bed|fan|speed|hundred|at))$",
       java.util.regex.Pattern.CASE_INSENSITIVE);
   private static final java.util.regex.Pattern THERMAL = java.util.regex.Pattern.compile(
-      "仓|舱|[参苍沧餐][温问瘟]|恒温|加热|[度温]了?$|chamber|degrees?|heat",
+      "仓|舱|[参苍沧餐][温问瘟]|恒温|加热|喷[头嘴]|热床|热端|风扇|打印|[度温]了?$|chamber|degrees?|heat|nozzle|bed|fans?|print(?:ing)?",
       java.util.regex.Pattern.CASE_INSENSITIVE);
 
   private static final java.util.regex.Pattern QUICK = java.util.regex.Pattern.compile(
