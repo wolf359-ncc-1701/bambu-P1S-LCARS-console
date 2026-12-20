@@ -1,8 +1,11 @@
 <template>
   <div class="vm">
-    <div class="head">
+    <div class="head" :class="{ audio: config.audioAvailable }">
       <LToggle compact :label="t('x.v_model_toggle')" :on="enabled" :disabled="disabled" @toggle="enabled = $event" />
-      <span class="ell">{{ t('x.v_model_note') }}</span>
+      <LToggle v-if="config.audioAvailable" compact :label="t('x.v_audio_toggle')" :on="!!config.dictation"
+        :disabled="disabled || dirty" @toggle="configureDictation($event)" />
+      <span v-if="config.audioAvailable" class="ell source">MiMo</span>
+      <span v-else class="ell">{{ t('x.v_model_note') }}</span>
     </div>
     <label class="field">
       <span>{{ t('x.v_url') }}</span>
@@ -24,7 +27,8 @@
     <div class="foot">
       <div class="notes">
         <div class="msg ell" role="status" :class="{ bad: error }">{{ message }}</div>
-        <div v-if="model.supported" class="note ell">{{ t(config.available ? 'x.v_https' : 'x.vm_key_unavailable') }}</div>
+        <div v-if="config.audioAvailable" class="note ell">{{ t(config.dictation ? 'x.v_audio_note' : 'x.v_model_note') }}</div>
+        <div v-else-if="model.supported" class="note ell">{{ t(config.available ? 'x.v_https' : 'x.vm_key_unavailable') }}</div>
         <div v-else class="note ell">{{ t('x.v_private_link') }}</div>
       </div>
       <LBtn tone="g3" shape="pl" :label="t('x.v_test')" :disabled="disabled || !config.enabled || dirty" @press="testModel" />
@@ -36,7 +40,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { configureModel, model, testModel, type KeyAction } from '../voice/model'
+import { configureDictation, configureModel, model, testModel, type KeyAction } from '../voice/model'
 import LBtn from './LBtn.vue'
 import LToggle from './LToggle.vue'
 
@@ -64,6 +68,7 @@ const message = computed(() => {
   if (model.busy && model.result !== 'testing') return t('x.v_model_busy')
   if (model.result) return t('x.vm_' + model.result)
   if (dirty.value) return t('x.v_model_dirty')
+  if (config.value.dictation) return t('x.v_audio_ok')
   return t(config.value.enabled ? 'x.v_model_ok' : 'x.v_private_link')
 })
 const save = (key: KeyAction) => {
@@ -76,6 +81,8 @@ const save = (key: KeyAction) => {
 .vm { display: grid; grid-template-rows: 34px 28px 28px 29px 34px; row-gap: 4px; font-size: 13px; }
 .head, .keys, .foot, .field { display: grid; align-items: center; column-gap: 3px; }
 .head { grid-template-columns: 37% 1fr; }
+.head.audio { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 59px; }
+.head.audio .source { text-align: center; margin: 0; color: var(--c4); border-left: 3px solid var(--c2); }
 .head > span { margin-left: 5px; font-size: 12px; color: var(--g5); }
 .field { grid-template-columns: 80px minmax(0, 1fr); }
 .field span, .key { display: flex; align-items: center; height: 100%; padding-left: 8px; background: var(--g2); color: var(--g6); }

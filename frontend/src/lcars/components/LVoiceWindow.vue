@@ -20,7 +20,7 @@
       <rect x="159" y="102" :width="width-235" height="6" fill="var(--g2)" />
       <rect :x="width-73" y="102" width="54" height="6" fill="var(--edge)" />
       <rect :x="width-16" y="102" width="16" height="6" fill="var(--g4)" />
-      <g v-if="frame.phase === 'checking'" class="resolving">
+      <g v-if="linked" class="resolving">
         <rect v-for="i in 7" :key="i" :x="width-69+(i-1)*10" y="17" width="7" height="8"
           :style="{ animationDelay: (i-1) * 94 + 'ms' }" />
       </g>
@@ -34,7 +34,7 @@
       </g>
     </svg>
     <div class="comm">COMPUTER</div>
-    <div class="rx">{{ receiving ? 'RX' : frame.phase === 'checking' ? 'LINK' : 'ACK' }}</div>
+    <div class="rx">{{ receiving ? 'RX' : linked ? 'LINK' : 'ACK' }}</div>
     <div class="status">{{ status }}</div>
     <div class="name ell">
       {{ t(frame.viaModel ? 'x.v_model_path' : 'x.v_cmd') }}
@@ -46,7 +46,7 @@
     <div class="outcome body-t" :class="{ small: size(line) > 19 }" role="status" aria-atomic="true">
       <span>{{ line }}</span>
     </div>
-    <button v-if="frame.phase === 'checking'" type="button"
+    <button v-if="linked" type="button"
       class="cancel" :aria-label="t('x.cancel')" @click="cancelVoice" />
   </section>
 </template>
@@ -70,8 +70,10 @@ const lower = elbow({ x: 0, y: 64, w: 156, h: 44, stem: 62, bar: 6, R: 25, r: 12
 const rim = computed(() => `M${width.value} -.6H25A25.6 25.6 0 0 0 -.6 25V83A25.6 25.6 0 0 0 25 108.6H${width.value}`)
 const inset = computed(() => `M${width.value} 9.5H76A10.5 10.5 0 0 0 65.5 20V88A10.5 10.5 0 0 0 76 98.5H${width.value}`)
 
-const receiving = computed(() => props.frame.phase === 'listening')
+const linked = computed(() => props.frame.phase === 'checking' || props.frame.dictating)
+const receiving = computed(() => props.frame.phase === 'listening' && !props.frame.dictating)
 const status = computed(() => {
+  if (props.frame.dictating) return t('x.v_dictating')
   switch (props.frame.phase) {
     case 'failed': case 'unknown': case 'timeout': return 'NACK'
     default: return t('x.v_' + props.frame.phase)
@@ -90,6 +92,8 @@ const caption = computed(() => {
 })
 const long = computed(() => size(caption.value) > (width.value - 105) / 22)
 const stepLabel = ({ id, value, detail }: Step & { detail?: string }) => {
+  if (id === 'chamberSet') return detail || t('x.v_ch_target') + '  ·  ' + (value ?? 0) / 10 + '°C'
+  if (id === 'chamberStopIn') return detail || t('x.v_ch_delay') + '  ·  ' + value + ' MIN'
   const label = id === 'findFile' ? t('x.v_file_search')
     : id === 'brightnessLevel' ? t('x.v_level_b') : id === 'volumeLevel' ? t('x.v_level_v')
     : id === 'wakeLevel' ? t('x.v_sensitivity') : id === 'pick' ? t('x.v_pick') : phrase(id, locale.value)
@@ -98,6 +102,7 @@ const stepLabel = ({ id, value, detail }: Step & { detail?: string }) => {
 }
 const line = computed(() => {
   const { phase, command, value, detail, text } = props.frame
+  if (props.frame.dictating) return 'MiMo  ·  ' + t('x.v_audio_cancel')
   if (phase === 'checking') return t('x.v_trial')
   if (props.frame.error) return t('x.vm_' + props.frame.error)
   if (phase === 'unknown') return t('x.v_retry_hint')

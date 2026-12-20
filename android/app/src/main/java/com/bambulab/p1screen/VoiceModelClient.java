@@ -31,6 +31,12 @@ final class VoiceModelClient {
     Failure(String code) { super(code); this.code = code; }
   }
 
+  static final String AUDIO_MODEL = "mimo-v2.6-flash";
+  private static final String GO = "https://opencode.ai/zen/go/v1/chat/completions";
+  private static final String TRANSCRIBE = "Transcribe this one short Chinese or English voice command verbatim. "
+      + "Output only the original words in the original language. Preserve negation, corrections, numbers and units. "
+      + "No explanations or actions. If silent, unclear or not speech, return [inaudible]. "
+      + "Possible vocabulary: 仓温, 热床, 喷嘴, 恒温, 耗材, AMS, G代码.";
   private static final int TIMEOUT_MS = 7000;
   private final VoiceModelStore store;
   private final String conversation = java.util.UUID.randomUUID().toString();
@@ -62,6 +68,8 @@ final class VoiceModelClient {
       result.put("baseUrl", config == null ? "" : config.baseUrl);
       result.put("model", config == null ? "" : config.model);
       result.put("hasKey", config != null && config.hasKey());
+      result.put("audioAvailable", audioAvailable(config));
+      result.put("dictation", audioAvailable(config) && config.dictation);
       result.put("available", config != null && store.available());
     } catch (JSONException impossible) {
       throw new AssertionError();
@@ -83,7 +91,27 @@ final class VoiceModelClient {
     if (current != null) current.cancel();
   }
 
+  static boolean audioAvailable(VoiceModelStore.Config config) {
+    if (config == null || !config.enabled || !config.hasKey()) return false;
+    try { return GO.equals(VoiceModelEndpoint.parse(config.baseUrl).target.toString()); }
+    catch (Failure invalid) { return false; }
+  }
+
+  String dictation(boolean on) {
+    try { store.dictation(on); return ""; }
+    catch (Failure e) { return e.code; }
+  }
+
+  String transcribe(byte[] wav) throws Failure {
+    if (wav == null || wav.length < 44 + 3200 || wav.length > 44 + 384000) throw new Failure("invalid_input");
+    return request(null, null, wav);
+  }
+
   String chat(String system, String user) throws Failure {
+    return request(system, user, null);
+  }
+
+  private String request(String system, String user, byte[] wav) throws Failure {
     Exchange exchange = new Exchange();
     active.set(exchange);
     try {
@@ -91,20 +119,29 @@ final class VoiceModelClient {
       if (!config.enabled) throw new Failure("disabled");
       if (config.model.isEmpty()) throw new Failure("invalid_model");
       VoiceModelEndpoint endpoint = VoiceModelEndpoint.parse(config.baseUrl);
-      if (system == null || user == null || system.length() > 16384 || user.length() > 16384
-          || blank(user)) throw new Failure("invalid_input");
-      JSONArray messages = new JSONArray()
-          .put(new JSONObject().put("role", "system").put("content", system))
-          .put(new JSONObject().put("role", "user").put("content", user));
-      // Map the explicit OpenCode Go profile only at the wire boundary. Other
-      // OpenAI-compatible gateways can have literal model IDs ending in "_low".
-      boolean go = "https://opencode.ai/zen/go/v1/chat/completions".equals(endpoint.target.toString());
-      boolean flashLow = go && "deepseek-v4.1-flash_low".equals(config.model);
-      JSONObject body = new JSONObject().put("model", flashLow ? "deepseek-v4.1-flash" : config.model)
-          .put("stream", false).put("messages", messages);
-      if (flashLow) body.put("reasoning_effort", "low");
+      boolean go = GO.equals(endpoint.target.toString());
+      JSONObject body = new JSONObject().put("stream", false);
+      if (wav != null) {
+        if (!go || !config.dictation || !config.hasKey()) throw new Failure("disabled");
+        JSONObject data = new JSONObject().put("format", "wav").put("data", okio.ByteString.of(wav).base64());
+        JSONArray parts = new JSONArray()
+            .put(new JSONObject().put("type", "text").put("text", TRANSCRIBE))
+            .put(new JSONObject().put("type", "input_audio").put("input_audio", data));
+        body.put("model", AUDIO_MODEL).put("temperature", 0).put("max_tokens", 120)
+            .put("thinking", new JSONObject().put("type", "disabled"))
+            .put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", parts)));
+      } else {
+        if (system == null || user == null || system.length() > 16384 || user.length() > 16384
+            || blank(user)) throw new Failure("invalid_input");
+        JSONArray messages = new JSONArray()
+            .put(new JSONObject().put("role", "system").put("content", system))
+            .put(new JSONObject().put("role", "user").put("content", user));
+        boolean flashLow = go && "deepseek-v4.1-flash_low".equals(config.model);
+        body.put("model", flashLow ? "deepseek-v4.1-flash" : config.model).put("messages", messages);
+        if (flashLow) body.put("reasoning_effort", "low");
+      }
       Request.Builder builder = new Request.Builder().url(endpoint.target).post(new ChatBody(body.toString()));
-      if (go) builder.header("User-Agent", "P1S-LCARS-Voice/1.3.52").header("x-opencode-session", conversation);
+      if (go) builder.header("User-Agent", "P1S-LCARS-Voice/1.3.53").header("x-opencode-session", conversation);
       store.authorize(builder, config, endpoint);
       Request request = builder.build();
       String result = exchange.run(http.newCall(request));

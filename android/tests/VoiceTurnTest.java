@@ -29,16 +29,35 @@ public final class VoiceTurnTest {
     equal(4160, VoiceTurn.wakeSamples("diannao"));
     equal(3200, VoiceTurn.wakeSamples("diannao") - VoiceTurn.SHIFT);
     VoiceTurn v = new VoiceTurn();
-    for (int i = 1; i <= 30; i++) {
+    for (int i = 1; i <= 40; i++) {
       Arrays.fill(FRAME, (float)i);
       v.remember(FRAME);
     }
     float[] tail = v.begin();
-    equal(7360, tail.length);
-    equal(6400, tail.length - VoiceTurn.SHIFT);
-    equal(8f, tail[0]);
-    equal(30f, tail[tail.length - 1]);
+    equal(10240, tail.length);
+    equal(6400, VoiceTurn.wakeSamples("computer") - VoiceTurn.SHIFT);
+    equal(9f, tail[0]);
+    equal(40f, tail[tail.length - 1]);
     equal(0f, v.begin()[0]);
+    VoiceTurn.Onset onset = new VoiceTurn.Onset();
+    for (boolean chinese : new boolean[]{true, false}) {
+      for (int quiet : new int[]{80, 100, 200}) {
+        onset.start(tail, chinese);
+        int n = (quiet >= 100 ? (chinese ? 4 : 8) : (chinese ? 23 : 32));
+        for (int i = 1; i <= 10; ++i) {
+          Arrays.fill(FRAME, -i);
+          float[] input = onset.accept(FRAME, quiet);
+          if (i < 10) { equal(null, input); continue; }
+          equal((10 + n) * VoiceTurn.FRAME, input.length);
+          equal(41f - n, input[0]);
+          for (int j = 0; j < 10; j++) equal(-1f - j, input[(n + j) * VoiceTurn.FRAME]);
+        }
+        assert onset.accept(FRAME, quiet) == FRAME;
+      }
+    }
+    onset.start(tail, true);
+    onset.clear();
+    assert onset.accept(FRAME, 0) == FRAME;
     equal(null, advance(v, 5980, 0f));
     equal("timeout", advance(v, 20, 0f));
     v.begin();
@@ -137,7 +156,7 @@ public final class VoiceTurnTest {
     v.hit("voice", 1);
     equal("voice", v.decision());
     v.begin();
-    equal(null, advance(v, 8480, .12f));
+    equal(null, advance(v, VoiceTurn.MAX_MS - 20, .12f));
     equal("timeout", advance(v, 20, .12f));
 
     // Continuous fan noise should not keep the command window open forever.

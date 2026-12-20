@@ -35,6 +35,9 @@ public class VoicePlanTest {
     }
     eq("camera,brightnessLevel:40", VoicePlan.compose(l, "先打开摄像头，然后把屏幕亮度调到四成", null));
     eq("history,chartIn", VoicePlan.compose(l, "仓温历史然后放大", null));
+    eq("history,chartIn", VoicePlan.compose(l, "打开参温历史然后放大缺陷", null));
+    eq(null, VoicePlan.compose(l, "放大缺陷", null));
+    eq(null, VoicePlan.compose(l, "打开摄像头然后放大缺陷", null));
     eq("camera,volumeLevel:20,brightnessLevel:40", VoicePlan.compose(l, "show camera and then set volume to twenty percent then brightness to forty percent", null));
     eq(null, VoicePlan.compose(l, "打开摄像头然后打开文件", null));
     eq(null, VoicePlan.compose(l, "打开设置然后返回主页", null));

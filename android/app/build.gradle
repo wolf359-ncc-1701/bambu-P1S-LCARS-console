@@ -11,8 +11,8 @@ android {
     minSdk 21
     targetSdk 34
     // Keep upgrades monotonic, including the G7 voice builds based on V1.3.5.
-    versionCode 10315
-    versionName (System.getenv("APP_VERSION_NAME") ?: "V1.3.52")
+    versionCode 10316
+    versionName (System.getenv("APP_VERSION_NAME") ?: "V1.3.53")
   }
 
   signingConfigs {

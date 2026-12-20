@@ -29,6 +29,43 @@ async function setup(native = true) {
   return { ...api, ...bridge, ...handlers, set: api.configureVoice, send, close, host }
 }
 
+it('keeps the live ASR window for cloud dictation without a second wake and claims one bounded temperature', async () => {
+  vi.useFakeTimers()
+  const a = await setup()
+  await a.send('listening')
+  await a.host.__lcarsVoice!({ caption: '仓温', level: 8, turn: 1 })
+  await vi.advanceTimersByTimeAsync(11_000)
+  await a.host.__lcarsVoice!({ caption: '参温三十五度', level: 0, turn: 1, dictating: true })
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(a.voiceWindow).toMatchObject({ phase: 'listening', dictating: true })
+  await a.host.__lcarsVoice!({ caption: '仓温三十五度', level: 0, turn: 1, dictating: false })
+  await a.host.__lcarsVoice!({ caption: '过期', level: 0, turn: 2 })
+  expect(a.voiceWindow.text).toBe('仓温三十五度')
+  const answer = { ticket: 1, action: 'chamberSet:350' }
+  await a.send('working', answer)
+  await a.send('working', answer)
+  expect(a.wake).toHaveBeenCalledTimes(1)
+  expect(a.perform).toHaveBeenCalledExactlyOnceWith('chamberSet', 1, 350, expect.any(AbortSignal))
+  a.close()
+})
+
+it('blocks heater tickets from a plan, an answer window, a malformed slot or an unbound turn', async () => {
+  const a = await setup()
+  let ticket = 0
+  for (const extra of [{ action: 'chamberSet' }, { action: 'chamberSet:035' }, { action: 'chamberSet:351.0' },
+    { action: 'chamberSet:551' }, { action: 'chamberStopIn:721' }, { action: 'chamberStopIn:0' },
+    { viaModel: true }, { following: true }, { step: 1, steps: 2 }, { turn: 0 }]) {
+    await a.send('listening', { turn: ++ticket })
+    await a.send('working', { action: 'chamberSet:350', ticket, turn: ticket, ...extra })
+    await a.send('ready')
+  }
+  await a.send('listening', { turn: ++ticket, following: true })
+  await a.send('working', { action: 'chamberOff', ticket, turn: ticket })
+  expect(a.perform).not.toHaveBeenCalled()
+  expect(a.claimVoice).not.toHaveBeenCalled()
+  a.close()
+})
+
 it('only registers in a compatible shell, without enabling the microphone', async () => {
   const a = await setup(false)
   a.set({ enabled: true })

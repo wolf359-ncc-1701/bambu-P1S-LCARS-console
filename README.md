@@ -1,6 +1,6 @@
 # Bambu P1S LCARS Console
 
-[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.52](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.52) · [MIT](./LICENSE)
+[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.53](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.53) · [MIT](./LICENSE)
 
 An always-on landscape console for the Bambu Lab P1S, based on [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen). The five sections cover job status and camera, engineering, AMS, print files and timelapses, and settings. Select the condition indicator for the alert log.
 
@@ -12,15 +12,17 @@ An always-on landscape console for the Bambu Lab P1S, based on [bambulab-p1scree
 
 ## Voice on Android
 
-In the voice panel under interface settings, enable the microphone and grant recording permission. Say **Computer**, wait for the two notes, then ask **How long until the print is done?** You can also wake the console with **电脑**. The right-hand panel shows the live transcript and the result. Recognition runs on the device. The microphone is off by default.
+In the voice panel under interface settings, enable the microphone and grant recording permission. Say **Computer**, wait for the two notes, then ask **How long until the print is done?** You can also wake the console with **电脑**. The right-hand panel shows the live transcript and the result. Wake detection runs on the device. The microphone and cloud dictation are off by default.
 
 Try **Computer, play the latest recording**, **open file named bracket** or **show the last six hours of chamber history** from any regular view. You can combine up to three compatible actions. File selection opens a preview. **Stop printing** opens a red dialog that requires a tap within 15 seconds. Touching the screen interrupts a pending voice request.
 
-For less structured requests, the optional **Model** tab accepts a Chat Completions URL, a model ID and an API key entered in Android. It is off by default. Eligible unmatched text and the screen category can go to your chosen service. Validated routine actions run immediately. See the [voice contract](docs/voice-api.md) and [voice guide](docs/kiosk.zh.md). The new capabilities require an updated Android app.
+**“Computer, set the chamber to 35 degrees” starts or adjusts HOLD** on a connected Celsius chamber controller with PTC protection. To check instead, ask “Is the chamber at 35 degrees?” Heater actions require a fresh wake and a single explicit command.
+
+For less structured requests, the optional **Model** tab accepts a Chat Completions URL, a model ID and an API key entered in Android. It is off by default. Eligible unmatched text and the screen category can go to your chosen service. OpenCode Go users can separately enable MiMo cloud dictation. This sends up to 12 seconds of post-wake audio. Validated routine actions run immediately. See the [voice contract](docs/voice-api.md) and [voice guide](docs/kiosk.zh.md). The new capabilities require an updated Android app.
 
 ## Install
 
-Choose a [release asset](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest). **V1.3.52 follows V1.3.51** and uses Android version code 10315. Older versions may need a manual download. Read the [upgrade notes](docs/V1.3.52.md) and check the fan model against your hardware before enabling HOLD.
+Choose a [release asset](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest). **V1.3.53 follows V1.3.52** and uses Android version code 10316. Older versions may need a manual download. Read the [upgrade notes](docs/V1.3.53.md) and check the fan model against your hardware before enabling HOLD.
 
 - **Android** APKs ending in -preview use an independent package ID and a temporary debug signature. Use the same ID and signing key as your installed APK for an in-place update.
 - **Web** Extract lcars-server.zip. Use Node.js 22 or newer and run `node server.cjs` in the extracted folder, or open start.cmd on Windows. Visit `http://HOST:8889/` in landscape.

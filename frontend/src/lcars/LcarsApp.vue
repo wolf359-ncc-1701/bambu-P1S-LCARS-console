@@ -100,7 +100,7 @@
     </nav>
 
     <!-- ===== content ===== -->
-    <main v-show="!redAlert && !ui.chamberHistory" class="content" :class="{ 'voice-nav': voiceNav }" :style="{ width: `${532 + stage.wing}px` }">
+    <main v-show="!redAlert && !ui.chamberHistory" class="content" :style="{ width: `${532 + stage.wing}px` }">
       <RouterView v-slot="{ Component }">
         <component :is="Component" :key="routeKey" />
       </RouterView>
@@ -211,10 +211,6 @@ watch(selectedPrinter, () => {
   resetTransfers()
   dropGcode()
 })
-// Keep the route's timing until the next navigation, so completing speech
-// never restarts an entry animation halfway through its stagger.
-const voiceNav = ref(false)
-watch(() => route.fullPath, () => { voiceNav.value = computer.state === 'working' }, { flush: 'sync' })
 const routeKey = computed(() => route.path === '/files' ? route.path + selectedPrinter.value : route.path)
 
 const go = (item: NavItem) => {
@@ -439,7 +435,7 @@ const voiceScene = computed(() => {
 })
 watch(voiceScene, scene => reportVoiceScene(scene), { flush: 'post' })
 watch(() => route.fullPath, () => {
-  if (computer.state === 'checking') cancelVoice()
+  if (computer.state === 'checking' || voiceWindow.dictating) cancelVoice()
 }, { flush: 'sync' })
 watch(blocked, on => { if (on) ui.voiceBrief = null })
 watch(alertState, state => { if (state) ui.voiceBrief = null })

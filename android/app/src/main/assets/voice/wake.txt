@@ -11,5 +11,9 @@ d iàn l iàng @ignore
 d iàn ch í @ignore
 d iǎn l iàng @ignore
 K AH1 M P IY1 T ER0 @ignore
-d iàn l ào :1.65 #0.30 @ignore
-d iàn n ào :1.65 #0.34 @ignore
+d iàn l ào :2.6 #0.14 @ignore
+d iàn n ào :2.25 #0.18 @ignore
+d iān d ǎo :2.2 #0.18 @ignore
+d iàn d òng :2.2 #0.18 @ignore
+w ǒ d e d iàn :2.5 #0.20 @ignore
+K AH0 M P Y UW1 T ER0 AY2 Z D :2.3 #0.20 @ignore

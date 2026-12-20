@@ -1,0 +1,84 @@
+cn|wake|电脑
+cn|chamberSet:350|仓温三十五度
+cn|chamberSet:350|把仓温调到三十五度
+cn|chamberSet:350|恒温三十五度
+cn|chamberSet:350|仓温设置为三十五度
+cn|chamberSet:355|把仓温设到三十五点五度
+cn|chamberSet:450|仓温四十五度
+cn|chamberOff|关闭恒温
+cn|chamber|现在仓温多少度
+cn|home|回到主页
+cn|remaining|还要多久
+cn|codeOpen|展开代码
+cn|settingsChamber|打开仓温设置
+cn|historySix,bedTrace|看看最近六小时的仓温和热床
+cn|voice|打开语音设置
+cn|brightnessLevel:40|把屏幕亮度调到百分之四十
+cn|volumeLevel:60|音量调到百分之六十
+cn|lead|仓温
+cn|num|三十五度
+cn|lead|把仓温调到
+cn|lead|把屏幕亮度
+cn|num|调到百分之四十
+cn|lead|打开仓温历史然后
+cn|num|放大曲线
+cn|-|不要把仓温调到三十五度
+cn|-|仓温三十五度了吗
+cn|-|我没说要开恒温
+cn|-|是不是三十五度
+cn|-|要是仓温三十五度就好
+cn|-|热床三十五度
+cn|-|喷嘴二百三十五度
+cn|-|别开加热
+cn|-|停止打印不要执行
+cn|-|仓温三十五度不对
+cn|-|别把仓温设置成四十五度
+cn|none|电路
+cn|none|电视
+cn|none|电流
+cn|none|点到
+cn|none|电动
+cn|none|电烙铁
+cn|none|等到三十五度
+cn|none|今天打印到哪儿了
+cn|none|电闹钟
+cn|none|别闹
+cn|none|店里
+cn|none|电压
+cn|none|这个文件我还没有打开
+cn|none|颠倒
+cn|none|我的电脑坏了
+cn|none|风扇一直在转
+cn|none|打印进度百分之五十
+cn|none|仓温设置界面
+cn|none|设置到三十五度
+en|wake|computer
+en|home|go home
+en|chamberSet:350|set the chamber temperature to thirty five degrees
+en|codeOpen|expand G code
+en|settingsChamber|open chamber settings
+en|none|commuter
+en|none|computing
+en|none|complete
+en|none|commute
+en|none|commander
+en|none|commuter train
+en|none|continue
+en|none|compute
+en|none|come here
+en|none|come closer
+en|none|community
+en|none|commute time
+en|none|computerized
+en|none|the printer is running
+en|-|do not set the chamber to thirty five degrees
+en|-|is the chamber at thirty five degrees
+cn|home|电脑回到主页
+cn|chamberSet:350|电脑仓温三十五度
+cn|chamberSet:350|电脑把仓温调到三十五度
+cn|remaining|电脑还要多久
+cn|codeOpen|电脑展开代码
+cn|voice|电脑打开语音设置
+en|home|computer go home
+en|codeOpen|computer expand G code
+en|chamberSet:350|computer set the chamber to thirty five degrees

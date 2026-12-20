@@ -1,6 +1,6 @@
 # Bambu P1S LCARS Console
 
-[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.52](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.52) · [MIT](./LICENSE)
+[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.53](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.53) · [MIT](./LICENSE)
 
 面向横屏常驻设备的 P1S 控制台，基于 [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen)。主页显示打印进度、设备线框和摄像头。打印控制、AMS、文件及设置分列在左侧。点击顶部状态可查看告警记录。
 
@@ -12,15 +12,17 @@
 
 ## Android 语音控制
 
-进入「设置 → 界面 → 语音」，打开麦克风并允许录音。说 **电脑** 或 **Computer**，听到双音后，试试「帮我看一下这单还得多久才好」。屏幕右侧会显示实时字幕和剩余时间。识别在手机本地完成，麦克风默认关闭。
+进入「设置 → 界面 → 语音」，打开麦克风并允许录音。说 **电脑** 或 **Computer**，听到双音后，试试「帮我看一下这单还得多久才好」。屏幕右侧会显示实时字幕和剩余时间。本地唤醒，麦克风和云端听写默认关闭。
 
 在任意常规页面试试 **「电脑，播放最新录像」**、**「打开叫支架的文件」** 或 **「最近六小时仓温叠加热床再放大」**。一句最多三步。选中文件仅显示详情。「停止打印」只弹出红色确认框，15 秒内需触屏确认。
 
-「语音 → 模型」可以配置兼容 Chat Completions 的地址、模型名和 API Key，默认关闭。本机无法处理且通过筛选的指令文字和页面类别才会发给所选服务。普通操作校验通过后直接执行，解析时轻触可取消。详见[模型接口](docs/voice-api.md)与[语音使用指南](docs/kiosk.zh.md)。新语音功能需要更新 Android 应用。
+**「电脑，仓温三十五度」会启动恒温或调整目标**，不切换页面。需要连接独立仓温控制器，使用摄氏度并开启 PTC 保护。只想看读数时说「仓温三十五度了吗」。详见[仓温语音控制](docs/kiosk.zh.md#仓温语音控制)。
+
+「语音 → 模型」可以配置兼容 Chat Completions 的地址、模型名和 API Key，默认关闭。文字模型只接收通过筛选的未匹配文字和页面类别。使用 OpenCode Go 时可以单独授权云端听写，向 MiMo 发送唤醒后最长 12 秒的短音频。普通操作校验通过后直接执行，解析时轻触可取消。详见[模型接口](docs/voice-api.md)与[语音使用指南](docs/kiosk.zh.md)。新语音功能需要更新 Android 应用。
 
 ## 安装
 
-从[发布页](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest)选择安装方式。**V1.3.52 接续 V1.3.51**，Android 版本码为 10315。旧版可能需要手动下载，请先阅读[升级说明](docs/V1.3.52.md)。
+从[发布页](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest)选择安装方式。**V1.3.53 接续 V1.3.52**，Android 版本码为 10316。旧版可能需要手动下载，请先阅读[升级说明](docs/V1.3.53.md)。
 
 本版已包含 Chrome 66 和 76 的兼容修复。仓温曲线可按日回看。首次使用前请核对风扇接线对应的模型，切换模型不会改变实际接线。
 

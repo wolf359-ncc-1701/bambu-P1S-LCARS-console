@@ -7,7 +7,7 @@ import { refreshPrinter } from '../../stores/printer'
 import { demo } from '../demo'
 import { align } from '../align'
 import { cam, setCamEnabled, setCamMode } from '../camera'
-import { chamber, chamberLive } from '../chamber'
+import { chamber, chamberLive, requestChamber } from '../chamber'
 import { errorCode } from '../hms'
 import { brightPref, kiosk, readBattery, setBright } from '../kiosk'
 import { enterStandby, standby } from '../standby'
@@ -175,7 +175,7 @@ export const voiceAction = (router: Router, plant: Plant) => {
   return async function perform(id: Command, ticket: number, value?: number, signal?: AbortSignal, search?: string): Promise<ActionResult> {
     if (!commandIds.includes(id) || !Number.isSafeInteger(ticket) || ticket <= 0) return no
     if ((id === 'findFile') !== !!search || (search && !validFileTerm(search))) return no
-    if (value !== undefined && !['brightnessLevel', 'volumeLevel', 'wakeLevel', 'pick'].includes(id)) return no
+    if (value !== undefined && !['brightnessLevel', 'volumeLevel', 'wakeLevel', 'pick', 'chamberSet', 'chamberStopIn'].includes(id)) return no
     // Stop listening is always possible, even over a dialog. Voice cannot accept a dialog.
     if (id === 'micOff') return ok
     const route = router.currentRoute.value
@@ -187,6 +187,17 @@ export const voiceAction = (router: Router, plant: Plant) => {
     const red = () => !!plant.device.value?.print_error || plant.condition.value === 'red'
     const revoked = () => blocked() || (red() && id !== 'alerts' && id !== 'diagnose')
     if (revoked()) return no
+    if (id === 'chamberTarget') {
+      return { accepted: true, detail: t('x.v_ch_target') + ' ' + chamber.hold.target + '°C' }
+    }
+    if (id === 'chamberSet' || id === 'chamberOff' || id === 'chamberAfter' || id === 'chamberStopIn') {
+      const outcome = await requestChamber(id, value, revoked)
+      if (outcome === 'stop') return { accepted: true, detail: t('x.v_ch_stop') }
+      if (outcome !== 'ok') return failed(t('x.v_ch_' + outcome))
+      if (id === 'chamberSet') return { accepted: true, detail: t('x.v_ch_target') + ' ' + chamber.hold.target + '°C' }
+      if (id === 'chamberStopIn') return { accepted: true, detail: t('x.v_ch_delay') + ' ' + value + ' MIN' }
+      return ok
+    }
     const go = async (path: string, result: ActionResult = ok) => {
       if (revoked()) return no
       if (router.currentRoute.value.fullPath !== path) {

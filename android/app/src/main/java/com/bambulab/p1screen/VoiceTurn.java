@@ -2,26 +2,58 @@ package com.bambulab.p1screen;
 
 /**
  * 16 kHz mono, twenty milliseconds per frame. One finalized utterance per window.
- * Keep only the tail of "Computer" and the beginning of a joined request.
+ * Keep one fast-wake window locally. The command keyword streams receive shorter tails.
  */
 final class VoiceTurn {
   static final int RATE = 16000;
   static final int FRAME = 320;
   static final int WAIT_MS = 6000;
-  static final int MAX_MS = 8500;
+  static final int MAX_MS = 12000;
   // The bilingual model processes 160 ms chunks. Offset two command streams by
   // 60 ms so a consonant on a chunk boundary has another alignment.
   static final int SHIFT = 3 * FRAME;
-  private static final int HISTORY = 23;
+  private static final int HISTORY = 32;
   static final int HISTORY_SAMPLES = HISTORY * FRAME;
 
   // Shorten the tail for 电脑. Replaying the full last syllable (脑) into the
   // Mandarin command grammar can produce a spurious 不要 even during a pause.
   static int wakeSamples(String keyword) {
     if ("diannao".equals(keyword)) return 13 * FRAME;
-    if ("computer".equals(keyword)) return HISTORY_SAMPLES;
+    if ("computer".equals(keyword)) return 23 * FRAME;
     return 0;
   }
+  // Only the local speech recognizer uses this buffer. A quick hit can end
+  // inside the wake word. Wait for ten frames to distinguish a joined command
+  // from a pause, keeping every post-hit sample (including short negations).
+  static final class Onset {
+    private static final int WAIT = 10 * FRAME;
+    private final float[] buffer = new float[HISTORY_SAMPLES + WAIT];
+    private int size, joined, separated;
+
+    void start(float[] prefix, boolean chinese) {
+      System.arraycopy(prefix, 0, buffer, 0, HISTORY_SAMPLES);
+      joined = chinese ? 23 * FRAME : HISTORY_SAMPLES;
+      separated = (chinese ? 4 : 8) * FRAME;
+      size = HISTORY_SAMPLES;
+    }
+
+    float[] accept(float[] frame, int quietMs) {
+      if (size == 0) return frame;
+      System.arraycopy(frame, 0, buffer, size, FRAME);
+      size += FRAME;
+      if (size < buffer.length) return null;
+      int tail = quietMs >= 100 ? separated : joined;
+      float[] local = java.util.Arrays.copyOfRange(buffer, HISTORY_SAMPLES - tail, size);
+      clear();
+      return local;
+    }
+
+    void clear() {
+      if (size > 0) java.util.Arrays.fill(buffer, 0);
+      size = 0;
+    }
+  }
+
   private final float[][] history = new float[HISTORY][FRAME];
   // Cumulative above-floor time only. No command audio is retained here.
   private final int[] speechMs = new int[MAX_MS / 20 + 1];
@@ -30,7 +62,8 @@ final class VoiceTurn {
   private float peak;
   private int ms;
   private int lastLoud;
-  private int quiet;
+  private int quiet, stableSince;
+  private String partial = "";
   private int found;
   private int sources;
   private int level;
@@ -53,7 +86,8 @@ final class VoiceTurn {
     }
     ms = 0;
     lastLoud = -1000;
-    quiet = found = sources = level = 0;
+    quiet = found = sources = level = stableSince = 0;
+    partial = "";
     vetoSources = 0;
     approved = null;
     peak = 0;
@@ -161,35 +195,46 @@ final class VoiceTurn {
     return endOfSpeech(text, choosing, "");
   }
 
-  boolean endOfSpeech(boolean text, boolean choosing, String partial) {
-    boolean heard = text || heardSpeech();
-    if (ms >= MAX_MS) return true;
-    if (ms >= WAIT_MS && ms - lastLoud > 650) return true;
-    if (!heard || ms < (choosing ? 480 : 760)) return false;
-    if (!text) return quiet >= 620;
-    if (quiet < 380) return false;
-    if (choosing || quiet >= 620) return true;
-    // A longer thought often contains a comma-sized pause before a qualifier.
-    // Preserve the short endpoint for "number two" and ordinary one-shot controls.
-    return !mayContinue(partial);
-  }
-
-  private static boolean mayContinue(String s) {
-    int syllables = 0, words = 0;
-    boolean inWord = false;
-    for (int i = 0; i < s.length(); i++) {
-      char c = s.charAt(i);
-      if (c >= '一' && c <= '鿿') syllables++;
-      boolean latin = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z';
-      if (latin && !inWord) words++;
-      inWord = latin;
-      if (syllables >= 8 || words >= 5) return true;
+  boolean endOfSpeech(boolean text, boolean choosing, String transcript) {
+    if (!partial.equals(transcript)) {
+      partial = transcript;
+      stableSince = ms;
     }
-    return s.endsWith("然后") || s.endsWith("接着") || s.endsWith("顺便") || s.endsWith("再")
-        || s.endsWith(" THEN") || s.endsWith(" AND") || s.endsWith(" then") || s.endsWith(" and");
+    if (ms >= MAX_MS) return true;
+    if (!text && !heardSpeech()) return ms >= WAIT_MS && ms - lastLoud > 650;
+    if (ms < (choosing ? 480 : 760)) return false;
+    if (choosing) return quiet >= 380;
+    // Wait for the decoder to catch up, especially if the fan raised the VAD floor.
+    if (!text) return quiet >= 1580;
+    if (quiet < 560 || ms - stableSince < 180) return false;
+    return quiet >= silenceBudget(partial);
   }
 
-  boolean late() { return ms >= MAX_MS && quiet < 240; }
+  private static final java.util.regex.Pattern OPEN_END = java.util.regex.Pattern.compile(
+      "(?:然后|不对|错了|改为|不是|等下|呃|那个|再说|接着|再|再把|顺便|同时|还有|设置为|切换到|打开|查看|帮我|把|设为|调到|调成|调为|加热到|加热至|开到|升到|降到|设到|设置成|改到|改成|百分之|"
+      + "屏幕|屏幕亮|亮度|音量|灵敏度|灵敏|温度|恒温|调|百分|[仓舱苍沧参餐][温瘟问]|[零〇一二三四五六七八九十百0-9点]|"
+      + "(?:^| )(?:then|wait|actually|instead|and|to|turn|set|show|open|the|chamber|temperature|volume|brightness|at))$",
+      java.util.regex.Pattern.CASE_INSENSITIVE);
+  private static final java.util.regex.Pattern THERMAL = java.util.regex.Pattern.compile(
+      "仓|舱|[参苍沧餐][温问瘟]|恒温|加热|[度温]了?$|chamber|degrees?|heat",
+      java.util.regex.Pattern.CASE_INSENSITIVE);
+
+  private static final java.util.regex.Pattern QUICK = java.util.regex.Pattern.compile(
+      "主页|回到主页|返回主页|回首页|展开代码|收起代码|(?i:go home|home)");
+  static int silenceBudget(String raw) {
+    String s = raw.trim();
+    if (s.length() == 1 || OPEN_END.matcher(s).find()) return 1580;
+    // A temperature followed by a question, a correction or a negation is not a target.
+    if (THERMAL.matcher(s).find()) return 1260;
+    if (QUICK.matcher(s).matches()) return 560;
+    return s.length() >= 8 ? 1040 : 840;
+  }
+
+  int quietMs() { return quiet; }
+
+  boolean late() {
+    return ms >= MAX_MS && (quiet < silenceBudget(partial) || ms - stableSince < 180);
+  }
 
   /** Null keeps listening. Never commit a prefix while the user continues talking. */
   String decision() {

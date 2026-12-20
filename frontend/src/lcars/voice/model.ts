@@ -3,12 +3,14 @@ import { reactive } from 'vue'
 /** Android owns the credential. Even the edit operation contains only an instruction to prompt. */
 export type KeyAction = 'keep' | 'enter' | 'clear'
 export type ModelSettings = {
-  enabled: boolean, baseUrl: string, model: string, hasKey: boolean, available: boolean
+  enabled: boolean, baseUrl: string, model: string, hasKey: boolean, available: boolean,
+  audioAvailable?: boolean, dictation?: boolean
 }
 export type ModelEvent = { modelConfig?: ModelSettings, modelResult: string }
 export type ModelBridge = {
   saveVoiceModel?: (enabled: boolean, baseUrl: string, model: string, operation: KeyAction) => void
   testVoiceModel?: () => void
+  configureVoiceDictation?: (on: boolean) => void
 }
 const blank = (): ModelSettings => ({ enabled: false, baseUrl: '', model: '', hasKey: false, available: false })
 export const model = reactive({
@@ -29,7 +31,9 @@ export function receiveModel(e: ModelEvent) {
   if (c && typeof c.baseUrl === 'string' && typeof c.model === 'string') {
     // Copy only public fields. Never spread a host object into Vue state.
     const next = { enabled: c.enabled === true, baseUrl: c.baseUrl.slice(0, 2048), model: c.model.slice(0, 256),
-      hasKey: c.hasKey === true, available: c.available === true }
+      hasKey: c.hasKey === true, available: c.available === true,
+      ...(b.configureVoiceDictation && { audioAvailable: c.audioAvailable === true,
+        dictation: c.audioAvailable === true && c.dictation === true }) }
     if (!model.supported || JSON.stringify(model.config) !== JSON.stringify(next) || e.modelResult === 'saved') model.revision++
     model.config = next
     model.supported = true
@@ -49,6 +53,15 @@ export function configureModel(on: boolean, url: string, name: string, operation
   model.result = ''
   model.busy = true
   try { b.saveVoiceModel(on, url.trim(), name.trim(), operation) }
+  catch { model.busy = false; model.result = 'storage' }
+}
+
+export function configureDictation(on: boolean) {
+  const b = bridge()
+  if (model.busy || !model.supported || !model.config.audioAvailable || !b?.configureVoiceDictation) return
+  model.result = ''
+  model.busy = true
+  try { b.configureVoiceDictation(on) }
   catch { model.busy = false; model.result = 'storage' }
 }
 

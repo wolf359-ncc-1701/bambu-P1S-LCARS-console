@@ -44,7 +44,7 @@ final class VoiceLanguage {
 
   static boolean executable(String key) {
     return key != null && !CANCEL.equals(key) && !"endTurn".equals(key)
-        && (LOCAL.contains(key) || GUARDED.contains(key) || fileToken(key)
+        && (LOCAL.contains(key) || VoiceParameters.physical(key) || "chamberTarget".equals(key) || GUARDED.contains(key) || fileToken(key)
         || key.matches("(?:brightnessLevel|volumeLevel|wakeLevel):(?:0|[1-9][0-9]?|100)|pick:[1-9][0-9]?"));
   }
 
@@ -117,9 +117,16 @@ final class VoiceLanguage {
       "不对(?:应该是|我是说|是)?|不是是|说错了是?|算了| (?:no )?i mean | i meant |[不部]队是?");
 
   String resolve(String transcript, String keyword, String previous) {
+    if (CANCEL.equals(keyword) || "veto".equals(keyword)) return CANCEL;
+    String parameter = VoiceParameters.parse(transcript);
+    if (parameter != null) {
+      if (VoiceParameters.physical(parameter) && keyword != null) return CANCEL;
+      return parameter;
+    }
+    if (VoiceParameters.evidence(transcript) != null) return keyword == null ? UNKNOWN : CANCEL;
+    if (VoiceParameters.blockFallback(transcript)) return CANCEL;
     String text = normalize(transcript);
     if (text.isEmpty()) return UNKNOWN;
-    if (CANCEL.equals(keyword) || "veto".equals(keyword)) return CANCEL;
     // This is only a request for the existing touch-only dialog. It may
     // never be corrected, composed, confirmed or dispatched by a model.
     if (STOP_REQUEST.matcher(text).matches()) return keyword == null ? "stopRequest" : CANCEL;
@@ -146,6 +153,7 @@ final class VoiceLanguage {
   private String single(String text, String previous) {
     if (VETO.matcher(text).find() && !text.equals("取消静音") && !text.equals("取消提示音")
         && !text.equals("取消语音回复")) return CANCEL;
+    if (text.matches("(?:我|我们|打印|这单|这次打印)?(?:还需要|还得|还要|剩下)(?:多久|多长时间|多少时间)(?:才能|能|可以)?(?:打完|完成|结束)?")) return "remaining";
     String action = catalog.get(text);
     if ("stopRequest".equals(action)) return CANCEL;
     // The transcriber writes 舱灯 for 仓灯. Keep exact word boundaries and
@@ -355,7 +363,7 @@ final class VoiceLanguage {
     new Rule("diagnose", "(?:这是|刚才|现在)?(?:怎么回事|怎么了|出什么事了|什么情况|有问题吗|有异常吗)"),
     new Rule("voiceGuide", "(?:我|这里|你)?(?:都)?(?:能|可以)(?:说(?:些)?什么|做什么|干什么|干嘛)"
         + "|教我怎么用语音|(?:都)?支持(?:哪些|什么)(?:语音)?指令|语音帮助"),
-    new Rule("voice", "语音(?:指令|设置)"),
+    new Rule("voice", "语音(?:指令|设置)|与音设置"),
     new Rule("time", "(?:现在|当前)几点钟?了?|现在的时间|当前时间"),
     new Rule("date", "今天是?(?:星期几|周几|几月几号|几号)|今天的日期")
   );
@@ -450,6 +458,7 @@ final class VoiceLanguage {
     new Rule("batteryTemp", ASK + "(?:battery|phone) temperature|how hot is the battery"),
     new Rule("filament", "how much filament (?:is |do we have )?left|" + ASK + "filament(?: status)?"),
     new Rule("alerts", "(?:are there )?any (?:alerts|warnings|errors)|show (?:me )?(?:the )?alerts"),
+    new Rule("voice", "(?:(?:open|show|go to) (?:the )?)?voice (?:settings?|controls?)"),
     new Rule("voiceGuide", "what can i (?:say|do here)|what commands (?:can i use|do you support)|show (?:me the commands|options?)"),
     new Rule("time", "what time is it(?: now)?|tell me the time"),
     new Rule("date", "what day is it(?: today)?|what(?:s| is) (?:todays|the) date"),
@@ -504,7 +513,7 @@ final class VoiceLanguage {
       "seventy", "eighty", "ninety"};
   private static final String DIGITS = "零一二三四五六七八九";
 
-  private static int number(String s) {
+  static int number(String s) {
     if (digit(s.charAt(0))) {
       if (s.length() > 3 || s.length() > 1 && s.charAt(0) == '0') return -1;
       int n = 0;
@@ -554,7 +563,7 @@ final class VoiceLanguage {
     } else {
       boolean unit = m.start(4) >= 0 || m.start(6) >= 0;
       String verb = m.group(3);
-      if (verb == null && !unit) return UNKNOWN;
+      if (verb == null && !unit && (n < 10 || m.start(1) < 0 && m.start(2) < 0)) return UNKNOWN;
       if (m.start(4) >= 0 && m.start(6) >= 0) return CANCEL;
       if (m.start(4) >= 0 && "百".equals(spoken)) n = 100;
       // ASR can drop the final 成 in 调成四成. Do not guess between 4% and 40%.

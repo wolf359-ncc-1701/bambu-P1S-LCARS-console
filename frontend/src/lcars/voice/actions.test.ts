@@ -15,7 +15,8 @@ const v = vi.hoisted(() => ({
   printer: { isDemo: false, setLight: vi.fn() }, refresh: vi.fn(), lan: vi.fn(),
   demo: { on: false }, align: { editing: false },
   cam: { enabled: false }, enable: vi.fn(), mode: vi.fn(),
-  chamber: { hold: { on: false }, stopped: false, relay: false, afterPrint: false, timer: null,
+  requestChamber: vi.fn(),
+  chamber: { hold: { on: false, target: 35 }, stopped: false, relay: false, afterPrint: false, timer: null,
     temp: 29.4, unit: 'C' }, live: vi.fn(),
   bright: vi.fn(), battery: vi.fn(),
   standby: { enabled: true }, enter: vi.fn(),
@@ -25,7 +26,7 @@ vi.mock('../../stores/printer', () => ({ refreshPrinter: v.refresh }))
 vi.mock('../demo', () => ({ demo: v.demo }))
 vi.mock('../align', () => ({ align: v.align }))
 vi.mock('../camera', () => ({ cam: v.cam, setCamEnabled: v.enable, setCamMode: v.mode }))
-vi.mock('../chamber', () => ({ chamber: v.chamber, chamberLive: v.live }))
+vi.mock('../chamber', () => ({ chamber: v.chamber, chamberLive: v.live, requestChamber: v.requestChamber }))
 vi.mock('../standby', () => ({ enterStandby: v.enter, standby: v.standby }))
 
 let scope: ReturnType<typeof effectScope>
@@ -83,6 +84,24 @@ function setup() {
   const run = (id: Command, value?: number) => dispatch(id, 21, value)
   return { ...plant, ...router, run, visit, dispatch }
 }
+
+it('sets the chamber directly from any ordinary page and never routes a parameter into setup', async () => {
+  const a = setup()
+  v.requestChamber.mockResolvedValue('ok')
+  for (const page of ['/setting', '/home', '/files', '/control', '/ams']) {
+    a.visit(page)
+    expect(await a.run('chamberSet', 350)).toMatchObject({ accepted: true, detail: 'HOLD TARGET 35°C' })
+    expect(v.requestChamber).toHaveBeenLastCalledWith('chamberSet', 350, expect.any(Function))
+  }
+  expect(a.replace).not.toHaveBeenCalled()
+  expect((await a.run('chamberTarget')).detail).toBe('HOLD TARGET 35°C')
+  ui.confirm.show = true
+  expect((await a.run('chamberSet', 350)).accepted).toBe(false)
+  ui.confirm.show = false
+  v.demo.on = true
+  expect((await a.run('chamberSet', 350)).accepted).toBe(false)
+  expect(v.requestChamber).toHaveBeenCalledTimes(5)
+})
 
 it('cancels a lazy voice navigation before it commits without blocking later touch navigation', async () => {
   const a = setup()

@@ -21,7 +21,7 @@ type Event = Pref & {
   wakeSensitivity?: number, continuous?: boolean, following?: boolean, step?: number, steps?: number,
   plan?: string[], turn?: number, viaModel?: boolean, modelError?: string,
 }
-type Caption = { caption: string, level: number }
+type Caption = { caption: string, level: number, turn?: number, dictating?: boolean }
 type Bridge = ModelBridge & {
   connectVoice: () => void
   configureVoice: (enabled: boolean, cues: boolean, replies: boolean, readouts: boolean) => void
@@ -46,21 +46,26 @@ type Outcome = 'ok' | 'failed' | 'timeout' | 'cancel' | 'unknown'
 type Phase = 'hidden' | 'listening' | 'working' | 'checking' | Outcome
 export type Step = { id: Command, value?: number, search?: string }
 const blank = () => ({
-  phase: 'hidden' as Phase, text: '', level: 0,
+  phase: 'hidden' as Phase, text: '', level: 0, dictating: false,
   command: undefined as Command | undefined, detail: '', value: undefined as number | undefined,
   step: 0, steps: 0, viaModel: false, error: '',
   completed: [] as (Step & { detail?: string })[],
 })
 /** One transient caption surface. Only the live DOM sees it, never logs or storage. */
 export const voiceWindow = reactive(blank())
-// Keep measurements readable. A simple route should reveal its content as
-// soon as the 600 ms completion trace and acknowledgement chime have finished.
-export const resultTime = (detail: string, count = 1) => count > 1 ? 2200 : detail ? 2650 : 940
+// Retain the V1.3.51 reading time and the full completion trace.
+export const resultTime = (detail: string, count = 1) => detail || count > 1 ? 3200 : 1900
 const decode = (token: string): Step | undefined => {
   if (typeof token !== 'string') return
   if (token.startsWith('findFile:')) {
     const search = token.slice(9)
     return validFileTerm(search) ? { id: 'findFile', search } : undefined
+  }
+  const thermal = /^(chamberSet|chamberStopIn):([1-9]\d{0,2})$/.exec(token)
+  if (thermal) {
+    const value = Number(thermal[2])
+    if (thermal[1] === 'chamberSet' ? value < 200 || value > 550 : value > 720) return
+    return { id: thermal[1] as Command, value }
   }
   const numeric = /^(brightnessLevel|volumeLevel|wakeLevel|pick):(0|[1-9]\d?|100)$/.exec(token)
   if (numeric && numeric[0] === token) {
@@ -68,7 +73,7 @@ const decode = (token: string): Step | undefined => {
     if (numeric[1] === 'pick' && (value < 1 || value > 99)) return
     return { id: numeric[1] as Command, value }
   }
-  if (!['brightnessLevel', 'volumeLevel', 'wakeLevel', 'pick', 'findFile', 'endTurn', 'cancel'].includes(token) &&
+  if (!['brightnessLevel', 'volumeLevel', 'wakeLevel', 'pick', 'chamberSet', 'chamberStopIn', 'findFile', 'endTurn', 'cancel'].includes(token) &&
       Object.prototype.hasOwnProperty.call(catalog, token)) return { id: token as Command }
 }
 
@@ -182,16 +187,18 @@ export const connectVoice = (handlers: Handlers) => {
     if (!live || !event || typeof event !== 'object') return
     if ('modelResult' in event) { receiveModel(event); return }
     if ('caption' in event) {
-      if (!computer.enabled) return
+      if (!computer.enabled || event.turn !== undefined && event.turn !== turn) return
       if (computer.following && computer.state === 'listening' && event.caption &&
           voiceWindow.phase !== 'listening') {
         reset()
         stopped = false
         voiceWindow.phase = 'listening'
-        expire(10_000)
+        expire(14_000)
         handlers.wake()
       }
       if (stopped || computer.state !== 'listening' || voiceWindow.phase !== 'listening') return
+      voiceWindow.dictating = !computer.following && event.dictating === true
+      if (voiceWindow.dictating) expire(8500)
       if (typeof event.caption === 'string') {
         voiceWindow.text = event.caption.slice(0, 128).replace(/[\u0000-\u001f\u007f\u2028-\u202e]/g, ' ').trim()
       }
@@ -226,6 +233,11 @@ export const connectVoice = (handlers: Handlers) => {
       }
       if (start) batch = tokens.slice()
     }
+    if (dispatch && ['chamberSet', 'chamberOff', 'chamberAfter', 'chamberStopIn'].includes(dispatch.id) &&
+        (!start || wasFollowing || event.following || steps !== 1 || event.viaModel || !Number.isSafeInteger(turn) || (turn ?? 0) < 1)) {
+      cancelVoice()
+      return
+    }
     if (dispatch) {
       // WebView can deliver queued JS after stop, suspension or timeout. Claim the exact
       // action synchronously before any local effect, including routing and chamber light.
@@ -239,6 +251,7 @@ export const connectVoice = (handlers: Handlers) => {
       following: state === 'listening' && event.following === true,
       replies: event.replies === true, readouts: event.readouts === true })
     if (!computer.enabled || state === 'suspended' || state === 'error' || state === 'denied') { reset(); return }
+    voiceWindow.dictating = false
     if (state === 'checking') {
       voiceWindow.phase = 'checking'
       voiceWindow.level = 0
@@ -253,7 +266,7 @@ export const connectVoice = (handlers: Handlers) => {
       stopped = false
       if (!computer.following) {
         voiceWindow.phase = 'listening'
-        expire(10_000)
+        expire(14_000)
         handlers.wake()
       }
     }

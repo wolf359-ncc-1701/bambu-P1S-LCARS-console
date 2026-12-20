@@ -21,6 +21,8 @@ public final class VoiceContractTest {
   }
 
   private static String example(String id) {
+    if (id.equals("chamberSet")) return "chamberSet:350";
+    if (id.equals("chamberStopIn")) return "chamberStopIn:30";
     if (id.equals("findFile")) return "findFile:bracket";
     return id.equals("pick") ? "pick:2" : id.endsWith("Level") ? id + ":40" : id;
   }

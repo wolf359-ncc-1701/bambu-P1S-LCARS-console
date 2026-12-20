@@ -120,7 +120,7 @@ public final class VoiceModelClientTest {
     eq("key_conflict", c.save(true, BASE, "m", FIRST, true));
     eq("http_key", c.save(true, "http://127.0.0.1", "m", FIRST, false));
     eq("", c.save(true, BASE, "m", FIRST, false));
-    eq(5, c.settings().length());
+    eq(7, c.settings().length());
     eq(true, c.settings().getBoolean("hasKey"));
     eq(false, c.settings().toString().contains(FIRST));
     File file = new File(directory, "voice-model.bin");
@@ -152,7 +152,23 @@ public final class VoiceModelClientTest {
       eq(go ? 4 : 3, payload.length());
       if (go) eq("low", payload.getString("reasoning_effort"));
       eq(go, r.header("x-opencode-session") != null);
+      eq(go, c.settings().getBoolean("audioAvailable"));
+      eq(false, c.settings().getBoolean("dictation"));
+      byte[] wav = new byte[6400];
+      try { c.transcribe(wav); throw new AssertionError("unapproved audio"); }
+      catch (VoiceModelClient.Failure expected) { eq("disabled", expected.code); }
+      eq(go ? "" : "disabled", c.dictation(true));
       if (go) {
+        eq(true, fake(store).settings().getBoolean("dictation"));
+        eq("答复", c.transcribe(wav));
+        okio.Buffer audio = new okio.Buffer();
+        captured.get().body().writeTo(audio);
+        JSONObject body = new JSONObject(audio.readUtf8());
+        eq("mimo-v2.6-flash", body.getString("model"));
+        eq("input_audio", body.getJSONArray("messages").getJSONObject(0).getJSONArray("content").getJSONObject(1).getString("type"));
+        eq(profile, c.settings().getString("model"));
+        eq("", c.save(true, "https://opencode.ai/zen/go/v1", profile, SECOND, false));
+        eq(false, c.settings().getBoolean("dictation"));
         eq(true, r.header("User-Agent").startsWith("P1S-LCARS-Voice/"));
         eq("答复", c.chat("rules", "Go home"));
         eq(r.header("x-opencode-session"), captured.get().header("x-opencode-session"));

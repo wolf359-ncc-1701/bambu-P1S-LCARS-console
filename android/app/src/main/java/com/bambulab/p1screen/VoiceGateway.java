@@ -24,6 +24,10 @@ import java.util.concurrent.Executors;
 
 /** Native-only model client. There is deliberately no WebView method to submit an utterance. */
 final class VoiceGateway {
+  interface DictationState { void changed(boolean active); }
+  interface Transcript { void receive(String text); }
+  private final DictationState state;
+  private boolean audioAvailable, dictation;
   interface Reply { void receive(String[] steps, String failure); }
   private final Activity activity;
   private final VoiceControls.Sink sink;
@@ -38,7 +42,8 @@ final class VoiceGateway {
   private String contract;
   private String scene = "console";
 
-  VoiceGateway(Activity host, VoiceControls.Sink sink) {
+  VoiceGateway(Activity host, VoiceControls.Sink sink, DictationState state) {
+    this.state = state;
     activity = host;
     client = new VoiceModelClient(host.getApplicationContext());
     this.sink = sink;
@@ -69,6 +74,9 @@ final class VoiceGateway {
       if (closed || generation != token) return;
       editing = false;
       enabled = info.optBoolean("enabled", false);
+      audioAvailable = info.optBoolean("audioAvailable", false);
+      dictation = info.optBoolean("dictation", false);
+      state.changed(dictation);
       try {
         sink.send(new JSONObject().put("modelConfig", info).put("modelResult", result).toString());
       } catch (JSONException ignored) {}
@@ -155,6 +163,72 @@ final class VoiceGateway {
       while ((line = in.readLine()) != null) data.append(line.trim());
     }
     return contract = data.toString();
+  }
+
+  boolean dictatingEnabled() { return ready() && audioAvailable && dictation; }
+
+  void configureAudio(boolean on) {
+    if (editing || closed || activity.isFinishing()) { notice("busy"); return; }
+    if (on && (!ready() || !audioAvailable)) { notice("disabled"); return; }
+    cancel();
+    int token = generation;
+    editing = true;
+    Runnable save = () -> serial.execute(() -> {
+      if (token != generation) return;
+      String failure = client.dictation(on);
+      publish(token, failure.isEmpty() ? "saved" : failure);
+    });
+    if (!on) {
+      dictation = false;
+      state.changed(false);
+      save.run();
+      return;
+    }
+    boolean zh = "zh".equals(Locale.getDefault().getLanguage());
+    boolean[] submitted = {false};
+    dialog = new AlertDialog.Builder(activity)
+        .setTitle(zh ? "允许云端听写" : "Allow cloud dictation")
+        .setMessage((zh ? "识别到唤醒词后，发送本句短音频（最长 12 秒）。可能包含旁人声音或误唤醒，可能产生费用。唤醒与连续追问留在本机。"
+            : "Send up to 12 seconds of audio after wake detection. May include bystanders or false wakes. Charges may apply. Wake and follow-ups stay local.")
+            + "\n\nOpenCode Go · " + VoiceModelClient.AUDIO_MODEL + "\nhttps://opencode.ai/zen/go/v1")
+        .setNegativeButton(android.R.string.cancel, null)
+        .setPositiveButton(zh ? "允许" : "Allow", (d, which) -> {
+          if (closed || token != generation) return;
+          submitted[0] = true;
+          save.run();
+        }).create();
+    dialog.setOnDismissListener(d -> {
+      if (d == dialog) dialog = null;
+      if (!submitted[0] && !closed && token == generation) {
+        editing = false;
+        notice("cancelled");
+      }
+    });
+    if (dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    dialog.show();
+  }
+
+  void transcribe(byte[] wav, Transcript reply) {
+    if (!dictatingEnabled() || blocked()) {
+      java.util.Arrays.fill(wav, (byte) 0);
+      reply.receive(null);
+      return;
+    }
+    cancel();
+    int token = generation;
+    serial.execute(() -> {
+      String result = null;
+      try {
+        if (generation != token) return;
+        result = client.transcribe(wav);
+      } catch (VoiceModelClient.Failure | RuntimeException unavailable) {
+        // Network failure falls back to this turn's local result, never a queued retry.
+      } finally { java.util.Arrays.fill(wav, (byte) 0); }
+      final String text = result;
+      main.post(() -> {
+        if (generation == token && !closed && dictatingEnabled() && !blocked()) reply.receive(text);
+      });
+    });
   }
 
   void test() {

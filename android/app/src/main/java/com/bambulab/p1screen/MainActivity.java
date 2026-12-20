@@ -508,6 +508,11 @@ public final class MainActivity extends Activity {
     }
 
     @JavascriptInterface
+    public void configureVoiceDictation(boolean on) {
+      mainHandler.post(() -> voiceControls.configureAudio(on));
+    }
+
+    @JavascriptInterface
     public void testVoiceModel() {
       mainHandler.post(() -> voiceControls.testModel());
     }

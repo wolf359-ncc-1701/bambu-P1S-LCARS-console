@@ -5,8 +5,8 @@
         <i v-for="i in 7" :key="i" :class="{ lit: hearing && voiceWindow.level >= (i - 1) * 2 }" />
       </span>
       <span class="vx-id">{{ t('x.v_wake_words') }}</span>
-      <span v-if="computer.enabled && computer.state === 'ready'" class="vx-kind ell">{{ t(computer.transcribing ? 'x.v_on_device' : 'x.v_fixed') }}</span>
-      <span role="status" class="vx-state ell">{{ t(computer.following ? 'x.v_continue' : 'x.v_' + computer.state) }}</span>
+      <span v-if="computer.enabled && computer.state === 'ready'" class="vx-kind ell">{{ t(!computer.transcribing ? 'x.v_fixed' : model.config.dictation ? 'x.v_audio_toggle' : 'x.v_on_device') }}</span>
+      <span role="status" class="vx-state ell">{{ t(voiceWindow.dictating ? 'x.v_dictating' : computer.following ? 'x.v_continue' : 'x.v_' + computer.state) }}</span>
     </div>
     <div class="vx-nav">
       <div class="vx-tabs">
@@ -40,7 +40,7 @@
       <div class="vx-tips">
         <div class="vx-line ell">{{ t(computer.continuous ? 'x.v_follow_hint' : 'x.v_hint') }}</div>
         <div class="vx-note ell">{{ t('x.v_demo_hint') }}</div>
-        <div class="vx-note ell">{{ t(computer.readouts ? 'x.v_numbers' : model.config.enabled ? 'x.v_model_ok' : 'x.v_plan_hint') }}</div>
+        <div class="vx-note ell">{{ t(model.config.dictation ? 'x.v_audio_note' : computer.readouts ? 'x.v_numbers' : model.config.enabled ? 'x.v_model_ok' : 'x.v_plan_hint') }}</div>
       </div>
     </div>
     <div v-else-if="tab === 'commands'" class="vx-page">
@@ -83,7 +83,7 @@ const route = useRoute()
 const tabs = ['listen', 'commands', 'model'] as const
 const tab = ref<typeof tabs[number]>('listen')
 const page = ref(0)
-const top: Command[] = ['codeOpen', 'recordLatest', 'findFile', 'historySix', 'settingsChamber', 'layer', 'goBack', 'followOn']
+const top: Command[] = ['chamberSet', 'chamberOff', 'chamberAfter', 'chamberStopIn', 'historySix', 'codeOpen', 'recordLatest', 'findFile']
 const entries = [...top, ...commandIds.filter(key => !top.includes(key))]
 const groups = Math.ceil(entries.length / 8)
 const examples = computed(() => entries.slice(page.value * 8, page.value * 8 + 8))

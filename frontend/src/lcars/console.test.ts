@@ -38,6 +38,109 @@ beforeEach(async () => {
 })
 afterEach(() => { api?.stopChamber(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
+const voiceReport = (mode: string, stopped: boolean, unit = 'C', error: unknown = 0) => {
+  const param = Array(19).fill(0)
+  Object.assign(param, { 0: 0, 1: mode, 3: 30, 4: unit, 6: 32, 7: 33, 18: stopped ? 1 : 0 })
+  sim.broker.emit('message', 'PROWT' + mac, new TextEncoder().encode(JSON.stringify({ param, ERR: error })))
+}
+const commands = () => sim.broker.publish.mock.calls.map((call: any[]) => JSON.parse(call[1]))
+  .filter((msg: any) => msg.method && msg.method !== 'find').map((msg: any) => msg.method + '=' + msg.param)
+
+it('starts a guarded hold, deduplicates and retargets it without clearing the current job stop', async () => {
+  api.chamberPrintReport(report('RUNNING'))
+  expect(await api.requestChamber('chamberAfter')).toBe('ok')
+  expect(await api.requestChamber('chamberSet', 350)).toBe('ok')
+  expect(api.chamber.hold).toMatchObject({ on: true, target: 35 })
+  expect(await api.requestChamber('chamberSet', 350)).toBe('refused')
+  expect(await api.requestChamber('chamberSet', 355)).toBe('ok')
+  expect(api.chamber.hold.target).toBe(35.5)
+  expect(api.chamber.afterPrint).toBe(true)
+  expect(await api.requestChamber('chamberStopIn', 30)).toBe('ok')
+  expect(await api.requestChamber('chamberStopIn', 40)).toBe('earlier')
+  expect(api.chamber.timer?.at).toBe(Date.now() + 30 * 60000)
+  expect(await api.requestChamber('chamberOff')).toBe('stop')
+  expect(commands().slice(-2)).toEqual(['relay=close', 'stop=1'])
+  expect(api.chamber.hold.on).toBe(false)
+})
+
+it('waits for manual mode and a resumed controller before arming a voice target', async () => {
+  voiceReport('A', true)
+  const request = api.requestChamber('chamberSet', 350)
+  expect(commands()).toEqual(['oprate=M'])
+  expect(api.chamber.hold.on).toBe(false)
+  voiceReport('M', true)
+  await vi.advanceTimersByTimeAsync(10)
+  expect(commands()).toEqual(['oprate=M', 'stop=0'])
+  expect(api.chamber.hold.on).toBe(false)
+  voiceReport('M', false)
+  expect(await request).toBe('ok')
+  expect(api.chamber.hold).toMatchObject({ on: true, target: 35 })
+  expect(commands().filter((k: string) => k === 'stop=0')).toHaveLength(1)
+})
+
+it('rejects malformed fault codes and respects a manual stop on an existing hold', async () => {
+  for (const malformed of ['{', '{}', '{"param":[1]}']) {
+    voiceReport('M', false)
+    sim.broker.emit('message', 'PROWT' + mac, new TextEncoder().encode(malformed))
+    expect(await api.requestChamber('chamberSet', 350)).toBe('refused')
+  }
+  for (const fault of ['sensor', '', {}, [], null, true, '1']) {
+    voiceReport('M', false, 'C', fault)
+    expect(await api.requestChamber('chamberSet', 350)).toBe('refused')
+  }
+  voiceReport('M', true, 'C', '0')
+  api.setChamberHold(true, 40)
+  expect(await api.requestChamber('chamberSet', 350)).toBe('refused')
+  expect(api.chamber.hold.target).toBe(40)
+  expect(commands()).toHaveLength(0)
+})
+
+it('does not pulse the previous high target on a manual-mode acknowledgement', async () => {
+  voiceReport('A', false)
+  api.setChamberHold(true, 48)
+  sim.broker.publish.mockClear()
+  const request = api.requestChamber('chamberSet', 250)
+  voiceReport('M', false)
+  expect(await request).toBe('ok')
+  expect(api.chamber.hold.target).toBe(25)
+  expect(commands()).toEqual(['oprate=M'])
+})
+
+it('refuses late, revoked, unavailable or unsafe heater requests without leaving a future start', async () => {
+  for (const bad of [199, 551, 350.1, NaN, undefined]) expect(await api.requestChamber('chamberSet', bad)).toBe('refused')
+  sim.isDemo = true
+  expect(await api.requestChamber('chamberSet', 350)).toBe('refused')
+  sim.isDemo = false
+  expect(await api.requestChamber('chamberAfter')).toBe('job')
+  voiceReport('M', false, 'F')
+  expect(await api.requestChamber('chamberSet', 350)).toBe('refused')
+  voiceReport('M', false, 'C', 1)
+  expect(await api.requestChamber('chamberSet', 350)).toBe('refused')
+  voiceReport('M', false)
+  api.chamber.hold.ptcGuard = false
+  expect(await api.requestChamber('chamberSet', 350)).toBe('refused')
+  api.chamber.hold.ptcGuard = true
+  sim.broker.connected = false
+  expect(await api.requestChamber('chamberSet', 350)).toBe('offline')
+  sim.broker.connected = true
+  api.chamber.seen -= 30001
+  expect(await api.requestChamber('chamberSet', 350)).toBe('offline')
+  expect(commands()).toHaveLength(0)
+  voiceReport('A', true)
+  let cancelled = false
+  const req = api.requestChamber('chamberSet', 350, () => cancelled)
+  cancelled = true
+  voiceReport('M', true)
+  expect(await req).toBe('refused')
+  voiceReport('A', true)
+  const timeout = api.requestChamber('chamberSet', 350)
+  await vi.advanceTimersByTimeAsync(1800)
+  expect(await timeout).toBe('refused')
+  voiceReport('M', true)
+  expect(commands()).toEqual(['oprate=M', 'oprate=M'])
+  expect(api.chamber.hold.on).toBe(false)
+})
+
 it('only a fresh stopped report confirms the stop', () => {
   const done = vi.fn()
   api.onChamberAfterPrint(done)

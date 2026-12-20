@@ -59,12 +59,17 @@ final class VoiceModelStore {
   }
 
   static final class Config {
-    final boolean enabled;
+    final boolean enabled, dictation;
     final String baseUrl, model;
     private final byte[] sealed;
 
     private Config(boolean enabled, String baseUrl, String model, byte[] sealed) {
+      this(enabled, baseUrl, model, sealed, false);
+    }
+
+    private Config(boolean enabled, String baseUrl, String model, byte[] sealed, boolean dictation) {
       this.enabled = enabled;
+      this.dictation = dictation;
       this.baseUrl = baseUrl;
       this.model = model;
       this.sealed = sealed;
@@ -89,7 +94,8 @@ final class VoiceModelStore {
     try {
       if (!file.exists()) return new Config(false, "", "", new byte[0]);
       try (DataInputStream in = new DataInputStream(new FileInputStream(file))) {
-        if (in.readInt() != VERSION) throw new IOException();
+        int version = in.readInt();
+        if (version != VERSION && version != 2) throw new IOException();
         int flag = in.readUnsignedByte();
         if (flag > 1) throw new IOException();
         String base = in.readUTF(), model = in.readUTF();
@@ -97,8 +103,9 @@ final class VoiceModelStore {
         if (size > IV_BYTES + MAX_KEY + 16 || (size != 0 && size <= IV_BYTES + 16)) throw new IOException();
         byte[] sealed = new byte[size];
         in.readFully(sealed);
+        boolean audio = version == 2 && in.readUnsignedByte() == 1;
         if (in.read() != -1) throw new IOException();
-        return new Config(flag == 1, base, model, sealed);
+        return new Config(flag == 1, base, model, sealed, audio);
       }
     } catch (IOException | RuntimeException e) {
       throw new VoiceModelClient.Failure("storage");
@@ -111,12 +118,13 @@ final class VoiceModelStore {
       temp = File.createTempFile("voice-model-", ".tmp", file.getParentFile());
       try (FileOutputStream stream = new FileOutputStream(temp);
            DataOutputStream out = new DataOutputStream(stream)) {
-        out.writeInt(VERSION);
+        out.writeInt(config.dictation ? 2 : VERSION);
         out.writeBoolean(config.enabled);
         out.writeUTF(config.baseUrl);
         out.writeUTF(config.model);
         out.writeShort(config.sealed.length);
         out.write(config.sealed);
+        if (config.dictation) out.writeByte(1);
         out.flush();
         stream.getFD().sync();
       }
@@ -127,6 +135,12 @@ final class VoiceModelStore {
     } finally {
       if (temp != null) temp.delete();
     }
+  }
+
+  void dictation(boolean on) throws VoiceModelClient.Failure {
+    Config old = read();
+    if (on && !VoiceModelClient.audioAvailable(old)) throw new VoiceModelClient.Failure("disabled");
+    write(new Config(old.enabled, old.baseUrl, old.model, old.sealed, on));
   }
 
   void save(boolean enabled, String base, String model, String newKey, boolean clear)
@@ -158,7 +172,9 @@ final class VoiceModelStore {
       if (!available()) throw new VoiceModelClient.Failure("key_unavailable");
       if (!keep) sealed = seal(endpoint, key);
     }
-    write(new Config(enabled, endpoint == null ? "" : endpoint.baseUrl, model, sealed));
+    // Changing keys, provider or model, and turning text assistance off revoke audio consent.
+    boolean audio = enabled && keep && old.dictation && old.model.equals(model);
+    write(new Config(enabled, endpoint == null ? "" : endpoint.baseUrl, model, sealed, audio));
   }
 
   private byte[] seal(VoiceModelEndpoint endpoint, String key) throws VoiceModelClient.Failure {

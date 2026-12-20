@@ -85,9 +85,13 @@ final class VoiceTranscriber implements AutoCloseable {
     if (!changed) return;
     String text = decoder.getResult(stream).getText().trim();
     wakeOnly = text.equalsIgnoreCase("computer") || text.equals("电脑");
+    // Keep the replayed wake out of captions, text planning and slot parsing.
+    if (text.startsWith("电脑")) text = text.substring(2).trim();
+    else if (text.regionMatches(true, 0, "computer ", 0, 9)) text = text.substring(9).trim();
     partial = wakeOnly ? "" : text;
   }
 
+  VoiceLanguage language() { return language; }
   String text() { return partial; }
   boolean wakeOnly() { return wakeOnly; }
   String unresolved() { return unresolved; }

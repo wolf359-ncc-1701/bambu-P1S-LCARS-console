@@ -92,6 +92,15 @@ triggers = {"COMPUTER": "@computer", "电脑": ":1.4 #0.31 @diannao"}
 for word in ("电钮", "电闹钟", "变老"):
     triggers[word] = ":1.65 #0.30 @ignore"
 wake_lines = [" ".join(p) + " " + triggers.get(word, "@ignore") for word, p in zip(wake, patterns)]
-wake_lines += ["d iàn l ào :1.65 #0.30 @ignore", "d iàn n ào :1.65 #0.34 @ignore"]
+# Contrast 电烙铁 / 电闹钟, 颠倒, 电动, 我的电脑 and "computerized". Do not
+# turn them into wake aliases when the user increases sensitivity.
+wake_lines += [
+    "d iàn l ào :2.6 #0.14 @ignore",
+    "d iàn n ào :2.25 #0.18 @ignore",
+    "d iān d ǎo :2.2 #0.18 @ignore",
+    "d iàn d òng :2.2 #0.18 @ignore",
+    "w ǒ d e d iàn :2.5 #0.20 @ignore",
+    "K AH0 M P Y UW1 T ER0 AY2 Z D :2.3 #0.20 @ignore",
+]
 (output / "wake.txt").write_bytes(("\n".join(wake_lines) + "\n").encode("utf8"))
 print(f"{len(catalog)} actions, {len(table)} pronunciations")

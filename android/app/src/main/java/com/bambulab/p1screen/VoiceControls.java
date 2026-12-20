@@ -27,12 +27,12 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
   private final VoiceActions actions;
   private final VoiceGateway gateway;
   private final VoiceSequence sequence = new VoiceSequence();
-  private boolean continuous, following;
+  private boolean continuous, following, awaitingAudio;
   private int repliesLeft;
   private String modelError = "";
   private int turn;
   private final Runnable abandonRequest = () -> {
-    if ("checking".equals(this.status)) cancelTurn();
+    if (awaitingAudio || "checking".equals(this.status)) cancelTurn();
   };
   private boolean enabled, cues, replies, readouts;
   private int wakeSensitivity;
@@ -47,7 +47,9 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     this.activity = activity;
     this.sink = sink;
     actions = new VoiceActions(activity);
-    gateway = new VoiceGateway(activity, sink);
+    gateway = new VoiceGateway(activity, sink, active -> {
+      if (service != null) service.setDictation(active);
+    });
     prefs = activity.getSharedPreferences(VoiceService.PREFS, Context.MODE_PRIVATE);
     enabled = prefs.getBoolean("enabled", false);
     cues = prefs.getBoolean("cues", true);
@@ -177,9 +179,15 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     gateway.test();
   }
 
+  void configureAudio(boolean on) {
+    if (closed || !connectedPage || !session.visible() || asking || busy()) { gateway.notice("busy"); return; }
+    if (service != null) service.listenFor("wake");
+    gateway.configureAudio(on);
+  }
+
   void scene(String scene) {
     boolean changed = gateway.setScene(scene);
-    if ("checking".equals(status) && (changed || gateway.blocked())) cancelTurn();
+    if ((awaitingAudio || "checking".equals(status)) && (changed || gateway.blocked())) cancelTurn();
   }
 
   void cancelTurn() {
@@ -188,6 +196,7 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     main.removeCallbacks(abandonRequest);
     sequence.clear();
     modelError = "";
+    awaitingAudio = false;
     gateway.cancel();
     following = false;
     session.revoke();
@@ -233,6 +242,7 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     if (closed || !bound || !session.visible() || !connectedPage || !enabled) return;
     if (!prefs.getBoolean("enabled", false)) { fail("off"); return; }
     service = ((VoiceService.Link) binder).get();
+    service.setDictation(gateway.dictatingEnabled());
     service.setWakeSensitivity(wakeSensitivity);
     try { service.listen(this); }
     catch (RuntimeException unavailable) { fail("error"); }
@@ -247,6 +257,7 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     sequence.clear();
     modelError = "";
     following = false;
+    awaitingAudio = false;
     gateway.cancel();
     main.removeCallbacksAndMessages(null);
     outgoing = null;
@@ -273,8 +284,38 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
     try {
       String caption = text.length() > 128 ? text.substring(text.length() - 128) : text;
       // This message never contains a command or a ticket and expires with the current turn.
-      sink.send(new JSONObject().put("caption", caption).put("level", level).toString());
+      sink.send(new JSONObject().put("caption", caption).put("level", level)
+          .put("turn", turn).put("dictating", awaitingAudio).toString());
     } catch (org.json.JSONException ignored) {}
+  }
+
+  @Override public void transcript(VoiceDictation local, VoiceLanguage language, String prior, byte[] wav) {
+    if (closed || !session.visible() || !enabled || !connectedPage || service == null || following ||
+        awaitingAudio || !"listening".equals(status) || session.pending()) {
+      java.util.Arrays.fill(wav, (byte) 0);
+      return;
+    }
+    if (gateway.blocked() || gateway.editing()) {
+      java.util.Arrays.fill(wav, (byte) 0);
+      reject("cancel");
+      return;
+    }
+    final int owner = turn;
+    final long expires = SystemClock.elapsedRealtime() + 7600;
+    awaitingAudio = true;
+    caption(local.text, 0);
+    main.postDelayed(abandonRequest, 7600);
+    gateway.transcribe(wav, text -> {
+      if (closed || !awaitingAudio || turn != owner || !session.visible() || service == null || !connectedPage ||
+          !enabled || following || session.pending() || !"listening".equals(status)) return;
+      main.removeCallbacks(abandonRequest);
+      awaitingAudio = false;
+      if (SystemClock.elapsedRealtime() >= expires) { cancelTurn(); return; }
+      VoiceDictation result = local.settle(text, language, prior);
+      caption(result.text, 0);
+      if (result.proposal != null) unresolved(result.proposal);
+      else event(result.action);
+    });
   }
 
   @Override public void unresolved(String text) {
@@ -315,7 +356,8 @@ final class VoiceControls implements ServiceConnection, VoiceService.Listener {
       case "ready": report("ready"); return;
       case "computer":
         if (session.pending()) return;
-        if ("checking".equals(status)) gateway.cancel();
+        if (awaitingAudio || "checking".equals(status)) gateway.cancel();
+        awaitingAudio = false;
         main.removeCallbacks(abandonRequest);
         sequence.clear();
         modelError = "";

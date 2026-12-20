@@ -66,8 +66,14 @@ final class VoicePlan {
       "(?:再|顺便)?(?:放大|缩小)(?:一点|一些|曲线|图表)?|(?:zoom|pan) (?:in|out|left|right)");
   private static final VoiceLanguage CHECK = new VoiceLanguage();
 
+  static boolean privateText(String raw) {
+    String normalized = VoiceLanguage.normalize(raw);
+    return PRIVATE.matcher(normalized).find() || PRIVATE.matcher(raw.toLowerCase(java.util.Locale.ROOT)).find()
+        || raw.matches("(?s).*[\\p{Cntrl}@/\\\\:_=＃＄：].*");
+  }
+
   static boolean shareable(String raw) {
-    if (raw == null || raw.length() > 120 || raw.matches("(?s).*[\\p{Cntrl}@/\\\\:_=＃＄：].*")) return false;
+    if (raw == null || raw.length() > 120 || VoiceParameters.blockFallback(raw) || VoiceParameters.evidence(raw) != null || raw.matches("(?s).*[\\p{Cntrl}@/\\\\:_=＃＄：].*")) return false;
     String text = VoiceLanguage.normalize(raw);
     if (text.length() < 4 || PRIVATE.matcher(text).find() || VETO.matcher(text).find()
         || UNSHARED.matcher(text).find() || !INTENT.matcher(text).find()) return false;
@@ -198,12 +204,14 @@ final class VoicePlan {
   }
 
   private static final String RANGE = "(?:最近|过去|近|这)?(一|1|六|6|二十四|24|七|7)?(个?小时|天|周)";
+  // 曲线 and 缺陷 can sound alike to the recognizer. Accept the latter
+  // only after an explicit chamber subject and a zoom verb in this rule.
   private static final Pattern CHART = Pattern.compile(
       "(?:先)?(?:请|麻烦你?)?(?:帮我|给我|我想|我想要)?(?:把|将|打开|看一下|看看|查看|对比一下|对比|比较一下|比较|显示|看下|看)?"
       + "(?:" + RANGE + "的?)?" + VoiceLanguage.CHAMBER + "(?:的?(?:历史曲线|历史|曲线|走势|记录|变化|趋势))?"
       + "(?:(?:和|跟|与|并叠加|再叠加|叠加|加上|并显示|一起显示)(?:上)?(热床|ptc|加热器)(?:的?温度)?(?:曲线)?)?"
       + "(?:(?:放在?|摆在?)一起|一起|叠起来|叠在一起)?(?:看一下|看看|对比一下|比较一下|比较|对比|显示|看)?"
-      + "(?:(?:然后再?|接着|再|顺便|并|能不能|能|可以)?(放大|缩小)(?:曲线|图表)?(?:一点儿?|一些|一下|点)?(?:吗)?)?(?:吧|呢|啊)?");
+      + "(?:(?:然后再?|接着|再|顺便|并|能不能|能|可以)?(放大|缩小)(?:曲线|图表|缺陷)?(?:一点儿?|一些|一下|点)?(?:吗)?)?(?:吧|呢|啊)?");
 
   private static String compareChart(String text) {
     Matcher m = CHART.matcher(text);

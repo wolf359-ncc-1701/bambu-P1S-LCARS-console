@@ -23,7 +23,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import java.util.Arrays;
 
-/** Bound only to the visible console and its own idle standby. No network, file or WebView audio. */
+/** Visible console and its own standby. No files or WebView audio. Cloud clips require native opt-in. */
 public final class VoiceService extends Service {
   static final String PREFS = "lcars_voice";
   private static final String CHANNEL = "lcars_microphone";
@@ -41,7 +41,8 @@ public final class VoiceService extends Service {
   private volatile int generation;
   private volatile String previous;
   private volatile long previousUntil;
-  private volatile boolean transcribing;
+  private volatile boolean transcribing, dictation;
+  void setDictation(boolean enabled) { dictation = enabled; }
   private volatile int wakeSensitivity = VoiceWake.DEFAULT;
   private static final class Window {
     final String mode;
@@ -52,6 +53,7 @@ public final class VoiceService extends Service {
   interface Listener {
     void event(String key);
     void unresolved(String text);
+    void transcript(VoiceDictation local, VoiceLanguage language, String previous, byte[] wav);
     void caption(String text, int level);
   }
 
@@ -154,6 +156,7 @@ public final class VoiceService extends Service {
     float[] samples = new float[raw.length];
     AudioRecord mic = null;
     AudioEffect echo = null, noise = null;
+    VoiceClip clip = new VoiceClip();
     final Window[] active = {window}; // capture thread only
     try (VoiceDetector detector = new VoiceDetector(getAssets(), (text, level) -> {
       Window owner = active[0];
@@ -184,6 +187,7 @@ public final class VoiceService extends Service {
         if (generation != token || SystemClock.elapsedRealtime() < ignoreUntil) continue;
         Window owner = window;
         if (owner != active[0]) {
+          clip.clear();
           active[0] = owner;
           if ("wake".equals(owner.mode) || !detector.hasSpeech()) detector.reset();
           else {
@@ -195,13 +199,28 @@ public final class VoiceService extends Service {
         }
         for (int i = 0; i < raw.length; i++) samples[i] = raw[i] / 32768f;
         detector.setWakeSensitivity(wakeSensitivity);
-        String key = detector.accept(samples, SystemClock.elapsedRealtime() < previousUntil ? previous : null);
+        String prior = SystemClock.elapsedRealtime() < previousUntil ? previous : null;
+        // The current frame is appended only if an earlier frame contained an explicit wake.
+        // Neither the local look-back nor any implicit follow-up can enter a network clip.
+        if (!dictation) clip.clear();
+        else clip.append(raw);
+        String key = detector.accept(samples, prior);
         if (key != null) {
-          if (!key.equals("computer")) suppressFor(400);
+          boolean wake = "computer".equals(key);
+          if (!wake) suppressFor(400);
           String request = detector.takeProposal();
+          VoiceDictation local = new VoiceDictation(key, detector.finalText(), request);
+          byte[] audio = !wake && dictation && local.eligible() ? clip.finish(detector.finalQuiet()) : null;
+          clip.clear();
+          if (wake && dictation && detector.hasSpeech()) clip.start();
+          VoiceLanguage language = detector.language();
           main.post(() -> {
-            if (generation != token || window != owner || listener == null) return;
-            if (request != null) listener.unresolved(request);
+            if (generation != token || window != owner || listener == null) {
+              if (audio != null) Arrays.fill(audio, (byte) 0);
+              return;
+            }
+            if (audio != null) listener.transcript(local, language, prior, audio);
+            else if (request != null) listener.unresolved(request);
             else listener.event(key);
           });
         }
@@ -217,6 +236,7 @@ public final class VoiceService extends Service {
         try { mic.stop(); } catch (IllegalStateException ignored) {}
         mic.release();
       }
+      clip.clear();
       Arrays.fill(raw, (short) 0);
       Arrays.fill(samples, 0);
     }

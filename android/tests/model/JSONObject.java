@@ -5,6 +5,7 @@ public class JSONObject {
   public JSONObject(){data=new JsonObject();}
   public JSONObject(String text){data=JsonParser.parseString(text).getAsJsonObject();}
   JSONObject(JsonObject o){data=o;}
+  public JSONObject put(String name,int v){data.addProperty(name,v);return this;}
   public JSONObject put(String name, boolean v){data.addProperty(name,v);return this;}
   public JSONObject put(String name,Object v){
     if(v instanceof JSONArray) data.add(name,((JSONArray)v).data);

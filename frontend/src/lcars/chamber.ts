@@ -9,7 +9,7 @@
    - online state: publish {} to findisonline<MAC>, answer on returnisonline<MAC>.
    Timers and the temperature schedule are kept and executed by this screen (the cloud
    timer API needs the account login), so they only fire while the console runs. */
-import { reactive, shallowRef } from 'vue'
+import { reactive, shallowRef, watch } from 'vue'
 import type { MqttClient } from 'mqtt'
 import type { DevicePrint } from '@bambulab-p1screen/printer-api'
 import { client as printer } from '../printer'
@@ -245,6 +245,9 @@ const recordSample = (now = Date.now()) => {
 }
 
 const onMessage = (topic: string, buf: Uint8Array) => {
+  // A corrupt subsequent reading invalidates permission to start by voice,
+  // even while the UI is still showing the last good measurement.
+  if (topic === `PROWT${mac()}`) voiceReport = false
   let msg: any
   try { msg = JSON.parse(new TextDecoder().decode(buf)) } catch { return }
   if (topic === `returnisonline${mac()}`) {
@@ -257,6 +260,10 @@ const onMessage = (topic: string, buf: Uint8Array) => {
   // a truncated report must not poison the readings
   if (!Array.isArray(p) || p.length < 19 || ![0, 1, '0', '1'].includes(p[0]) ||
       ![p[3], p[6], p[7]].every(v => (typeof v === 'number' || (typeof v === 'string' && v.trim())) && Number.isFinite(Number(v)))) return
+  // Missing fields can still be displayed by old firmware. Require a complete
+  // live report before a voice request can enable an unattended heater.
+  voiceReport = (p[1] === 'A' || p[1] === 'M') && (p[4] === 'C' || p[4] === 'F') &&
+    [0, 1, '0', '1'].includes(p[18]) && [undefined, false, 0, '0'].includes(msg.ERR)
   chamber.hasData = true
   chamber.online = true
   chamber.seen = Date.now()
@@ -273,6 +280,7 @@ const onMessage = (topic: string, buf: Uint8Array) => {
       chamber.seen - intent.due < STOP_WINDOW && [1, '1'].includes(p[18]) && !chamber.relay) {
     finishStop(true)
   }
+  reportSequence.value++
   if (chamber.hold.on && !printer.isDemo) runHold()
   if (!printer.isDemo && chamber.unit === 'C') recordSample(chamber.seen)
 }
@@ -435,6 +443,9 @@ export const setChamberAlwaysOnFan = (on: boolean) => {
 }
 
 const runHold = () => {
+  // A manual-mode acknowledgement can arrive before the new setpoint is
+  // committed. Never pulse the relay using the previous setpoint in that gap.
+  if (voiceChangingMode) return
   if (chamber.printer.linked && Date.now() - lastReportAt >= 30000) chamber.printer.linked = false
   if (!chamber.hold.on) {
     chamber.hold.duty = 0
@@ -511,6 +522,85 @@ const heat = (on: boolean) => {
     setChamberWork(false)
   }
   void flushChamberLogs(false)
+}
+
+// A single explicit voice turn can request the existing controller, never a relay
+// value. No resume command is sent until manual mode has been reported. Do not
+// persist a new hold while the controller is still stopped or changing modes.
+let voiceReport = false
+const reportSequence = shallowRef(0)
+let lastVoice: { id: string, at: number } | undefined
+let voiceBusy = false
+let voiceChangingMode = false
+type ChamberRequest = 'chamberSet' | 'chamberOff' | 'chamberAfter' | 'chamberStopIn'
+type ChamberResult = 'ok' | 'offline' | 'refused' | 'job' | 'earlier' | 'stop'
+
+export const requestChamber = async (id: ChamberRequest, value?: number,
+  revoked: () => boolean = () => false): Promise<ChamberResult> => {
+  const source = client
+  const device = heaterId()
+  const since = Date.now()
+  const valid = () => source === client && device === heaterId() && source?.connected &&
+    chamber.link === 'connected' && chamberLive() && chamber.seen <= Date.now()
+  const unsafe = () => revoked() || printer.isDemo || Date.now() - since >= 1750 || since > Date.now()
+  if (unsafe() || voiceBusy || !['chamberSet', 'chamberOff', 'chamberAfter', 'chamberStopIn'].includes(id)) return 'refused'
+  if (!valid()) return 'offline'
+  if (id === 'chamberSet' || id === 'chamberStopIn') {
+    const heat = id === 'chamberSet'
+    if (value == null || !Number.isInteger(value) || value < (heat ? 200 : 1) || value > (heat ? 550 : 720)) return 'refused'
+  } else if (value !== undefined) return 'refused'
+  const key = [device, id, value].join('|')
+  if (lastVoice?.id === key && since - lastVoice.at < 3000) return 'refused'
+  const done = (result: ChamberResult = 'ok') => {
+    lastVoice = { id: key, at: Date.now() }
+    return result
+  }
+  voiceBusy = true
+  try {
+    if (id === 'chamberOff') {
+      heat(false)
+      return done('stop')
+    }
+    if (intent?.due || intent?.ended || chamber.stopStatus !== 'idle') return 'refused'
+    if (id === 'chamberAfter') {
+      if (!intent) setChamberAfterPrint(true)
+      return chamber.afterPrint ? done() : 'job'
+    }
+    if (id === 'chamberStopIn') {
+      if (chamber.timer && (chamber.timer.kind !== 'stop' || chamber.timer.at <= since + value! * 60000)) {
+        return chamber.timer.kind === 'stop' ? 'earlier' : 'refused'
+      }
+      setChamberTimer('stop', value!)
+      return done()
+    }
+    const allowed = () => !unsafe() && valid() && voiceReport && chamber.unit === 'C' && chamber.hold.ptcGuard &&
+      !intent?.ended && !intent?.due && chamber.stopStatus === 'idle' &&
+      !(chamber.timer?.kind === 'stop' && chamber.timer.at <= Date.now() + 2000) &&
+      chamber.temp >= 0 && chamber.temp < 70 && !(chamber.stopped && (chamber.relay || chamber.hold.on))
+    if (!allowed()) return 'refused'
+    const confirm = (send: () => void, matches: () => boolean) => new Promise<boolean>((resolve) => {
+      const finish = (ok: boolean) => { clearTimeout(timeout); unsubscribe(); resolve(ok) }
+      const timeout = setTimeout(() => finish(false), Math.max(0, 1700 - (Date.now() - since)))
+      const unsubscribe = watch(reportSequence, () => {
+        if (!allowed()) finish(false)
+        else if (matches()) finish(true)
+      })
+      try { send(); find() } catch { finish(false) }
+    })
+    if (chamber.auto) {
+      voiceChangingMode = true
+      try {
+        if (!await confirm(() => cmd('oprate', 'M'), () => !chamber.auto)) return 'refused'
+      } finally { voiceChangingMode = false }
+    }
+    if (!allowed() || chamber.auto) return 'refused'
+    if (chamber.stopped && !await confirm(() => setChamberWork(true), () => !chamber.stopped)) return 'refused'
+    if (!allowed() || chamber.auto || chamber.stopped) return 'refused'
+    if (chamber.hold.on) setChamberHoldTarget(value! / 10)
+    else setChamberHold(true, value! / 10)
+    return chamber.hold.on && chamber.hold.target === value! / 10 ? done() : 'refused'
+  } catch { return 'offline' }
+  finally { voiceBusy = false }
 }
 
 /* ---- local timer and schedule ---- */

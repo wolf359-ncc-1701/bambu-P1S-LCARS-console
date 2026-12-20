@@ -13,8 +13,10 @@ final class VoiceDetector implements AutoCloseable {
   private static final float[] SILENCE = new float[VoiceTurn.FRAME];
   interface Captions { void update(String text, int level); }
   private final VoiceTurn turn = new VoiceTurn();
+  private final VoiceTurn.Onset onset = new VoiceTurn.Onset();
   private final KeywordSpotter wake;
   private final VoiceWake words;
+  private final VoiceFastWake fast;
   private int sensitivity = VoiceWake.DEFAULT;
   private String wakeKeywords;
   private VoiceWake.Filter wakeFilter = new VoiceWake.Filter(sensitivity);
@@ -27,7 +29,12 @@ final class VoiceDetector implements AutoCloseable {
   private OnlineStream alternate;
   private boolean listening;
   private boolean continuation;
-  private String proposal;
+  private String proposal, finalText;
+  private int finalQuiet;
+
+  VoiceLanguage language() { return speech == null ? null : speech.language(); }
+  String finalText() { return finalText; }
+  int finalQuiet() { return finalQuiet; }
   private int frames;
   private int tailSamples;
 
@@ -42,6 +49,13 @@ final class VoiceDetector implements AutoCloseable {
     } catch (java.io.IOException invalid) {
       throw new IllegalStateException("Cannot load wake words", invalid);
     }
+    VoiceFastWake extra;
+    try {
+      extra = new VoiceFastWake(assets.open("voice/fast-wake.bin"));
+    } catch (java.io.IOException unavailable) {
+      extra = null; // Older installations can still use the bilingual spotter.
+    }
+    fast = extra;
     wakeKeywords = words.keywords(sensitivity);
     wake = build(assets, true);
     try {
@@ -121,11 +135,14 @@ final class VoiceDetector implements AutoCloseable {
     if (alternate != null) alternate.release();
     alternate = null;
     wakeFilter.reset();
+    if (fast != null) fast.reset();
     stream = wake.createStream(wakeKeywords);
     listening = false;
     continuation = false;
-    proposal = null;
+    proposal = finalText = null;
+    finalQuiet = 0;
     frames = 0;
+    onset.clear();
     turn.clear();
   }
 
@@ -137,31 +154,15 @@ final class VoiceDetector implements AutoCloseable {
     proposal = null;
     if (!listening) {
       turn.remember(samples);
+      String quick = fast == null ? null : fast.accept(samples, sensitivity);
       stream.acceptWaveform(wakeFilter.apply(samples), VoiceTurn.RATE);
       while (wake.isReady(stream)) {
         wake.decode(stream);
         String keyword = wake.getResult(stream).getKeyword().trim();
-        tailSamples = VoiceTurn.wakeSamples(keyword);
-        if (tailSamples > 0) {
-          stream.release();
-          stream = commands.createStream("");
-          // Only pay for the second alignment during the short command window.
-          // Both streams share the same model and neither sees audio from an earlier turn.
-          alternate = commands.createStream("");
-          float[] prefix = turn.begin();
-          int start = prefix.length - tailSamples;
-          stream.acceptWaveform(java.util.Arrays.copyOfRange(prefix, start + VoiceTurn.SHIFT, prefix.length), VoiceTurn.RATE);
-          alternate.acceptWaveform(start == 0 ? prefix : java.util.Arrays.copyOfRange(prefix, start, prefix.length), VoiceTurn.RATE);
-          if (speech != null) {
-            // Do not prepend the whole last syllable of the wake to a joined request.
-            int overlap = Math.min(tailSamples, "diannao".equals(keyword) ? 12 * VoiceTurn.FRAME : 19 * VoiceTurn.FRAME);
-            speech.start(java.util.Arrays.copyOfRange(prefix, prefix.length - overlap, prefix.length));
-          }
-          listening = true;
-          return "computer";
-        }
+        if (VoiceTurn.wakeSamples(keyword) > 0) return beginCommand(keyword, false);
         if (!keyword.isEmpty()) wake.reset(stream);
       }
+      if (quick != null) return beginCommand(quick, true);
       // Bound an all-day stream, retaining an overlap at the rollover.
       if (++frames >= 15000) {
         float[] prefix = turn.begin();
@@ -180,6 +181,29 @@ final class VoiceDetector implements AutoCloseable {
     return decision;
   }
 
+  private String beginCommand(String keyword, boolean early) {
+    stream.release();
+    stream = commands.createStream("");
+    // Two alignments share the same model. Only local decoders receive history.
+    alternate = commands.createStream("");
+    float[] prefix = turn.begin();
+    boolean chinese = "diannao".equals(keyword);
+    tailSamples = early ? (chinese ? 6 : 10) * VoiceTurn.FRAME : VoiceTurn.wakeSamples(keyword);
+    int start = prefix.length - tailSamples;
+    stream.acceptWaveform(java.util.Arrays.copyOfRange(prefix, start + VoiceTurn.SHIFT, prefix.length), VoiceTurn.RATE);
+    alternate.acceptWaveform(start == 0 ? prefix : java.util.Arrays.copyOfRange(prefix, start, prefix.length), VoiceTurn.RATE);
+    if (speech != null) {
+      // A fast hit may precede the final syllable. Replaying a whole wake
+      // window gives the local ASR the initial consonant of a joined command.
+      // The veto streams above keep their original, shorter alignments.
+      int overlap = (chinese ? 12 : 19) * VoiceTurn.FRAME;
+      if (early) onset.start(prefix, chinese);
+      speech.start(early ? null : java.util.Arrays.copyOfRange(prefix, prefix.length - overlap, prefix.length));
+    }
+    listening = true;
+    return "computer";
+  }
+
   private void caption(boolean done) {
     int level = done ? 0 : turn.level();
     String text = speech.text();
@@ -190,11 +214,13 @@ final class VoiceDetector implements AutoCloseable {
   }
 
   private String transcribe(float[] samples, String previous) {
-    speech.accept(samples);
+    float[] localSamples = onset.accept(samples, turn.quietMs());
+    if (localSamples != null) speech.accept(localSamples);
     caption(false);
     if (!turn.endOfSpeech(!speech.text().isEmpty() || continuation && speech.wakeOnly(), false,
         speech.text())) return null;
     // Never dispatch the beginning of a sentence cut short by the time limit.
+    int quiet = turn.quietMs();
     String result = turn.late() ? "timeout" : finish(previous);
     caption(true);
     if (continuation && speech.wakeOnly() && !turn.late()) {
@@ -204,7 +230,10 @@ final class VoiceDetector implements AutoCloseable {
       return "computer";
     }
     String text = !continuation && "unknown".equals(result) ? speech.unresolved() : null;
+    String local = continuation ? null : speech.text();
     reset();
+    finalQuiet = quiet;
+    finalText = local;
     proposal = text;
     return result;
   }

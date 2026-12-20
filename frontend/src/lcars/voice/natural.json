@@ -1,4 +1,9 @@
 {
+  "chamberSet": ["仓温三十五度", "Set the chamber to 35 degrees", "把仓温调到三十五点五度", "恒温四十五度", "Set chamber temperature to thirty five degrees"],
+  "chamberTarget": ["仓温目标是多少", "What is the chamber target", "恒温设了几度"],
+  "chamberOff": ["关闭恒温", "Turn off the chamber heater", "关闭仓温", "停止仓温加热"],
+  "chamberAfter": ["打印结束关闭仓温", "Stop chamber heating after printing", "打完了关闭恒温"],
+  "chamberStopIn": ["三十分钟后关闭恒温", "Stop chamber heating in thirty minutes", "一小时后关闭仓温"],
   "briefing": ["汇报态势", "Give me a briefing", "状态简报", "舰桥简报", "整体情况", "情况怎么样", "工作室概况", "全局状态", "汇报情况", "系统概览", "打印概览", "总体状态", "show overview", "give me an overview", "what is the status", "brief me"],
   "diagnose": ["怎么了", "What's wrong", "什么情况", "有问题吗", "出什么事了", "怎么回事", "有异常吗", "哪里出问题了", "刚才怎么了", "what happened", "is everything okay", "any problems"],
   "thermalReport": ["温度总览", "Thermal report", "温度怎么样", "各处温度", "所有温度", "温度情况", "温度简报", "现在多少度", "温度多少", "how hot is it", "temperature report", "all temperatures"],
