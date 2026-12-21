@@ -193,7 +193,7 @@ final class RemoteChamberTransport: ChamberExchange {
     }
 
     private func send(_ data: Data) async throws {
-        try await withCheckedThrowingContinuation { callback in
+        try await withCheckedThrowingContinuation { (callback: CheckedContinuation<Void, Error>) in
             task.send(.data(data)) { error in
                 if let error { callback.resume(throwing: error) }
                 else { callback.resume() }
