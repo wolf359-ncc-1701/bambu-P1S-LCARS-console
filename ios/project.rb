@@ -15,6 +15,7 @@ embed.dst_subfolder_spec = '13'
 embed.add_file_reference(widget.product_reference, true).settings = {'ATTRIBUTES' => ['RemoveHeadersOnCopy']}
 
 shared = project.main_group.new_file('Shared/Activity.swift')
+readout = project.main_group.new_file('Shared/Readout.swift')
 [app, widget].each do |t|
   main = t == app
   folder = main ? 'App' : 'Widgets'
@@ -53,8 +54,11 @@ shared = project.main_group.new_file('Shared/Activity.swift')
     t.resources_build_phase.add_file_reference(project.main_group.new_file('Assets.xcassets'), true)
     if ENV['LCARS_SIMULATOR_TEST'] == '1'
       t.resources_build_phase.add_file_reference(project.main_group.new_file('Tests/Smoke.js'), true)
+      t.source_build_phase.add_file_reference(project.main_group.new_file('Tests/ActivityProbe.swift'), true)
+      t.source_build_phase.add_file_reference(readout, true)
     end
   else
+    t.source_build_phase.add_file_reference(readout, true)
     info['NSExtension'] = { 'NSExtensionPointIdentifier' => 'com.apple.widgetkit-extension' }
   end
   Xcodeproj::Plist.write_to_path(info, "#{folder}/Info.plist")
@@ -73,6 +77,9 @@ shared = project.main_group.new_file('Shared/Activity.swift')
       'CODE_SIGN_STYLE' => 'Automatic', 'ENABLE_USER_SCRIPT_SANDBOXING' => 'YES'
     })
     cfg.build_settings['APPLICATION_EXTENSION_API_ONLY'] = 'YES' unless main
+    if main && ENV['LCARS_SIMULATOR_TEST'] == '1'
+      cfg.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) LCARS_SIMULATOR_TEST'
+    end
     cfg.build_settings['ASSETCATALOG_COMPILER_APPICON_NAME'] = 'AppIcon' if main
   end
 end

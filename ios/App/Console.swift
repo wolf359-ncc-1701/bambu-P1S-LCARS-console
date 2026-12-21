@@ -112,6 +112,11 @@ private func isLocal(_ url: URL?) -> Bool {
         case "end": await reporter.clear()
         case "availability": return ["supported": reporter.supported, "enabled": reporter.enabled]
         #if targetEnvironment(simulator)
+        #if LCARS_SIMULATOR_TEST
+        case "testActivity":
+            guard ProcessInfo.processInfo.arguments.contains("-lcars-smoke") else { throw VaultError.invalid }
+            return try await ActivityProbe.run()
+        #endif
         case "testNavigate":
             guard ProcessInfo.processInfo.arguments.contains("-lcars-smoke"),
                   let target = m["target"] as? String, let link = URL(string: target),

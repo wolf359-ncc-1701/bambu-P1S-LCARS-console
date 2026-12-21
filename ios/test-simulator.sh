@@ -25,7 +25,7 @@ path=$(xcrun simctl get_app_container "$udid" "$id" data)
 report="$path/Documents/smoke.txt"
 for i in {1..55}; do if [[ -s "$report" ]]; then break; fi; sleep 1; done
 mkdir -p ../dist/simulator
-for name in home chamber connection login; do
+for name in home chamber connection login activity-running activity-pause activity-offline; do
   if [[ -s "$path/Documents/$name.png" ]]; then cp "$path/Documents/$name.png" ../dist/simulator/; fi
 done
 if [[ ! -s "$report" ]]; then
@@ -36,4 +36,4 @@ fi
 cp "$report" ../dist/simulator/
 cat "$report"; echo
 grep -q '^PASS' "$report"
-for image in home chamber connection login; do test -s "../dist/simulator/$image.png"; done
+for image in home chamber connection login activity-running activity-pause activity-offline; do test -s "../dist/simulator/$image.png"; done

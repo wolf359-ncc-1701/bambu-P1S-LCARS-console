@@ -61,7 +61,9 @@
     const width = window.innerWidth, height = window.innerHeight
     if (width <= height) throw Error('orientation ' + width + 'x' + height)
     await snapshot('chamber')
-    report('PASS WKWebView ' + width + 'x' + height + ' fonts=' + document.fonts.size + ' home, keychain, transport restrictions, settings, chamber, camera setup, cloud login, navigation intent')
+    const activity = await app.call({ op: 'testActivity' })
+    if (activity.includes('missing')) throw Error(activity)
+    report('PASS WKWebView ' + width + 'x' + height + ' fonts=' + document.fonts.size + ' home, keychain, transport restrictions, settings, chamber, camera setup, cloud login, navigation intent · ' + activity)
   }
   window.addEventListener('DOMContentLoaded', () => { start().catch(e => report(String(e))) })
 })()
