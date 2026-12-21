@@ -228,6 +228,8 @@ const armStall = () => {
 
 const fail = (why: string) => {
   close()
+  // On a failed remote session a cached picture must never stand in for a live camera.
+  if (ios) clearFrame()
   cam.error = why
   if (!users || document.hidden || !cam.enabled) {
     cam.status = 'off'

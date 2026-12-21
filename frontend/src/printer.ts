@@ -58,6 +58,7 @@ const cloudOptions = (device: DeviceRecord) => {
   const region = device.from === 'global' ? 'global' : 'china'
   return {
     mqttUrl: createMqttUrl(CLOUD_MQTT_BROKERS[region]),
+    nativeTimer: !!window.lcarsIOS,
     username: user?.username ?? '',
     password: user?.accessToken ?? '',
     serial: device.serial,

@@ -55,6 +55,7 @@ import { acquireCamera, cam, releaseCamera, setCamMode } from '../camera'
 import { client } from '../../printer'
 import { refreshPrinter } from '../../stores/printer'
 import { usePlant } from '../systems'
+import { ios } from '../ios'
 import { run } from '../ui'
 
 /* top: the picture sits right under the header, its strip of frame data right under it, and
@@ -64,7 +65,7 @@ import { run } from '../ui'
    that comes in can open it again */
 const props = withDefaults(defineProps<{ w: number, h: number, paused?: boolean, top?: boolean, folded?: boolean }>(), { paused: false, top: false, folded: false })
 const emit = defineEmits<{ (e: 'press'): void }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const { device, connected: linked } = usePlant()
 const lightOn = computed(() => device.value?.lights_report?.find(l => l.node === LightType.Chamber)?.mode === 'on')
@@ -148,6 +149,13 @@ const reason = computed(() => {
   if (!cam.enabled) return t('x.cam_disabled')
   if (cam.status === 'cloud') return t('x.cam_cloud')
   if (cam.status === 'nodevice') return t('x.cam_nodev')
+  if (ios && cam.status === 'retry') {
+    const zh = locale.value.startsWith('zh')
+    if (/^HTTP 40[13]$/.test(cam.error)) return zh ? '设置 → 连接 · 检查查看密钥' : 'CHECK VIEW KEY IN COMMS'
+    if (cam.error === 'HTTP 503') return zh ? 'G7 中继未上线' : 'G7 RELAY OFFLINE'
+    if (cam.error === 'stall') return zh ? 'G7 未收到画面 · 检查相机占用' : 'NO FRAMES · CHECK CAMERA'
+    return zh ? '正在重连 HTTPS 中继' : 'RETRYING HTTPS RELAY'
+  }
   if (cam.status === 'retry') return t('x.cam_retrying')
   return t('x.cam_wait')
 })

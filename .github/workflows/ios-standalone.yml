@@ -36,6 +36,10 @@ jobs:
       - run: npm run build:web
       - name: Build arm64 device apps with the iOS SDK
         run: bash ios/package.sh
+      - name: Verify IPA pair and embedded extension
+        run: |
+          (cd dist/ios && zip -q -0 "$RUNNER_TEMP/pair.zip" *.ipa SHA256SUMS.txt)
+          python3 ios/Tests/verify.py "$RUNNER_TEMP/pair.zip" "$RUNNER_TEMP/checked"
       - uses: actions/upload-artifact@v6
         with:
           name: LCARS-iphone-unsigned

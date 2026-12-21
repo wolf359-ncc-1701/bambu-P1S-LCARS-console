@@ -25,14 +25,15 @@ path=$(xcrun simctl get_app_container "$udid" "$id" data)
 report="$path/Documents/smoke.txt"
 for i in {1..55}; do if [[ -s "$report" ]]; then break; fi; sleep 1; done
 mkdir -p ../dist/simulator
-xcrun simctl io "$udid" screenshot ../dist/simulator/chamber.png
+for name in home chamber connection login; do
+  if [[ -s "$path/Documents/$name.png" ]]; then cp "$path/Documents/$name.png" ../dist/simulator/; fi
+done
 if [[ ! -s "$report" ]]; then
+  xcrun simctl io "$udid" screenshot ../dist/simulator/unresponsive.png
   xcrun simctl spawn "$udid" log show --last 75s --predicate 'process == "LCARS"' --style compact | tail -40 || true
   echo 'No WKWebView test result'; exit 1
 fi
 cp "$report" ../dist/simulator/
 cat "$report"; echo
 grep -q '^PASS' "$report"
-xcrun simctl openurl "$udid" 'p1slcars://connection'
-sleep 3
-xcrun simctl io "$udid" screenshot ../dist/simulator/connection.png
+for image in home chamber connection login; do test -s "../dist/simulator/$image.png"; done

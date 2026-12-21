@@ -112,6 +112,22 @@ private func isLocal(_ url: URL?) -> Bool {
         case "end": await reporter.clear()
         case "availability": return ["supported": reporter.supported, "enabled": reporter.enabled]
         #if targetEnvironment(simulator)
+        case "testNavigate":
+            guard ProcessInfo.processInfo.arguments.contains("-lcars-smoke"),
+                  let target = m["target"] as? String, let link = URL(string: target),
+                  let page = ConsolePage(link: link) else { throw VaultError.invalid }
+            if #available(iOS 18.0, *) { _ = try await OpenConsole(page).perform() }
+            else { Navigation.open(page) }
+        case "testScreen":
+            guard ProcessInfo.processInfo.arguments.contains("-lcars-smoke"), let page = brokers.page,
+                  let name = m["name"] as? String, ["connection","chamber","login","home"].contains(name) else {
+                throw VaultError.invalid
+            }
+            let image = try await page.takeSnapshot(configuration: nil)
+            guard let png = image.pngData() else { throw VaultError.invalid }
+            let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent(name + ".png")
+            try png.write(to: file, options: .atomic)
         case "testResult":
             if ProcessInfo.processInfo.arguments.contains("-lcars-smoke"), let result = m["result"] as? String {
                 let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

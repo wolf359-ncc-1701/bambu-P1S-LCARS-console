@@ -22,6 +22,8 @@ export type PrinterClientConnectOptions = {
   serial: string
   /** Keep the last known printer state while the link is rebuilt (a switch between brokers). */
   keepState?: boolean
+  /** WKWebView disallows dynamically-generated worker scripts in the signed app. */
+  nativeTimer?: boolean
 }
 
 /** The far end of a simulated printer (demo mode): takes the request JSON the client would
@@ -109,6 +111,7 @@ export class PrinterClient {
         username,
         password,
         protocolVersion: 4,
+        timerVariant: options.nativeTimer ? 'native' : 'auto',
         // reconnects are scheduled here, with a growing delay: a printer that has stopped
         // answering (another client holds its few MQTT slots) recovers sooner when not hammered
         reconnectPeriod: 0,
@@ -250,6 +253,7 @@ export class PrinterClient {
           username: options.username,
           password: options.password,
           protocolVersion: 4,
+          timerVariant: options.nativeTimer ? 'native' : 'auto',
           reconnectPeriod: 0,
           connectTimeout: timeoutMs,
         })

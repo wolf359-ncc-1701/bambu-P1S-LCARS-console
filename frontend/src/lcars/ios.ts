@@ -17,14 +17,28 @@ export const iosRoutes = new Map([
   ['camera', '/home?v=camera'], ['connection', '/setting?v=comms'],
 ])
 
+const originOK = /^https:\/\/([a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}$/
+export const validViewer = (origin: string, token: string) =>
+  origin.length < 256 && originOK.test(origin) && /^[a-f0-9]{64}$/.test(token)
+
+// A configuration file never activates a connection. The operator reviews the destination first.
+export const viewerFields = (text: string) => {
+  if (text.length > 2048) throw Error('size')
+  const value: unknown = JSON.parse(text)
+  if (!value || typeof value !== 'object' || Object.keys(value).sort().join(',') !== 'VIEW_TOKEN,origin') throw Error('viewer')
+  const { origin, VIEW_TOKEN: token } = value as Record<string, unknown>
+  if (typeof origin !== 'string' || typeof token !== 'string' || !validViewer(origin, token)) throw Error('format')
+  return { origin, token }
+}
+
 const n = (v: number) => Number.isFinite(v) ? Math.round(v) : 0
 export const printReport = (p: DevicePrint | undefined, serial: string, online: boolean, last: number, now = Date.now()) => {
-  if (!online || !last || now - last > 45000) return { op: 'status', phase: 'OFFLINE' }
+  if (!online || !Number.isFinite(last) || last <= 0 || now < last || now - last > 45000) return { op: 'status', phase: 'OFFLINE' }
   if (!serial || !p) return null
   const phase = p.gcode_state === 'SLICING' ? 'PREPARE' : String(p.gcode_state)
   if (!['PAUSE','PREPARE','RUNNING','FINISH','FAILED','IDLE'].includes(phase)) return null
   if (['RUNNING','PAUSE'].includes(phase) && (!Number.isFinite(p.mc_percent) || p.mc_percent < 0 || p.mc_percent > 100)) return null
-  return { op: 'status', phase, job: [serial, p.task_id, p.subtask_id].join('|'), percent: n(p.mc_percent),
+  return { op: 'status', phase, job: [serial, p.task_id, p.subtask_id].join('|'), percent: Math.min(100, Math.max(0, n(p.mc_percent))),
     layer: n(p.layer_num), layers: n(p.total_layer_num), minutes: n(p.mc_remaining_time) }
 }
 let lastSent = ''

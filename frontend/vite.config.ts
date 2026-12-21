@@ -73,6 +73,13 @@ export default defineConfig({
   plugins: [
     process.env.LCARS_IOS === '1' && {
       name: 'lcars-iphone-entry',
+      enforce: 'pre',
+      // Vant already embeds WOFF2. Do not try its remote CDN fallback inside a signed app.
+      transform(src: string, id: string) {
+        if (id.includes('/vant/') && id.endsWith('.css') && src.includes('at.alicdn.com')) {
+          return src.replace(/,url\(\/\/at\.alicdn\.com\/[^)]+\)\s*format\("woff"\)/g, '')
+        }
+      },
       transformIndexHtml: {
         order: 'pre',
         handler: (html: string) => html.replace('/src/main.ts', '/src/iosEntry.ts')

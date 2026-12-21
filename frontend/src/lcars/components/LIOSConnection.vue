@@ -16,13 +16,15 @@
     <div class="camera-h"><span class="lbl">{{ z ? 'G7 摄像头' : 'G7 CAMERA' }}</span>
       <span class="state ell" role="status" :class="failed ? 'c-o4' : 'c-c4'">{{ note }}</span>
     </div>
-    <label><span>HTTPS</span><input v-model.trim="origin" maxlength="255" inputmode="url" autocomplete="off"
+    <label><span>HTTPS</span><input v-model.trim="origin" :disabled="busy" @input="message = ''" maxlength="255" inputmode="url" autocomplete="off"
       autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="https://…workers.dev" /></label>
-    <label><span>{{ z ? '查看密钥' : 'VIEW KEY' }}</span><input v-model.trim="token" maxlength="64" type="password"
+    <label><span>{{ z ? '查看密钥' : 'VIEW KEY' }}</span><input v-model.trim="token" :disabled="busy" @input="message = ''" maxlength="64" type="password"
       autocorrect="off" autocapitalize="none" spellcheck="false" autocomplete="off"
       :placeholder="z ? '查看端 VIEW_TOKEN · 64 位' : 'VIEW_TOKEN · 64 HEX'" /></label>
+    <input ref="picker" type="file" hidden accept=".json,application/json" @change="importViewer" />
     <div class="commands">
       <LBtn :label="z ? '清除' : 'FORGET'" tone="g3" shape="pl" :disabled="!handset.serial || busy" @press="forget" />
+      <LBtn :label="z ? '导入' : 'IMPORT'" tone="g4" :disabled="busy" @press="picker?.click()" />
       <LBtn :label="z ? '查看画面' : 'CAMERA'" tone="c3" :disabled="!linked || busy" @press="watchCamera" />
       <LBtn :label="z ? '测试并保存' : 'TEST + SAVE'" shape="pr" tone="o3" dot
             :disabled="!serial || !origin || !token || busy" @press="save" />
@@ -35,7 +37,7 @@ import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import LBtn from './LBtn.vue'
-import { ios, handset, followPrint, resetRelay } from '../ios'
+import { ios, handset, followPrint, resetRelay, validViewer, viewerFields } from '../ios'
 import { restartCamera, setCamEnabled } from '../camera'
 import { confirmPanel } from '../ui'
 
@@ -50,6 +52,26 @@ const token = ref('')
 const busy = ref(false)
 const failed = ref(false)
 const message = ref('')
+const picker = ref<HTMLInputElement>()
+const importViewer = async () => {
+  const input = picker.value
+  const file = input?.files?.[0]
+  if (!input || !file || busy.value) return
+  input.value = ''
+  busy.value = true
+  try {
+    if (file.size > 2048) throw Error('size')
+    const fields = viewerFields(await file.text())
+    if (!picker.value) return
+    origin.value = fields.origin
+    token.value = fields.token
+    failed.value = false
+    message.value = z.value ? '请核对域名再保存' : 'CHECK HOST BEFORE SAVING'
+  } catch {
+    failed.value = true
+    message.value = z.value ? '请选择 iphone.json' : 'SELECT iphone.json'
+  } finally { busy.value = false }
+}
 const note = computed(() => {
   if (message.value) return message.value
   if (!props.serial) return z.value ? '先登录并添加设备' : 'ADD A CLOUD PRINTER'
@@ -79,7 +101,7 @@ const save = async () => {
   if (!ios || busy.value || !props.serial) return
   const link = origin.value.replace(/\/$/, '').toLowerCase()
   failed.value = true
-  if (!/^https:\/\/([a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,24}$/.test(link) || !/^[a-f0-9]{64}$/.test(token.value)) {
+  if (!validViewer(link, token.value)) {
     message.value = z.value ? '请检查域名和密钥格式' : 'CHECK HTTPS OR KEY'
     return
   }
@@ -128,5 +150,6 @@ label { grid-template-columns: 78px minmax(0,1fr); color: var(--g6); }
 input { min-width: 0; align-self: stretch; padding: 0 10px; background: var(--g1); color: var(--c5); border: 0; border-bottom: 2px solid var(--g3); font: 16px system-ui,sans-serif; user-select: text; -webkit-user-select: text; text-transform: none; }
 input:focus { outline: none; border-color: var(--c4); }
 input::placeholder { color: var(--g5); }
-.commands { grid-template-columns: 24% 32% auto; }
+.commands { grid-template-columns: 18% 19% 27% auto; }
+input[type=file] { display: none; }
 </style>

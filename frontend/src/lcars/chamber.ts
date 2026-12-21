@@ -332,6 +332,7 @@ export const startChamber = async () => {
   const c = mqtt.connect(brokerUrl(chamber.config.broker), {
     clientId: `app${Math.random().toString(16).slice(2, 10)}${Date.now().toString(16)}`,
     clean: true,
+    timerVariant: window.lcarsIOS ? 'native' : 'auto',
     reconnectPeriod: 5000,
     connectTimeout: 8000,
   })
