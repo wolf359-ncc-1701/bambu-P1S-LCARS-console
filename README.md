@@ -1,6 +1,6 @@
 # Bambu P1S LCARS Console
 
-[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.55](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.55) · [MIT](./LICENSE)
+[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.6](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.6) · [MIT](./LICENSE)
 
 An always-on landscape console for the Bambu Lab P1S, based on [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen). The five sections cover job status and camera, engineering, AMS, print files and timelapses, and settings. Select the condition indicator for the alert log.
 
@@ -24,7 +24,7 @@ For less structured requests, the optional **Model** tab accepts a Chat Completi
 
 ## Install
 
-Choose a [release asset](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest). **V1.3.55 follows V1.3.54** and uses Android version code 10318. Older versions may need a manual download. Read the [upgrade notes](docs/V1.3.55.md) and check the fan model against your hardware before enabling HOLD.
+Choose a [release asset](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest). **V1.3.6 follows V1.3.55** and uses Android version code 10319. Versions up to V1.3.55 may need a manual download because the version label changed. Read the [upgrade notes](docs/V1.3.6.md) and check the fan model against your hardware before enabling HOLD.
 
 - **Android** APKs ending in -preview use an independent package ID and a temporary debug signature. Use the same ID and signing key as your installed APK for an in-place update.
 - **Web** Extract lcars-server.zip. Use Node.js 22 or newer and run `node server.cjs` in the extracted folder, or open start.cmd on Windows. Visit `http://HOST:8889/` in landscape.

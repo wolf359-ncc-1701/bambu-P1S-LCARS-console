@@ -54,7 +54,7 @@ const blank = () => ({
 })
 /** One transient caption surface. Only the live DOM sees it, never logs or storage. */
 export const voiceWindow = reactive(blank())
-// Retain the V1.3.51 reading time and the full completion trace.
+// Keep the V1.3.5 reading time. Multi-step commands get the longer result window.
 export const resultTime = (detail: string, count = 1) => detail || count > 1 ? 3200 : 1900
 const decode = (token: string): Step | undefined => {
   if (typeof token !== 'string') return

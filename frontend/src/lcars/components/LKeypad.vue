@@ -1,6 +1,6 @@
 <template>
   <div class="ovl" @click.self="cancel">
-    <div class="kp">
+    <div ref="panel" class="kp">
       <svg class="kp-frame stg sx" data-q="1" width="532" height="268" aria-hidden="true">
         <path class="kf" :d="frameTop" />
         <path class="kf" :d="frameBot" />
@@ -49,7 +49,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { pulse } from '../ambient'
+import { pulse, unrevealed } from '../ambient'
 import { useI18n } from 'vue-i18n'
 import { closeKeypad, ui } from '../ui'
 import { elbow } from '../geom'
@@ -94,11 +94,15 @@ const ok = () => {
 }
 const cancel = () => closeKeypad(null)
 
+const panel = ref<HTMLElement | null>(null)
 const onKey = (e: KeyboardEvent) => {
   if (e.key >= '0' && e.key <= '9') press(e.key)
   else if (e.key === '.' && k.decimals > 0) press('.')
   else if (e.key === 'Backspace') press('<')
-  else if (e.key === 'Enter') ok()
+  else if (e.key === 'Enter') {
+    const button = panel.value?.querySelector('.kp-ok')
+    if (button && !e.repeat && !unrevealed(button)) ok()
+  }
   else if (e.key === 'Escape') cancel()
   else return
   e.preventDefault()

@@ -19,20 +19,14 @@
   >
     <svg :width="w" :height="h" :viewBox="`0 0 ${w} ${h}`" aria-hidden="true">
       <rect v-for="i in n" :key="i" :x="(i - 1) * pitch" y="4" :width="pitch - 2" :height="h - 8" :fill="i <= lit ? cellColor(i) : 'var(--g1)'" :opacity="i <= lit ? .62 : 1" />
-      <!-- Keep the set point visible under the preview. The cells still show only live data. -->
-      <g v-if="dragging && targetX >= 0 && markX >= 0 && targetX !== markX">
-        <line :x1="targetX" :x2="markX" y1="1" y2="1" stroke="var(--o4)" stroke-width="2" />
-        <rect :x="targetX - 1" width="2" :height="h" fill="var(--g6)" />
-      </g>
-      <g v-if="markX >= 0" :transform="`translate(${markX} 0)`" :fill="dragging ? 'var(--o6)' : 'var(--g6)'">
-        <rect x="-3" y="3" width="6" :height="h - 6" fill="#000" />
-        <rect x="-2" width="4" :height="h" />
-        <rect x="-5" width="10" height="3" />
-        <rect x="-5" :y="h - 3" width="10" height="3" />
+      <g v-if="markX >= 0" :transform="`translate(${markX} 0)`">
+        <rect x="-2" y="0" width="4" :height="h" :fill="dragging ? 'var(--o6)' : 'var(--g6)'" />
+        <rect x="-5" y="0" width="10" height="3" :fill="dragging ? 'var(--o6)' : 'var(--g6)'" />
+        <rect x="-5" :y="h - 3" width="10" height="3" :fill="dragging ? 'var(--o6)' : 'var(--g6)'" />
       </g>
     </svg>
     <slot :shown="shown" :dragging="dragging">
-      <div v-if="dragging" class="sl-tip num" :style="{ '--tip-x': `${Math.max(0, Math.min(w - 52, markX - 26))}px` }">{{ shown }}{{ unit }}</div>
+      <div v-if="dragging" class="sl-tip num">{{ shown }}{{ unit }}</div>
     </slot>
   </div>
 </template>
@@ -81,12 +75,10 @@ const lit = computed(() => Math.max(0, Math.min(props.n, Math.round((props.value
 const shown = computed(() => (dragging.value ? preview.value : props.target))
 // the set point is always marked, also at the minimum (off): otherwise the lit cells of the
 // live reading look like the slider's position
-const position = (value: number) => {
-  if (!Number.isFinite(value) || span.value <= 0) return -1
-  return Math.max(5, Math.min(props.w - 5, (value - props.min) / span.value * props.w))
-}
-const targetX = computed(() => position(props.target))
-const markX = computed(() => dragging.value ? position(preview.value) : targetX.value)
+const markX = computed(() => {
+  if (!Number.isFinite(shown.value) || span.value <= 0) return -1
+  return Math.max(5, Math.min(props.w - 5, (shown.value - props.min) / span.value * props.w))
+})
 const cellColor = (i: number) => (i > props.n * .62 ? props.hot : props.color)
 
 const snap = (v: number) => Math.max(props.min, Math.min(props.max, Math.round(v / props.step) * props.step))
@@ -155,20 +147,5 @@ onBeforeUnmount(() => cancel())
 .sl::before { content: ''; position: absolute; left: -6px; right: -6px; top: calc(var(--sl-pad) * -1); bottom: calc(var(--sl-pad) * -1); }
 .sl svg { display: block; overflow: visible; }
 .sl.dis { opacity: .35; cursor: default; }
-.sl-tip {
-  position: absolute;
-  top: -24px;
-  left: 0;
-  width: 52px;
-  transform: translateX(var(--tip-x));
-  background: var(--o6);
-  border-radius: 10px;
-  text-align: center;
-  font-size: 18px;
-  line-height: 20px;
-  color: #000;
-  pointer-events: none;
-}
-/* Thermal presets and live readings occupy the entire row above the track. */
-.sld .sl-tip { top: 3px; transform: translateX(-60px); border-radius: 10px 0 0 10px; }
+.sl-tip { position: absolute; top: -26px; left: 50%; width: 64px; margin-left: -32px; background: #000; border-radius: 10px; text-align: center; font-size: 18px; line-height: 20px; color: var(--o6); pointer-events: none; }
 </style>

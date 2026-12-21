@@ -154,22 +154,36 @@ export const vTick: Directive<HTMLElement | SVGElement, unknown> = {
 /* Press feedback, shown the moment a finger lands (pointerdown), not on release: an Android
    WebView often never paints :active for a quick tap. A bright block flashes over the control
    (on its ::before, so it never replaces the control's own entrance or strobe animation), holds
-   long enough to be seen on a 40 ms tap, and steps off. Alternate attribute values to
-   restart without layout and survive Vue patching the class on a state change. */
-export const HIT_SELECTOR = '.lb, .pill, .tg-cap, [data-hit]'
+   long enough to be seen on a 40 ms tap, and steps off. Two identical classes alternate so rapid
+   presses restart it without a forced reflow. */
+export const HIT_SELECTOR = '.lb:not([disabled]), .pill, .tg-cap, [data-hit]'
+// A backwards-filled stamp is in the hit tree even at opacity zero. A control can
+// be inside a delayed group (thermal presets, for example) or be stamped itself.
+export const unrevealed = (target: EventTarget | null) => {
+  const selector = '.stg, .pane > *'
+  let el = (target as Element | null)?.closest?.(selector)
+  while (el) {
+    if (getComputedStyle(el).opacity === '0') return true
+    el = el.parentElement?.closest(selector)
+  }
+  return false
+}
+
 const hitTimers = new WeakMap<Element, number>()
 export const clearHit = (el: Element | null) => {
   if (!el || !hitTimers.has(el)) return
   window.clearTimeout(hitTimers.get(el))
   hitTimers.delete(el)
-  el.removeAttribute('data-contact')
+  el.classList.remove('hit-a', 'hit-b')
 }
 export const hit = (el: Element | null | undefined) => {
   if (!el || el.matches('[disabled], [aria-disabled="true"]')) return
-  el.setAttribute('data-contact', el.getAttribute('data-contact') === 'a' ? 'b' : 'a')
+  const next = el.classList.contains('hit-a') ? 'hit-b' : 'hit-a'
+  el.classList.remove('hit-a', 'hit-b')
+  el.classList.add(next)
   // removed by time, not animationend (which a throttled page may never send)
   window.clearTimeout(hitTimers.get(el))
-  hitTimers.set(el, window.setTimeout(() => clearHit(el), 180))
+  hitTimers.set(el, window.setTimeout(() => clearHit(el), 220))
 }
 /* The shell calls this for every pointerdown: the control under the finger, if any, flashes. */
 export const hitFrom = (target: EventTarget | null) => {

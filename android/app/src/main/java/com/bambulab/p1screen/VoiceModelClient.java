@@ -144,7 +144,7 @@ final class VoiceModelClient {
         if (flashLow) body.put("reasoning_effort", "low");
       }
       Request.Builder builder = new Request.Builder().url(endpoint.target).post(new ChatBody(body.toString()));
-      if (go) builder.header("User-Agent", "P1S-LCARS-Voice/1.3.55").header("x-opencode-session", conversation);
+      if (go) builder.header("User-Agent", "P1S-LCARS-Voice/1.3.6").header("x-opencode-session", conversation);
       store.authorize(builder, config, endpoint);
       Request request = builder.build();
       String result = exchange.run(http.newCall(request));

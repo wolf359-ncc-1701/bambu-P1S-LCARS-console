@@ -163,7 +163,7 @@ body { display: block; }
 .t-g3 { background: var(--g4); color: #000; }
 .t-g4 { background: var(--g5); color: #000; }
 .t-c1 { background: var(--c1); color: var(--c4); }
-.t-c2 { background: #235F7E; color: var(--c5); }
+.t-c2 { background: var(--c2); color: var(--c5); }
 .t-c3 { background: var(--c3); color: #000; }
 .t-o3 { background: var(--o4); color: #000; }
 .t-o4 { background: var(--o3); color: #000; }
@@ -204,20 +204,27 @@ body { display: block; }
 @keyframes flk1 { 0% { opacity: .55 } 50% { opacity: .85 } 100% { opacity: 1 } }
 @keyframes flk2 { 0% { opacity: 0 } 50% { opacity: .5 } 100% { opacity: 1 } }
 
-/* Keep the first frame readable, including during rapid route changes. Only decorative
-   rails wipe in. Interactive surfaces keep their final size and hit geometry throughout. */
-.stg { animation: stgStamp .14s step-end backwards; }
+/* Staged reveal, LCARS style: nothing floats in. Elements stamp on in discrete steps
+   (a dim strike, a drop-out, then full), bars and leaders wipe out along their axis in
+   four steps. The order is frame → structure → content → controls → micro detail on an
+   uneven chain, so the arrival reads engineered, not procedural. Pure CSS: it plays on
+   insertion (including later v-if branches) and needs no JS timers. */
+.stg { animation: stgStamp .27s step-end backwards; }
 .stg.sx { animation-name: stgWipeX; transform-origin: 0 50%; }
 .stg.sy { animation-name: stgWipeY; transform-origin: 50% 0; }
-.stg.sx.sub, .stg.sx.col { animation-name: stgStamp; }
-/* Skip the long inline delays on individual library records and material slots. */
-.stg.card, .stg.silo, .stg.rec, .stg.lb:disabled, .stg.sl.dis { animation-name: none; }
-.stg[data-o="2"], .stg[data-q="2"] { animation-delay: .025s; }
-.stg[data-o="3"], .stg[data-q="3"] { animation-delay: .055s; }
-.stg[data-o="4"], .stg[data-q="4"] { animation-delay: .09s; }
-.stg[data-o="5"], .stg[data-q="5"] { animation-delay: .13s; }
-.stg[data-o="6"] { animation-delay: .17s; }
-@keyframes stgStamp { 0% { opacity: .8 } 36% { opacity: .92 } 72% { opacity: 1 } }
+.stg[data-o="1"] { animation-delay: .06s; }
+.stg[data-o="2"] { animation-delay: .36s; }
+.stg[data-o="3"] { animation-delay: .66s; }
+.stg[data-o="4"] { animation-delay: .86s; }
+.stg[data-o="5"] { animation-delay: 1.16s; }
+.stg[data-o="6"] { animation-delay: 1.76s; }
+/* the quick chain: sub panes and overlays arrive in the same steps, inside a third of a second */
+.stg[data-q="1"] { animation-delay: .04s; }
+.stg[data-q="2"] { animation-delay: .1s; }
+.stg[data-q="3"] { animation-delay: .16s; }
+.stg[data-q="4"] { animation-delay: .22s; }
+.stg[data-q="5"] { animation-delay: .28s; }
+@keyframes stgStamp { 0% { opacity: 0 } 1% { opacity: .55 } 34% { opacity: .15 } 67% { opacity: 1 } 100% { opacity: 1 } }
 @keyframes stgWipeX { 0% { opacity: 1; transform: scaleX(0) } 1% { transform: scaleX(.3) } 25% { transform: scaleX(.6) } 50% { transform: scaleX(.85) } 75% { transform: none } 100% { transform: none } }
 @keyframes stgWipeY { 0% { opacity: 1; transform: scaleY(0) } 1% { transform: scaleY(.3) } 25% { transform: scaleY(.6) } 50% { transform: scaleY(.85) } 75% { transform: none } 100% { transform: none } }
 
@@ -228,9 +235,11 @@ body { display: block; }
 .vtk { animation: vtk .24s step-end 1; }
 @keyframes vtk { 0% { color: #fff } 34% { opacity: .45 } 67% { color: var(--c5); opacity: 1 } 100% { } }
 
-/* An active sub-tab keys its rim once, without blinking the label. */
-.nav-b.t-on::after, .strobe.s3.t-on::after { animation: rimSet .21s step-end; }
-@keyframes rimSet { 0% { border-color: #fff } 45% { border-color: var(--o6) } }
+/* the nav tab being opened strobes until its page has arrived; a sub tab (one level down)
+   strobes the same way, shorter */
+.strobe { animation: strobe .28s step-end 4; }
+.strobe.s3 { animation: strobe .2s step-end 3; }
+@keyframes strobe { 0% { opacity: .4 } 50% { opacity: 1 } }
 
 /* a state change sweeping across the frame (condition yellow / red entry) */
 .sweep { animation: sweep .42s step-end 1; }
@@ -257,27 +266,25 @@ body { display: block; }
 .lb.ctr .lb-t { left: 0; right: 0; top: 50%; bottom: auto; text-align: center; transform: translateY(-55%); font-size: 18px; }
 
 /* ---------- press flash (see hit() in ambient.ts) ---------- */
-/* The contact bar sits under the label. Dark faces darken instead of inverting
-   the ink, so even a state change mid-press keeps the label readable. */
+/* the flash sits between the control's own background and its label */
 .lb, .pill, .tg-cap, [data-hit] { isolation: isolate; }
 .lb, .pill, .tg-cap { overflow: hidden; }
-.t-g1, .t-g2, .t-c1, .t-c2, .t-on, .tg-cap:not(.on),
-.pill.auto:not(.auto-on), [data-hit]:not(.on) { --press-face: rgba(0, 0, 0, .52); }
-[data-contact]::before {
+.hit-a::before, .hit-b::before {
   content: '';
   position: absolute;
   left: 0; top: 0; right: 0; bottom: 0;
   z-index: -1;
   border-radius: inherit;
-  background: var(--press-face, rgba(250, 227, 199, .52));
-  box-shadow: inset 0 3px var(--o6);
+  background: var(--o6);
   pointer-events: none;
   opacity: 0;
 }
-[data-contact=a]::before { animation: hitA .16s step-end; }
-[data-contact=b]::before { animation: hitB .16s step-end; }
-@keyframes hitA { 0% { opacity: 1 } 40% { opacity: .58 } 75% { opacity: .28 } }
-@keyframes hitB { 0% { opacity: 1 } 40% { opacity: .58 } 75% { opacity: .28 } }
-@media (prefers-reduced-motion: reduce) {
-  [data-contact]::before { opacity: 1; background: transparent; }
-}
+.hit-a::before { animation: hitA .17s step-end 1; }
+.hit-b::before { animation: hitB .17s step-end 1; }
+@keyframes hitA { 0% { opacity: 1 } 45% { opacity: .5 } 100% { opacity: 0 } }
+@keyframes hitB { 0% { opacity: 1 } 45% { opacity: .5 } 100% { opacity: 0 } }
+/* labels turn dark while the flash is bright, so they stay readable */
+.hit-a .lb-t, .hit-a .lb-s, .tg-cap.hit-a { animation: hitTA .17s step-end 1; }
+.hit-b .lb-t, .hit-b .lb-s, .tg-cap.hit-b { animation: hitTB .17s step-end 1; }
+@keyframes hitTA { 0% { color: #000 } 45% { color: #000 } 100% { } }
+@keyframes hitTB { 0% { color: #000 } 45% { color: #000 } 100% { } }

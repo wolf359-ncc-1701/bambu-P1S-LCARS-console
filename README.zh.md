@@ -1,6 +1,6 @@
 # Bambu P1S LCARS Console
 
-[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.55](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.55) · [MIT](./LICENSE)
+[English](./README.md) · [简体中文](./README.zh.md) · [V1.3.6](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.6) · [MIT](./LICENSE)
 
 面向横屏常驻设备的 P1S 控制台，基于 [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen)。主页显示打印进度、设备线框和摄像头。打印控制、AMS、文件及设置分列在左侧。点击顶部状态可查看告警记录。
 
@@ -24,7 +24,7 @@
 
 ## 安装
 
-从[发布页](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest)选择安装方式。**V1.3.55 接续 V1.3.54**，Android 版本码为 10318。旧版可能需要手动下载，请先阅读[升级说明](docs/V1.3.55.md)。
+从[发布页](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/latest)选择安装方式。**V1.3.6 接续 V1.3.55**，Android 版本码为 10319。由于版本号写法改变，V1.3.55 等旧版可能需要手动下载，请先阅读[升级说明](docs/V1.3.6.md)。
 
 本版已包含 Chrome 66 和 76 的兼容修复。仓温曲线可按日回看。首次使用前请核对风扇接线对应的模型，切换模型不会改变实际接线。
 

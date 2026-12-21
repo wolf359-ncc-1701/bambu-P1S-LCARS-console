@@ -1,9 +1,7 @@
 <template>
   <section class="vox" :aria-label="t('x.v_cmd')">
     <div class="vx-head" :class="{ hearing, fault }">
-      <span class="vx-pips" aria-hidden="true">
-        <i v-for="i in 7" :key="i" :class="{ lit: hearing && voiceWindow.level >= (i - 1) * 2 }" />
-      </span>
+      <span class="vx-pips" aria-hidden="true"><i v-for="i in 7" :key="i" :style="{ animationDelay: i * -0.07 + 's' }" /></span>
       <span class="vx-id">{{ t('x.v_wake_words') }}</span>
       <span v-if="computer.enabled && computer.state === 'ready'" class="vx-kind ell">{{ t(!computer.transcribing ? 'x.v_fixed' : model.config.dictation ? 'x.v_audio_ok' : 'x.v_on_device') }}</span>
       <span role="status" class="vx-state ell">{{ t(voiceWindow.dictating ? 'x.v_dictating' : computer.following ? 'x.v_continue' : 'x.v_' + computer.state) }}</span>
@@ -16,7 +14,7 @@
       <LToggle compact :on="computer.continuous" :label="t('x.v_follow')" :disabled="locked || !computer.canFollow"
         @toggle="setContinuous" />
     </div>
-    <div v-if="tab === 'listen'" class="vx-page">
+    <div v-if="tab === 'listen'">
       <div class="vx-row">
         <LToggle compact :on="computer.enabled" :label="t('x.v_mic')" :disabled="locked && !computer.enabled" @toggle="configureVoice({ enabled: $event })" />
         <LToggle compact :on="computer.cues" :label="t('x.v_cues')" :disabled="locked" @toggle="configureVoice({ cues: $event })" />
@@ -43,7 +41,7 @@
         <div class="vx-note ell">{{ t(model.config.dictation ? 'x.v_audio_note' : computer.readouts ? 'x.v_numbers' : model.config.enabled ? 'x.v_model_ok' : 'x.v_plan_hint') }}</div>
       </div>
     </div>
-    <div v-else-if="tab === 'commands'" class="vx-page">
+    <div v-else-if="tab === 'commands'">
       <div class="vx-guide">
         <span>{{ t('x.v_examples') }}</span>
         <span class="num">{{ String(page + 1).padStart(2, '0') }} / {{ groups }}</span>
@@ -59,7 +57,7 @@
       </div>
       <div class="vx-note ell">{{ t('x.v_guide_hint') }}</div>
     </div>
-    <LVoiceModel v-else class="vx-page" :locked="locked" />
+    <LVoiceModel v-else :locked="locked" />
   </section>
 </template>
 
@@ -129,9 +127,6 @@ useVoiceSurface({
 .vx-nav { display: grid; grid-template-columns: 55% 1fr; column-gap: 8px; margin-bottom: 5px; }
 .vx-tabs { display: flex; align-items: center; }
 .vx-tabs > * { flex: 1; height: 30px; margin-right: 2px; font-size: 13px; }
-.vx-page { animation: vx-acquire .18s ease-out both; }
-@keyframes vx-acquire { from { opacity: .44; transform: translateX(5px); } }
-@media (prefers-reduced-motion: reduce) { .vx-page { animation: none; } }
 .vx-tips { display: grid; row-gap: 2px; margin-top: 5px; border-left: 5px solid var(--c2); padding-left: 8px; }
 .vx-line { height: 18px; line-height: 18px; font-size: 14px; color: var(--c5); }
 .vx-id { font-size: 17px; letter-spacing: .06em; line-height: 20px; margin-left: 7px; }
@@ -143,8 +138,8 @@ useVoiceSurface({
 .vx-pips i { width: 4px; margin-right: 2px; height: 6px; background: currentColor; }
 .vx-pips i:nth-child(even) { height: 12px; }
 .vx-pips i:nth-child(4) { height: 18px; }
-.hearing .vx-pips i { opacity: .36; }
-.hearing .vx-pips i.lit { opacity: 1; }
+.hearing .vx-pips i { animation: vx .45s ease-in-out alternate infinite; }
+@keyframes vx { to { transform: scaleY(.25); } }
 .vx-row, .vx-examples { display: grid; grid-template-columns: 1fr 1fr; grid-gap: 4px; }
 .vx-row { height: 34px; margin-bottom: 4px; }
 .vx-sensitivity { display: flex; align-items: center; height: 32px; }

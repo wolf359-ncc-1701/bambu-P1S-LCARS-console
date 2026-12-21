@@ -8,6 +8,7 @@
     :data-tier="kiosk.tier"
     :data-sim="demo.on ? '' : undefined"
     @pointerdown.capture="down"
+    @click.capture="guardPress"
     @keydown.capture="touched"
   >
     <!-- ===== frame: two elbowed frames, cut bars, notches. Static, drawn once. ===== -->
@@ -39,10 +40,8 @@
       <g v-amb="[4.7, 13]">
         <rect v-for="i in 5" :key="`tp${i}`" data-amb :x="460 + i * 22" y="50" width="10" height="4" class="pip-o" />
       </g>
-      <!-- Five fixed stations, in stem order. Only a resolved section lights its cell. -->
-      <g>
-        <rect v-for="(item, i) in NAV" :key="item.key" :x="340 + i * 32" y="64" width="26" height="4"
-          class="station" :class="{ current: activeKey === item.key }" />
+      <g v-amb="[11, 29]">
+        <rect v-for="i in 4" :key="`lp${i}`" data-amb :x="340 + i * 30" y="64" width="14" height="4" class="pip-g" />
       </g>
       <!-- telemetry heartbeat: flashes when a status packet arrives (at most every 2 s) -->
       <rect ref="beat" x="596" y="50" width="12" height="4" class="beat" />
@@ -77,8 +76,8 @@
     <button v-if="showRelink" type="button" class="pill relink" @click="relink">
       <span class="pill-t">{{ t('x.relink') }}</span>
     </button>
-    <div v-show="!showRelink" class="title">
-      <div :key="section.key" class="title-main">{{ t(`x.sec_${section.key}`) }}</div>
+    <div v-show="!showRelink" ref="titleEl" class="title">
+      <div class="title-main">{{ t(`x.sec_${section.key}`) }}</div>
       <div class="title-sub"><template v-if="!same(t(`x.fn_${section.key}`), t(`x.sec_${section.key}`))">{{ t(`x.fn_${section.key}`) }} </template><span class="title-code">{{ lang !== 'en' ? section.code.replace(/^[A-Z]+ /, '') : section.code }}</span></div>
     </div>
 
@@ -88,6 +87,7 @@
         v-for="(item, i) in NAV"
         :key="item.key"
         class="nav-b"
+        :class="{ strobe: pendingKey === item.key }"
         :aria-current="activeKey === item.key ? 'location' : undefined"
         :style="{ top: `${95 + i * 41}px` }"
         :label="t(`x.nav_${item.key === 'setting' ? 'settings' : item.key}`)"
@@ -131,7 +131,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { autoLink, client, connectPrinter, getPrinterConnectionMode, lanTarget } from '../printer'
 import { bindPrinterClient, unbindPrinterClient } from '../stores/printer'
 import { getCurrentDevice } from '../utils/device'
-import { hitFrom, pulse } from './ambient'
+import { flick, hitFrom, pulse, unrevealed } from './ambient'
 import { elbow } from './geom'
 import { loadHms } from './hms'
 import { stage, useStageFit } from './stage'
@@ -319,6 +319,19 @@ watch(clock, () => {
   if (!connected.value) downSince.value = Date.now()
 })
 
+/* ---- title swaps with a glitch blink ---- */
+const titleEl = ref<HTMLElement | null>(null)
+watch(() => section.value.key, () => flick(titleEl.value, 2))
+
+/* ---- cut, restyle, stagger: the incoming tab strobes while its page arrives ---- */
+const pendingKey = ref('')
+let pendingTimer = 0
+watch(activeKey, (k) => {
+  pendingKey.value = k
+  window.clearTimeout(pendingTimer)
+  pendingTimer = window.setTimeout(() => { pendingKey.value = '' }, 1160)
+})
+
 /* ---- frame: heartbeat on telemetry, a sweep when the condition changes ---- */
 const frameEl = ref<SVGSVGElement | null>(null)
 const condEl = ref<HTMLElement | null>(null)
@@ -371,12 +384,27 @@ const touched = (e?: Event) => {
   if (autoActive.value && target?.closest?.('button,[role=switch],[role=slider],[role=button]')) quietHandback = true
   autoActive.value = false
 }
-// every press flashes the control under the finger at once, then counts as a touch
+// A tap can start during the dark interval and end after the control appears.
+let hiddenDown = false
 const down = (e: PointerEvent) => {
+  if (e.isPrimary) hiddenDown = false
   if (standby.on) return // the overlay handles waking and consumes both taps
   if (['checking', 'working', 'listening'].includes(computer.state)) cancelVoice()
+  if (unrevealed(e.target)) {
+    if (e.isPrimary) hiddenDown = true
+    e.preventDefault()
+    e.stopPropagation()
+    return
+  }
   hitFrom(e.target)
   touched(e)
+}
+const guardPress = (e: MouseEvent) => {
+  if ((e.detail > 0 && hiddenDown) || unrevealed(e.target)) {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  hiddenDown = false
 }
 const toggleAuto = () => {
   autoOn.value = !autoOn.value
@@ -597,6 +625,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disconnectVoice()
   window.clearTimeout(briefTimer)
+  window.clearTimeout(pendingTimer)
   alertStop(false)
   unbindPrinterClient()
   window.clearInterval(clockTimer)
@@ -611,9 +640,7 @@ onBeforeUnmount(() => {
 .fc { fill: var(--fc); }
 .pip-c { fill: var(--c3); }
 .pip-o { fill: #000; opacity: .5; }
-.station { fill: #000; opacity: .62; }
-.station.current { fill: var(--ft); opacity: 1; animation: stationIn .23s step-end; }
-@keyframes stationIn { 0% { fill: #fff } 45% { fill: var(--o6) } }
+.pip-g { fill: #000; opacity: .4; }
 .beat { fill: #000; opacity: .25; }
 .beat.beat-on { animation: beat .4s step-end 1; }
 @keyframes beat { 0% { fill: var(--c5); opacity: 1 } 50% { opacity: .6 } 100% { opacity: .25 } }
@@ -653,7 +680,7 @@ onBeforeUnmount(() => {
 .relink { right: 6px; top: 7px; height: 26px; padding: 0 16px; border-radius: 13px; font-size: 15px; line-height: 26px; background: var(--o4); animation: relinkIn .3s steps(4) both, aPill 3s steps(1) .3s infinite; }
 @keyframes relinkIn { from { transform: translateX(60px); opacity: 0 } to { transform: none; opacity: 1 } }
 .cond { left: 104px; min-width: 124px; max-width: 130px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.cond-none { background: var(--g3); color: var(--g6); --press-face: rgba(0, 0, 0, .52); }
+.cond-none { background: var(--g3); }
 .cond-green { background: var(--c3); }
 .cond-yellow { background: var(--y4); }
 .cond-red { background: #FF3B24; animation: aPill 2s steps(1) infinite; }
@@ -703,15 +730,11 @@ onBeforeUnmount(() => {
 .nt-r { color: #FF5A3C; }
 
 .title { position: absolute; right: 6px; top: 1px; text-align: right; }
-.title-main { font-size: 26px; line-height: 29px; font-weight: 300; color: var(--ft); letter-spacing: .02em; animation: titleIn .19s steps(3, end); }
-@keyframes titleIn { from { opacity: .78; transform: translateX(6px); } }
+.title-main { font-size: 26px; line-height: 29px; font-weight: 300; color: var(--ft); letter-spacing: .02em; }
 .title-sub { font-size: 12px; line-height: 14px; color: var(--g5); }
-.title-code { margin-left: 4px; color: var(--ft); font-weight: 600; }
+.title-code { margin-left: 4px; color: var(--fb); font-weight: 600; }
 
 .nav-b { position: absolute; left: 4px; width: 92px; height: 38px; font-size: 14px; }
-.nav-b.t-on::after { border-left-width: 4px; }
-.nav-b :deep(.lb-s) { opacity: 1; }
-.nav-b.t-on :deep(.lb-s) { background: var(--ft); color: #000; padding: 1px 4px; }
 .lcars:lang(zh) .nav-b { font-size: 15px; }
 
 .content {

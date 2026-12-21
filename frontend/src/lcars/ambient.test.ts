@@ -47,31 +47,71 @@ describe('ambient clock', () => {
   })
 })
 
+const control = () => {
+  const classes = new Set<string>()
+  const element = {
+    matches: vi.fn(() => false),
+    classList: {
+      contains: (name: string) => classes.has(name),
+      add: (name: string) => classes.add(name),
+      remove: (...names: string[]) => names.forEach(name => classes.delete(name)),
+    },
+    getBoundingClientRect: vi.fn(),
+  }
+  return { classes, element, el: element as unknown as Element }
+}
+
 describe('control contact', () => {
+  it('blocks a blind press until the button and its outer group are visible', async () => {
+    const { unrevealed } = await import('./ambient')
+    const group = { opacity: '0', parentElement: null }
+    const button = { opacity: '1', parentElement: { closest: () => group } }
+    const label = { closest: () => button } as unknown as Element
+    vi.stubGlobal('getComputedStyle', (node: Element) => node)
+    expect(unrevealed(label)).toBe(true)
+    group.opacity = '.55'
+    expect(unrevealed(label)).toBe(false)
+    button.opacity = '0'
+    expect(unrevealed(label)).toBe(true)
+    expect(unrevealed(null)).toBe(false)
+  })
+
   it('restarts a rapid press, clears on unmount and ignores disabled controls', async () => {
     const { hit, clearHit } = await import('./ambient')
-    const attrs = new Map<string, string>()
-    const el = {
-      matches: () => attrs.has('disabled'),
-      setAttribute: attrs.set.bind(attrs),
-      getAttribute: attrs.get.bind(attrs),
-      removeAttribute: attrs.delete.bind(attrs),
-    } as unknown as Element
+    const { classes, element, el } = control()
+    classes.add('strobe')
     hit(el)
-    const first = attrs.get('data-contact')
+    expect([...classes]).toEqual(['strobe', 'hit-a'])
     vi.advanceTimersByTime(100)
     hit(el)
-    vi.advanceTimersByTime(100)
-    expect(attrs.get('data-contact')).toBeDefined()
-    expect(attrs.get('data-contact')).not.toBe(first)
-    vi.advanceTimersByTime(100)
-    expect(attrs.size).toBe(0)
+    vi.advanceTimersByTime(219)
+    expect([...classes]).toEqual(['strobe', 'hit-b'])
+    vi.advanceTimersByTime(1)
+    expect([...classes]).toEqual(['strobe'])
     hit(el)
     clearHit(el)
-    expect(attrs.size).toBe(0)
-    attrs.set('disabled', '')
+    expect([...classes]).toEqual(['strobe'])
+    element.matches.mockReturnValue(true)
     hit(el)
-    expect(attrs.has('data-contact')).toBe(false)
+    expect([...classes]).toEqual(['strobe'])
+    expect(element.getBoundingClientRect).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('restarts the whole title blink on a second route change and respects reduced motion', async () => {
+    const { flick } = await import('./ambient')
+    const { classes, element, el } = control()
+    flick(el, 2)
+    vi.advanceTimersByTime(110)
+    flick(el, 2)
+    vi.advanceTimersByTime(199)
+    expect([...classes]).toEqual(['flk2'])
+    expect(element.getBoundingClientRect).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(1)
+    expect(classes.size).toBe(0)
+    media.matches = true
+    flick(el, 2)
+    expect(classes.size).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
   })
 })
