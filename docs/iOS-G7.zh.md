@@ -1,19 +1,19 @@
 # P1S LCARS · iPhone 与 G7 配置指南
 
-**先装 iPhone，再按需开画面。** 只看进度、使用拓竹云控制和系统快捷入口，完成第 1、2 节即可。要在外网看打印仓，再做第 3 至 6 节。G7 原控制台、仓温设定和 Android 正式版都可以保持原样。
+**升级到 iOS 1.0.1**　原来已导入查看密钥，保留签名团队和应用 ID，直接覆盖安装。先在「设置 → 连接」核对中继状态。已经部署过的用户跳过第 3、4 节，无需重新部署或轮换密钥。要调仓温，按第 2 节给 iPhone 单独配对 G7。
 
 | 你需要的功能 | 使用哪个组件 | 实际连接 |
 | --- | --- | --- |
 | 打印状态、进度、设备控制 | iPhone 主应用 | 直连拓竹云 HTTPS 和 MQTT over TLS |
 | 灵动岛、锁屏实时活动、快捷组件 | Full 包内的扩展 | 主应用传递进度，不把账号、文件名或摄像头密钥送到锁屏 |
-| 查看仓温、进入仓温设置 | iPhone 主应用 | 已有欣易云模块时可按 MAC 读取，恒温仍交给 G7 |
+| 控制仓温、查曲线和历史 | iPhone 与 G7 配套控制台 | 同一局域网加密通信，恒温由 G7 执行 |
 | 外网看打印仓 | G7 独立中继应用与 Cloudflare Worker | G7 主动上传 JPEG，iPhone 用独立密钥经 HTTPS 查看 |
 
 ## 01 · 签名安装与云登录
 
-1. iPhone 需要 **iOS 16.2 或以上**。优先选 `P1S-LCARS-1.3.6-Full-unsigned.ipa`。IPA 是真机 arm64 未签名包，需要在自己的签名工具中签名后安装。[Apple 设备签名与分发说明](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)
+1. iPhone 需要 **iOS 16.2 或以上**。优先选 `P1S-LCARS-1.0.1-Full-unsigned.ipa`。IPA 是真机 arm64 未签名包，需要在自己的签名工具中签名后安装。[Apple 设备签名与分发说明](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)
 2. 签 Full 时保留 `PlugIns/LCARSWidgets.appex`。主程序原 ID 为 `com.wolf359.p1slcars`，扩展 ID 为 `com.wolf359.p1slcars.widgets`。如果工具改了主 ID，扩展也要改成新主 ID 加 `.widgets`。两者使用同一团队，各用匹配的描述文件，先签扩展再签主程序。不要开启“删除插件”。不需要 App Groups 或推送证书。
-3. 若签名工具只支持单包，改用 `P1S-LCARS-1.3.6-Lite-unsigned.ipa`。它保留拓竹云、摄像头、仓温查看与长按图标菜单，移除了实时活动和系统组件。两版主 ID 相同，**二选一**即可。
+3. 若签名工具只支持单包，改用 `P1S-LCARS-1.0.1-Lite-unsigned.ipa`。它保留拓竹云、摄像头、仓温控制与长按图标菜单，移除了实时活动和系统组件。两版主 ID 相同，**二选一**即可。
 4. 打开横屏控制台，点首页 **添加设备**，也可从 **设置 → 连接 → 账户** 进入。选择账号所属地区，中国区用手机号，全球区用邮箱，获取并输入验证码。登录后在已绑定设备中添加 P1S。
 5. 确认首页能看到正确机名和状态。若机器处于仅局域网模式或云端不允许某类操作，先检查拓竹官方客户端里的账号、联网模式和设备权限。控制台遵循设备及云端返回结果。
 
@@ -22,9 +22,31 @@
 ## 02 · 灵动岛、控制中心和仓温
 
 - **锁屏和灵动岛**　使用 Full，允许系统的实时活动，进入 **设置 → 连接 → 灵动岛 · 实时活动**，将「不用」切到「使用」。打印准备、运行或暂停时打开一次 App，等首页收到进度。支持灵动岛的机型可看百分比，长按展开可看层数、预计剩余时间和画面、仓温入口。没有灵动岛的机型可看锁屏。
-- **控制中心**　iOS 18 及以上，先启动一次 Full，再下拉控制中心，长按空白处，点「添加控制」，搜索 **P1S 仓温设置** 或 **P1S 摄像头**。两项只导航。没有配置摄像头时会打开连接页。[Apple 控制组件说明](https://developer.apple.com/documentation/widgetkit/creating-controls-to-perform-actions-across-the-system)
-- **桌面与锁屏组件**　添加 **P1S 快捷入口**。小号和锁屏组件打开仓温，中号还可打开进度与画面。两种 IPA 都可长按主屏幕图标，选仓温设置、打印仓画面、iPhone 连接或打印进度。
-- **仓温**　进入 **设置 → 仓温**，填写自己欣易云模块的 MAC，点 **保存并连接**。只读状态和本机采样曲线。iPhone 不接管 G7 的恒温、联锁和结束关仓，不通过画面中继读写 G7。截图中的 MAC 是占位符。
+- **控制中心**　iOS 18 及以上，先启动一次 Full，再下拉控制中心，长按空白处，点「添加控制」，搜索 **P1S 仓温控制** 或 **P1S 摄像头**。两项只导航。没有配置摄像头时会打开连接页。[Apple 控制组件说明](https://developer.apple.com/documentation/widgetkit/creating-controls-to-perform-actions-across-the-system)
+- **桌面与锁屏组件**　添加 **P1S 快捷入口**。小号和锁屏组件打开仓温，中号还可打开进度与画面。两种 IPA 都可长按主屏幕图标，选仓温控制、打印仓画面、iPhone 连接或打印进度。
+
+### 同步仓温
+
+1. **准备 G7。** 已装 V1.3.6-G7.1 可跳过。需要安装时，先核对应用名与签名，使用配套的 `P1S-LCARS-V1.3.6-G7.1.apk` 在原 ARM64 G7 控制台上覆盖更新。更新会重启应用，建议选空闲时间。若签名不匹配请保留原应用和数据，在原签名环境编译。进入 G7 的 **打印控制 → 仓温**，确认温度、模式与目标正常。
+2. **两台手机连同一个允许设备互访的 Wi-Fi。** iPhone 进入 **设置 → 仓温**，任选下表一种方式。首次访问允许[本地网络](https://support.apple.com/zh-cn/102229)。如首次授权用时较长，允许后重试。
+
+| 方式 | 操作 |
+| --- | --- |
+| 扫码 | G7 进入 **设置 → 仓温 → 配对 iPhone → 生成配对码**，在机身上确认。iPhone 点 **扫码配对** 并允许相机，90 秒内扫一次。 |
+| 私有文件 | 如果已有专门为这台 G7 配置的 `chamber-g7.json`，私下传到自己的 iPhone，点 **导入配对文件**。文件有控制权限，请勿公开。通用压缩包中不附带任何配对文件。 |
+| 暂时只看温度 | 没有配套 G7 时点 **仅看温度**，填写欣易云模块的 MAC 并保存。此方式不能调温。 |
+
+3. **核对连接。** 看到「已同步 · G7 执行」后，点 **仓温控制**。也可以直接打开 **打印控制 → 仓温**。先比对当前仓温、模式与目标。小组件和长按图标只负责打开控制面板，打开页面不会加热。
+4. **操作。** 恒温、自动、手动、目标温度、风扇模式、防积热、定时、预约和本单结束关仓由 G7 处理，曲线和历史取自 G7。跨手机更新通常在下次轮询显示。若提示状态变化或未确认，先查看实际状态，再决定是否重试。不要把超时当成未执行。离开局域网后控制会锁定，G7 应保持供电和控制台运行。
+5. **换地址或撤销。** G7 的地址变化后，在 iPhone 的配对页填写新局域网 IPv4 地址并点 **更新**。iPhone 上的 **解除配对** 只删除本机记录。丢失手机或泄露控制文件时，在 G7 的 **配对 iPhone** 页 **重置密钥** 或 **关闭共享**，旧控制凭证随即失效。摄像头密钥单独管理。
+
+**通信边界**　iPhone 对 G7 的 Wi-Fi 私网地址使用 TCP 8891，使用独立密钥和 [AES-GCM](https://developer.apple.com/documentation/cryptokit/aes/gcm) 认证加密。G7 检查设备状态和设置版本，拒绝过期操作。只在内网使用，不把 8891、控制台、ADB 或打印机接口映射到公网。画面中继没有操作仓温的接口。
+
+### 全屏和声音
+
+横屏舞台按屏高等比缩放，利用两侧宽度，镜头一侧保留触控空间。升级后 iOS 独立保存对齐设置。如仍有偏移，去 **设置 → 界面** 重置对齐。原生播放 LCARS 按键和提示音，首次使用默认开启，沿用已经保存的开关。无声时先查 **设置 → 界面 → 提示音**、媒体音量和蓝牙输出。
+
+在支持 [ProMotion](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays) 的设备上，交互期间请求更高刷新率。实际帧率由系统和 WebKit 调度，低电量、发热和辅助功能设置都会影响结果。
 
 **进度的时效**　打印机数据由主应用从拓竹云接收。断线后标记待刷新，暂停时停止倒计时，收到完成、失败或空闲状态时结束活动。系统挂起应用后不会一直保持 MQTT，最后一次活动更新约 90 秒后显示「待刷新」。回到前台可重新同步。系统允许单次活动最长约 8 小时。此自签版未配置 APNs 后台推送。[Apple 实时活动机制](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities) 和 [过期时间](https://developer.apple.com/documentation/activitykit/activitycontent/staledate)
 
@@ -48,7 +70,7 @@ npm run deploy
 
 **费用与网络**　个人短时查看可先使用免费套餐。Workers 和 Durable Objects 的免费请求额度分别为每天 10 万次，另有运行时长等限制。画面打开时每轮请求完成后约 1.2 秒再取下一帧。不要把页面当成持续录像服务。免费额度用完、域名受限或连接失败时，画面可能暂时不可用。以 [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/) 和 [Durable Objects 定价](https://developers.cloudflare.com/durable-objects/platform/pricing/) 为准。
 
-## 04 · 把两份密钥分开交付
+## 04 · 分开保管上传和查看密钥
 
 首次部署成功后，在 Windows 文件资源管理器地址栏输入 `%USERPROFILE%\.lcars-camera`。macOS 和 Linux 使用 `~/.lcars-camera`。部署工具根据自身配置生成不同的 64 位小写十六进制密钥，不把密钥印在屏幕上。
 
@@ -59,13 +81,13 @@ npm run deploy
 | `deployment.json` | 留在部署电脑 | 服务名、账户标识、域名和通道。保留用于更新 |
 | `pending.json` | 不传给手机 | 未完成部署的恢复文件，可能含两把密钥。完成后由程序移除 |
 
-两份导入文件是**明文凭证**。用你信任的方式分别传到对应手机的本机「文件」中，导入后删除多余副本，保留受保护的电脑备份。不要将整个目录发给两台手机，不要放到公开网盘、代码库或聊天截图里。Worker 端通过 [Cloudflare Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) 配置凭证。
+两份画面导入文件是**明文凭证**。仓温配对文件 `chamber-g7.json` 独立管理，不会被 Cloudflare 部署工具生成。用你信任的方式分别传到对应手机的本机「文件」中，导入后删除多余副本，保留受保护的电脑备份。不要将整个目录发给两台手机，不要放到公开网盘、代码库或聊天截图里。Worker 端通过 [Cloudflare Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) 配置凭证。
 
 ## 05 · 在 G7 上启动上传
 
-1. 安装 `LCARS-Camera-G7-1.0.0.apk`，名称 **LCARS 画面中继**，包名 `com.wolf359.lcarsrelay`。它与原来的 BambuLab Screen 分开安装，不需要卸载或更新控制台。保持 G7 接电并连到可以访问 P1S 的网络，允许中继前台服务通知。
+1. 安装 `LCARS-Camera-G7-1.0.1.apk`，名称 **LCARS 画面中继**，包名 `com.wolf359.lcarsrelay`。它与原来的 BambuLab Screen 分开安装，不需要卸载或更新控制台。保持 G7 接电并连到可以访问 P1S 的网络，允许中继前台服务通知。
 2. 填写**打印机**的局域网 IPv4 和 8 位 LAN 访问码。两者只在 G7 使用。若网络重启后地址会变，可在路由器上给打印机绑定 DHCP 地址。
-3. 选择 **从文件导入中继地址和发布密钥**，选 `g7.json`。核对域名与电脑输出一致，点 **核对并启动**。
+3. 选择 **从文件导入中继地址和发布密钥**，选 `g7.json`。核对域名与电脑输出一致。默认直连。若 G7 的本机 HTTP 代理正在监听 `127.0.0.1:7897` 且能访问中继，可勾选 **仅中继连接使用本机 HTTP 代理**。打印机摄像头仍走局域网。点 **核对并启动**。
 4. 首次连接会显示打印机 TLS 证书 SHA-256 指纹。先核对 IP 与指纹，再点 **信任并启动**。首次探测不会发送访问码。若 IP、证书或转发域名变更，会要求重新确认。指纹异常时先停下核实。
 5. 状态变成 **在线 · 等待查看** 后，切回原 LCARS 即可。有人查看时才会占用打印机摄像头。停止查看约 12 秒后释放连接。G7 重启后需要再次打开中继并启动。若系统经常回收中继，可仅对这个应用调整电池后台限制。
 
@@ -100,6 +122,9 @@ $openssl = 'C:\Program Files\Git\usr\bin\openssl.exe'
 | 部署时域名未生效 | 在 Cloudflare 确认 Worker 的 `workers.dev` 路由已开启，稍后运行 `npm run verify`。若部署中断，重新运行 `npm run deploy` 会沿用未完成配置 |
 | 电脑能连，手机不能连 | 两部手机分别在浏览器直达自己的 `https://主机名/v1/status`。无密钥返回空白 401 属预期。超时或域名解析失败需换可达网络，或配置自己的 [Worker 自定义域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)，再在两端手动填写新根地址 |
 | 密钥无效、401 或 403 | 检查两份文件是否放反、密钥是否已轮换。不要把密钥放在 URL 里。需要浏览器登录的额外访问策略或跨域跳转会阻止应用直连 |
+| 仓温配对失败 | 确认两台手机能互访、iPhone 允许本地网络、G7 已开启共享。核对 IP、端口和导入文件类型，不要用画面密钥代替 |
+| 仓温控制锁定 | 确认两端选择同一打印机，G7 正在运行且收到新鲜、有效的传感器读数。退出模拟模式，检查故障和停机状态 |
+| 本地代理超时 | 在 G7 检查代理是否运行、所选线路是否能访问目标 HTTPS 域名。必要时停止中继，切换应用内代理选项并重新启动。无需重装 IPA 或轮换密钥 |
 | 已保存但 G7 离线、503 | 检查通知栏中继是否运行、G7 能否建立到该域名的加密 WebSocket。`npm run verify` 可以只查中继状态 |
 | G7 在线却没有画面 | 在线只代表中继已连。核对打印机 IP、访问码、证书与 Wi-Fi 隔离。若 Bambu Studio 或原 G7 首页占用相机，先关闭其画面。原控制台只需关闭首页摄像头，无需退出或停恒温 |
 | 退出后仍担心密钥有效 | 「清除」只删除当前 iPhone 的保存项。彻底撤销要轮换密钥或删除 Worker |
@@ -108,6 +133,6 @@ $openssl = 'C:\Program Files\Git\usr\bin\openssl.exe'
 
 ## 08 · 版本范围与验证
 
-本版本基于 V1.3.6，代码仅在 [iOS 独立分支](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/tree/ios/v1.3.6-g7)。App、扩展与中继程序中均不预置个人账户或工作密钥。Android 的语音唤醒与听写、Root 充电保护、局域网 FTPS、直接读取 G7 仓温日志未移植到此 iPhone 版。
+iOS 1.0.1 与配套的 G7.1 控制台基于 Android V1.3.6，源码保存在 [独立分支](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/tree/ios/v1.3.6-g7)。安装包中未预置个人账户、打印机访问码、仓温控制密钥或画面密钥。语音唤醒、Root 充电保护和局域网 FTPS 仍由 Android 端提供。
 
-已验证两份 IPA 的真机架构、包内资源和扩展差异，模拟器中的界面、控制组件导航和 ActivityKit 启动、暂停、断线、结束流程，模拟的两区云登录与 MQTT，以及本机经 TLS 传输的中继画面。实际签名、iPhone 真机安装、账号联网、你的 Cloudflare 部署和 G7 实拍需要按前面步骤完成。核对文件可在解压目录运行 `Get-FileHash -Algorithm SHA256 -Path .\*.ipa, .\*.apk`，对照 `SHA256SUMS.txt`。
+构建检查包含两份 IPA 的真机架构、包内资源、扩展差异与未签名状态。苹果模拟器使用测试数据，验证全屏舞台、原生音频、控制组件导航、与 Android 编解码器的加密通信和 ActivityKit。浏览器使用模拟的两区登录、MQTT、摄像头和 G7 状态，检查操作回读、设备不匹配和断线锁定。模拟器无法验证实机听感或持续帧率。签名前在解压目录运行 `Get-FileHash -Algorithm SHA256 -Path .\*.ipa, .\*.apk`，对照 `SHA256SUMS.txt`。
