@@ -1,4 +1,4 @@
-# Standalone G7 camera relay
+# Standalone G7 camera and chamber relay
 
 The [iPhone and G7 guide](../docs/iOS-G7.zh.md) covers personal setup. This branch leaves the Android console, its signing identity, and chamber control on the G7. The new package is `com.wolf359.lcarsrelay`. It only initiates outbound connections. Neither the relay nor the Worker exports the console's web server.
 
@@ -9,8 +9,11 @@ The [iPhone and G7 guide](../docs/iOS-G7.zh.md) covers personal setup. This bran
 | `GET /v1/status` | `VIEW_TOKEN` | `{"service":"lcars-camera-v1","publisher":true}` when the G7 is connected. Does not wake the camera |
 | `GET /v1/frame.jpg` | `VIEW_TOKEN` | `200 image/jpeg`, `204` if waiting or duplicate, `503` if offline |
 | `GET /v1/publish` with WebSocket upgrade | `PUBLISH_TOKEN` | A single TLS WebSocket. A new publisher replaces the previous one |
+| `GET /v1/control` with WebSocket upgrade | `VIEW_TOKEN` | One authenticated chamber transaction per connection. The Worker relays opaque challenge and AES-GCM frames between iPhone and G7 |
 
-Both keys are distinct, 32 random bytes represented by 64 lowercase hex digits. Upload a binary JPEG only after receiving the text message `watch`. Renewals are at least three seconds apart. The request lease is 12 seconds. The object holds only the latest frame in memory for at most 5 seconds, up to 4 MiB. The viewer uses `X-Last-Frame` with the last `X-Frame-Id` UUID and checks `X-Frame-Age` in milliseconds. No query parameter authentication, redirects, proxy routes, HTML viewer, recording or printer control. TLS terminates at Cloudflare.
+Both keys are distinct, 32 random bytes represented by 64 lowercase hex digits. Upload a binary JPEG only after receiving the text message `watch`. Renewals are at least three seconds apart. The request lease is 12 seconds. The object holds only the latest frame in memory for at most 5 seconds, up to 4 MiB. The viewer uses `X-Last-Frame` with the last `X-Frame-Id` UUID and checks `X-Frame-Age` in milliseconds. No query parameter authentication, redirects, proxy routes, HTML viewer or recording. TLS terminates at Cloudflare.
+
+The chamber route is not a general proxy. Each viewer WebSocket may request one G7 challenge and send one encrypted request. Messages carry a 16-byte request id, are size-bounded, and are forwarded only to the connected publisher. The Android relay then opens `127.0.0.1:8891` on the same phone and passes the existing AES-GCM chamber protocol through unchanged. Cloudflare never receives the chamber key or plaintext action.
 
 ## Build and test
 
@@ -40,7 +43,7 @@ $cache = Join-Path $env:USERPROFILE '.gradle/caches/modules-2/files-2.1'
 $deps = Get-ChildItem -LiteralPath "$cache/com.squareup.okhttp3/okhttp/4.12.0","$cache/com.squareup.okio/okio-jvm/3.6.0","$cache/org.jetbrains.kotlin/kotlin-stdlib/2.2.10" -Recurse -Filter '*.jar'
 $cp = "$work;" + (($deps | Select-Object -ExpandProperty FullName) -join ';')
 & 'C:\Program Files\Git\usr\bin\openssl.exe' req -newkey rsa:2048 -x509 -nodes -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -days 1 -keyout "$work/server.key" -out "$work/server.crt"
-& "$java/javac.exe" -encoding UTF-8 -proc:none -cp "$cp" -d "$work" relay/android/app/src/main/java/com/wolf359/lcarsrelay/Camera.java relay/android/Tests/CameraTest.java relay/android/Tests/RelayLoopback.java
+& "$java/javac.exe" -encoding UTF-8 -proc:none -cp "$cp" -d "$work" relay/android/app/src/main/java/com/wolf359/lcarsrelay/Camera.java relay/android/app/src/main/java/com/wolf359/lcarsrelay/ControlLink.java relay/android/Tests/CameraTest.java relay/android/Tests/ControlLinkTest.java relay/android/Tests/RelayLoopback.java
 & "$java/java.exe" -cp "$cp" com.wolf359.lcarsrelay.CameraTest "$work/server.crt"
 node relay/worker/loopback.mjs "$work/server.crt" "$work/server.key" "$java/java.exe" "$cp"
 ```
@@ -53,7 +56,7 @@ The [macOS workflow](../.github/workflows/ios-standalone.yml) installs the appli
 
 ```sh
 npm ci --no-audit --no-fund
-LCARS_IOS=1 LEGACY=0 TAG_NAME=V1.3.6-iOS npm run build:web
+LCARS_IOS=1 LEGACY=0 TAG_NAME=V1.0.2-iOS npm run build:web
 bash ios/package.sh
 bash ios/test-simulator.sh
 ```

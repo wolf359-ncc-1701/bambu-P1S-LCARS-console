@@ -20,7 +20,10 @@ const ws = { Upgrade: 'websocket' }
 const jpeg = Uint8Array.from([255,216,1,2,3,255,217])
 const received = s => new Promise((resolve,reject) => {
   const timer = setTimeout(()=>reject(Error('WS timeout')), 3000)
-  s.addEventListener('message', e => {clearTimeout(timer);resolve(e.data)}, {once:true})
+  s.addEventListener('message', e => {
+    clearTimeout(timer)
+    resolve(typeof e.data === 'string' ? e.data : new Uint8Array(e.data))
+  }, {once:true})
 })
 async function until(test) {
   for(let i=0;i<40;i++) { const result = await test(); if(result) return result; await delay(50) }
@@ -36,6 +39,9 @@ test('HTTPS only, fail closed, no role mixing or hidden proxy routes',async t=>{
   assert.equal((await get(m,'/v1/status',view,{},'POST')).status,403)
   assert.equal((await get(m,'/v1/publish',view,{...ws})).status,401)
   assert.equal((await get(m,'/v1/publish',upload)).status,426)
+  assert.equal((await get(m,'/v1/control',view)).status,426)
+  assert.equal((await get(m,'/v1/control',upload,{...ws})).status,401)
+  assert.equal((await get(m,'/v1/control',view,{...ws})).status,503)
   assert.equal((await get(m,'/v1/status',view,{Origin:'https://untrusted.invalid'})).status,403)
   assert.equal((await get(m,'/v1/status?key=x',view)).status,403)
   assert.equal((await m.dispatchFetch('http://lcars.test/v1/status')).status,403)
@@ -83,4 +89,32 @@ test('on-demand JPEG, no replay, old frames expire, disconnection and replacemen
   await until(async()=> (await get(m,'/v1/frame.jpg',view)).status===503)
   try{s.close()}catch{}
   try{replacement.close()}catch{}
+})
+test('authenticated remote chamber transactions are opaque, bounded and request-scoped',async t=>{
+  const m=fixture()
+  t.after(()=>m.dispose())
+  const publisher=(await get(m,'/v1/publish',upload,{...ws})).webSocket
+  publisher.accept()
+  const viewer=(await get(m,'/v1/control',view,{...ws})).webSocket
+  viewer.accept()
+  const id=randomBytes(16)
+  const question=randomBytes(16)
+  const request=randomBytes(64)
+  const response=randomBytes(96)
+  const first=received(publisher)
+  viewer.send(Uint8Array.from([1,...id]).buffer)
+  assert.deepEqual(await first,Uint8Array.from([1,...id]))
+  const challenge=received(viewer)
+  publisher.send(Uint8Array.from([1,...id,...question]).buffer)
+  assert.deepEqual(await challenge,Uint8Array.from([1,...id,...question]))
+  const sealed=received(publisher)
+  viewer.send(Uint8Array.from([2,...id,...request]).buffer)
+  assert.deepEqual(await sealed,Uint8Array.from([2,...id,...request]))
+  const reply=received(viewer)
+  publisher.send(Uint8Array.from([2,...id,...response]).buffer)
+  assert.deepEqual(await reply,Uint8Array.from([2,...id,...response]))
+  const status=await (await get(m,'/v1/status',view)).json()
+  assert.equal(status.publisher,true)
+  try{publisher.close()}catch{}
+  try{viewer.close()}catch{}
 })

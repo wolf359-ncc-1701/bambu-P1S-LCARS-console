@@ -1,11 +1,17 @@
 import CryptoKit
 import Foundation
 import Network
+import Security
+
+protocol ChamberExchange {
+    func exchange(_ data: Data) async throws -> Data
+    func cancel()
+}
 
 /// A single LAN transaction. No HTTP server, redirects, DNS names, user-selected ports,
 /// general-purpose network transport or background retries. Each request must receive a
 /// fresh server challenge before sending an authenticated frame.
-final class ChamberTransport {
+final class ChamberTransport: ChamberExchange {
     private let queue = DispatchQueue(label: "LCARS.G7.request", qos: .userInitiated)
     private let connection: NWConnection
     private let secret: SymmetricKey
@@ -110,5 +116,88 @@ final class ChamberTransport {
                 }
             }
         })
+    }
+}
+
+/// One authenticated transaction over the personal Cloudflare relay. The relay carries
+/// only the G7 challenge and sealed request; the chamber key remains in the Keychain.
+final class RemoteChamberTransport: ChamberExchange {
+    private let session: URLSession
+    private let task: URLSessionWebSocketTask
+    private let secret: SymmetricKey
+    private let started = DispatchTime.now()
+    private let mutation: Bool
+
+    init(relay: Relay, key: Data, operation: String) throws {
+        guard key.count == 32, let url = URL(string: relay.origin + "/v1/control") else { throw VaultError.invalid }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = operation == "history" || operation == "files" ? 20 : 12
+        session = URLSession(configuration: config)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: config.timeoutIntervalForRequest)
+        request.setValue("Bearer " + relay.token, forHTTPHeaderField: "Authorization")
+        task = session.webSocketTask(with: request)
+        secret = SymmetricKey(data: key)
+        mutation = operation == "control"
+    }
+
+    func exchange(_ data: Data) async throws -> Data {
+        guard data.count <= 8192 - 28 else { throw VaultError.invalid }
+        var identifier = [UInt8](repeating: 0, count: 16)
+        guard SecRandomCopyBytes(kSecRandomDefault, 16, &identifier) == errSecSuccess else { throw VaultError.invalid }
+        let id = Data(identifier)
+        task.resume()
+        let challengeMessage = try await receive()
+        guard challengeMessage.count == 33, challengeMessage.first == 1,
+              challengeMessage.dropFirst().prefix(16) == id else { throw VaultError.network }
+        let question = Data(challengeMessage.suffix(16))
+        if mutation && DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds > 2_500_000_000 {
+            throw VaultError.network
+        }
+        guard let sealed = try? AES.GCM.seal(data, using: secret,
+            authenticating: Data("LCARS-G7/1/request".utf8) + question).combined else { throw VaultError.invalid }
+        try await send(Data([2]) + id + sealed)
+        let responseMessage = try await receive()
+        guard responseMessage.count >= 45, responseMessage.first == 2,
+              responseMessage.dropFirst().prefix(16) == id else { throw VaultError.network }
+        let response = Data(responseMessage.suffix(from: 17))
+        let aad = Data("LCARS-G7/1/reply".utf8) + question + response.prefix(12)
+        guard let box = try? AES.GCM.SealedBox(combined: response),
+              let result = try? AES.GCM.open(box, using: secret, authenticating: aad) else {
+            throw VaultError.network
+        }
+        task.cancel(with: .goingAway, reason: nil)
+        return result
+    }
+
+    func cancel() {
+        task.cancel(with: .goingAway, reason: nil)
+        session.finishTasksAndInvalidate()
+    }
+
+    private func receive() async throws -> Data {
+        try await withCheckedThrowingContinuation { callback in
+            task.receive { result in
+                switch result {
+                case .success(.data(let data)): callback.resume(returning: data)
+                case .success(.string): callback.resume(throwing: VaultError.invalid)
+                case .failure: callback.resume(throwing: VaultError.network)
+                @unknown default: callback.resume(throwing: VaultError.invalid)
+                }
+            }
+        }
+    }
+
+    private func send(_ data: Data) async throws {
+        try await withCheckedThrowingContinuation { callback in
+            task.send(.data(data)) { error in
+                if let error { callback.resume(throwing: error) }
+                else { callback.resume() }
+            }
+        }
     }
 }

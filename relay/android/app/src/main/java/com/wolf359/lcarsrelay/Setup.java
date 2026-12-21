@@ -99,7 +99,7 @@ public final class Setup extends Activity {
         setContentView(view);
         label("P1S   /   G7   •   CAMERA",23,ORANGE);
         status=label("未启动",19,BLUE);
-        label("只转发打印仓画面。有人查看时连接打印机，停止查看约 12 秒后断开取帧。中继服务需保持运行。",14,GREY);
+        label("转发打印仓画面，并按需转发已配对 iPhone 的加密仓温控制。有人查看时连接打印机，停止查看约 12 秒后断开取帧。中继服务需保持运行。",14,GREY);
         ip=field("01   打印机局域网 IPv4","192.168.1.100",false);
         code=field("02   打印机访问码","8 位 LAN 访问码",true);
         host=field("03   中继地址","https://…workers.dev",false);

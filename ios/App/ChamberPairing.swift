@@ -13,7 +13,7 @@ import VisionKit
     private weak var scanner: DataScannerViewController?
     private var callback: CheckedContinuation<Data, Error>?
     private var epoch = 0
-    private var links: [UUID: ChamberTransport] = [:]
+    private var links: [UUID: ChamberExchange] = [:]
     private var pairing = false
     private var writing = false
 
@@ -49,11 +49,16 @@ import VisionKit
         peer = nil
     }
 
-    private func query(_ p: Peer, _ request: [String: Any]) async throws -> [String: Any] {
+    private func query(_ p: Peer, _ request: [String: Any], relay: Relay? = nil) async throws -> [String: Any] {
         guard let op = request["op"] as? String, links.count < 4,
               UIApplication.shared.applicationState == .active else { throw VaultError.invalid }
         let id = UUID()
-        let client = try ChamberTransport(host: p.host, key: p.key, operation: op)
+        let client: ChamberExchange
+        if let relay {
+            client = try RemoteChamberTransport(relay: relay, key: p.key, operation: op)
+        } else {
+            client = try ChamberTransport(host: p.host, key: p.key, operation: op)
+        }
         let mine = epoch
         links[id] = client
         defer { links.removeValue(forKey: id) }
@@ -65,7 +70,7 @@ import VisionKit
         return value
     }
 
-    func request(_ message: [String: Any]) async throws -> Any {
+    func request(_ message: [String: Any], relay: Relay?) async throws -> Any {
         guard let peer, let request = message["request"] as? [String: Any],
               let op = request["op"] as? String, ["state", "control", "history", "files"].contains(op)
             else { throw VaultError.invalid }
@@ -74,7 +79,7 @@ import VisionKit
             writing = true
         }
         defer { if op == "control" { writing = false } }
-        return try await query(peer, request)
+        return try await query(peer, request, relay: relay)
     }
 
     func pair(_ m: [String: Any]) async throws -> String {

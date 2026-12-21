@@ -75,7 +75,7 @@ readout = project.main_group.new_file('Shared/Readout.swift')
       'TARGETED_DEVICE_FAMILY' => '1,2', 'SWIFT_VERSION' => '5.0',
       'IPHONEOS_DEPLOYMENT_TARGET' => '16.2', 'GENERATE_INFOPLIST_FILE' => 'NO',
       'INFOPLIST_FILE' => "#{folder}/Info.plist", 'CURRENT_PROJECT_VERSION' => ENV.fetch('LCARS_BUILD', '10100'),
-      'MARKETING_VERSION' => '1.0.1', 'SKIP_INSTALL' => main ? 'NO' : 'YES',
+      'MARKETING_VERSION' => '1.0.2', 'SKIP_INSTALL' => main ? 'NO' : 'YES',
       'LD_RUNPATH_SEARCH_PATHS' => main ? '$(inherited) @executable_path/Frameworks' : '$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks',
       'CODE_SIGN_STYLE' => 'Automatic', 'ENABLE_USER_SCRIPT_SANDBOXING' => 'YES'
     })

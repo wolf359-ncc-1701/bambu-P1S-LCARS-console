@@ -63,7 +63,7 @@ private func isLocal(_ url: URL?) -> Bool {
             relay = try Relay.load()
             return ["chamberHost": try chamber.load(), "user": try Vault.read("cloud"), "serial": relay?.serial ?? "", "origin": relay?.origin ?? "",
                     "supported": reporter.supported, "enabled": reporter.enabled] as [String: Any]
-        case "g7": return try await chamber.request(m)
+        case "g7": return try await chamber.request(m, relay: relay)
         case "g7Pair": return try await chamber.pair(m)
         case "g7Forget": try chamber.forget()
         case "sound": return try cues.handle(m)

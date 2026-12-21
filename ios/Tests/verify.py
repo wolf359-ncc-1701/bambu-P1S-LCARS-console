@@ -32,7 +32,7 @@ def verify(src, dest):
         sums={name:sha for sha,name in (row.split() for row in outer.read('SHA256SUMS.txt').decode().splitlines())}
         assert len(sums)==2
         for v in ['Full','Lite']:
-            name='P1S-LCARS-1.0.1-'+v+'-unsigned.ipa'
+            name='P1S-LCARS-1.0.2-'+v+'-unsigned.ipa'
             source=outer.read(name)
             assert digest(source)==sums[name]
             with zipfile.ZipFile(io.BytesIO(source)) as z:
@@ -42,7 +42,7 @@ def verify(src, dest):
                 assert all(n.startswith(base) or n=='Payload/' for n in paths)
                 assert not any(n.endswith(('.p12','.mobileprovision','Smoke.js','web.zip','.env','.jks','.map')) or '/_CodeSignature/' in n or '..' in pathlib.PurePosixPath(n).parts for n in paths)
                 info=plistlib.loads(z.read(base+'Info.plist'))
-                assert info['CFBundleShortVersionString']=='1.0.1'
+                assert info['CFBundleShortVersionString']=='1.0.2'
                 assert info['CFBundleIdentifier']=='com.wolf359.p1slcars'
                 assert info['MinimumOSVersion']=='16.2'
                 assert not info.get('NSAppTransportSecurity',{}).get('NSAllowsArbitraryLoads')

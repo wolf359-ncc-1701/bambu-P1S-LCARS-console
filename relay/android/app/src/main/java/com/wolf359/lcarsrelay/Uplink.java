@@ -17,6 +17,8 @@ public final class Uplink extends Service {
     static volatile boolean running;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService frames = Executors.newSingleThreadExecutor();
+    private final ControlLink controls = new ControlLink();
+    private final ExecutorService closes = Executors.newSingleThreadExecutor();
     private OkHttpClient http = new OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false).pingInterval(25,TimeUnit.SECONDS)
         .connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).build();
@@ -97,6 +99,9 @@ public final class Uplink extends Service {
                     if (!busy) startStream(s);
                 });
             }
+            @Override public void onMessage(WebSocket s, ByteString bytes) {
+                if (!controls.handle(s, bytes)) s.close(1003, "invalid control");
+            }
             @Override public void onClosed(WebSocket s,int code,String reason) { main.post(() -> lost(s,0)); }
             @Override public void onClosing(WebSocket s,int code,String reason) {
                 s.close(1000, null);
@@ -120,7 +125,7 @@ public final class Uplink extends Service {
         socket = null;
         until = 0;
         main.removeCallbacks(expire);
-        closeCamera();
+        closeCameraAsync();
         if (code == 401 || code == 403 || code == 409 || (code >= 300 && code < 400)) {
             state = code == 409 ? "另一台上传端已连接" : "请检查 HTTPS 域名、发布密钥和访问策略";
             stopSelf();
@@ -134,7 +139,7 @@ public final class Uplink extends Service {
     private final Runnable expire = () -> {
         if (SystemClock.elapsedRealtime() < until) return;
         until = 0;
-        closeCamera();
+        closeCameraAsync();
         if (socket != null) status("在线 · 等待查看");
     };
     private boolean wanted(WebSocket s) {
@@ -143,6 +148,14 @@ public final class Uplink extends Service {
     private void closeCamera() {
         SSLSocket local = camera;
         if (local != null) try { local.close(); } catch (IOException ignored) {}
+    }
+
+    private void closeCameraAsync() {
+        SSLSocket local = camera;
+        if (local == null) return;
+        closes.execute(() -> {
+            try { local.close(); } catch (IOException ignored) {}
+        });
     }
 
     private void startStream(WebSocket s) {
@@ -198,8 +211,10 @@ public final class Uplink extends Service {
         WebSocket s = socket;
         socket = null;
         if (s != null) s.cancel();
-        closeCamera();
         frames.shutdownNow();
+        controls.close();
+        closeCameraAsync();
+        closes.shutdown();
         http.dispatcher().cancelAll();
         http.connectionPool().evictAll();
         http.dispatcher().executorService().shutdown();
