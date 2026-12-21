@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lcars-camera",
+  "main": "worker.mjs",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "CAMERA", "class_name": "Camera" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Camera"] }]
+}

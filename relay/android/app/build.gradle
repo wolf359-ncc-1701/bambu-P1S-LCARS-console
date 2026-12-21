@@ -1,0 +1,18 @@
+plugins { id 'com.android.application' }
+android {
+  namespace 'com.wolf359.lcarsrelay'
+  compileSdk 36
+  defaultConfig {
+    applicationId 'com.wolf359.lcarsrelay'
+    minSdk 26
+    targetSdk 36
+    versionCode 1
+    versionName '1.0.0'
+  }
+  buildTypes {
+    release { minifyEnabled false }
+  }
+}
+dependencies {
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}

@@ -1,5 +1,8 @@
 # Bambu P1S LCARS Console
 
+> **iPhone 独立分支**　[签名、系统组件与 G7 公网画面配置指南](./docs/iOS-G7.zh.md) · [构建和测试中继](./relay/README.md)
+> 在本分支的 iPhone 工作流下载未签名 Full 或 Lite。下面的 Android 正式版说明仍适用于原控制台。
+
 [English](./README.md) · [简体中文](./README.zh.md) · [V1.3.6](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.6) · [MIT](./LICENSE)
 
 面向横屏常驻设备的 P1S 控制台，基于 [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen)。主页显示打印进度、设备线框和摄像头。打印控制、AMS、文件及设置分列在左侧。点击顶部状态可查看告警记录。

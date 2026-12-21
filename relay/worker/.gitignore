@@ -1,0 +1,13 @@
+.dev.vars*
+.wrangler/
+*.secret
+*.local.json
+.env*
+node_modules/
+*.pem
+*.key
+g7.json
+iphone.json
+pending.json
+secrets.json
+.lcars-camera/

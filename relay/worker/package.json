@@ -1,0 +1,14 @@
+{
+  "name": "lcars-private-camera",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test.mjs commissioning.mjs",
+    "deploy": "node setup.mjs",
+    "check": "node setup.mjs --check",
+    "verify": "node setup.mjs --verify",
+    "rotate": "node setup.mjs --rotate"
+  },
+  "engines": { "node": ">=22.19.0" },
+  "devDependencies": { "wrangler": "4.176.0", "miniflare": "5.20261216.0" }
+}

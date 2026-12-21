@@ -1,5 +1,8 @@
 # Bambu P1S LCARS Console
 
+> **Standalone iPhone branch** · [Setup, signing and camera guide (中文)](./docs/iOS-G7.zh.md) · [Relay builds and tests](./relay/README.md)
+> The iPhone workflow produces unsigned Full and Lite builds. The Android release instructions below still refer to the original console.
+
 [English](./README.md) · [简体中文](./README.zh.md) · [V1.3.6](https://github.com/wolf359-ncc-1701/bambu-P1S-LCARS-console/releases/tag/V1.3.6) · [MIT](./LICENSE)
 
 An always-on landscape console for the Bambu Lab P1S, based on [bambulab-p1screen](https://github.com/0x5e/bambulab-p1screen). The five sections cover job status and camera, engineering, AMS, print files and timelapses, and settings. Select the condition indicator for the alert log.
