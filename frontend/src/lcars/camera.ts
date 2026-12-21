@@ -15,7 +15,15 @@
    does not carry it. */
 import { reactive } from 'vue'
 import { getCurrentDevice } from '../utils/device'
-import { lanTarget } from '../printer'
+import { client, lanTarget } from '../printer'
+import { frameData, handset, ios } from './ios'
+
+// A relay belongs to one selected cloud printer. It must never turn on LAN MQTT or FTPS.
+export const relaySerial = () => {
+  if (!ios || client.isDemo || !handset.serial) return ''
+  const selected = getCurrentDevice()
+  return selected && selected.from !== 'local' && selected.serial === handset.serial ? selected.serial : ''
+}
 
 export type CamStatus = 'off' | 'cloud' | 'nodevice' | 'connecting' | 'live' | 'retry' | 'snap'
 /* live: a continuous stream. snap: one picture, then the connection closes for cam.snapS seconds, so the
@@ -129,6 +137,10 @@ export class FrameReader {
 }
 
 let ws: WebSocket | null = null
+let generation = 0
+let polling = false
+let pollTimer = 0
+let lastId = ''
 let users = 0
 let attempt = 0
 let retryTimer = 0
@@ -144,6 +156,9 @@ const tunnelUrl = (host: string) => {
 }
 
 const close = () => {
+  generation++
+  polling = false
+  window.clearTimeout(pollTimer)
   window.clearTimeout(stallTimer)
   if (ws) {
     const s = ws
@@ -155,6 +170,7 @@ const close = () => {
 
 /* forget the picture of the previous camera, so another printer never shows it */
 const clearFrame = () => {
+  lastId = ''
   if (cam.url) oldUrls.push(cam.url)
   while (oldUrls.length) URL.revokeObjectURL(oldUrls.shift()!)
   cam.url = ''
@@ -172,11 +188,12 @@ const stop = () => {
   window.clearTimeout(snapTimer)
   close()
   cam.status = 'off'
+  if (ios) clearFrame()
   cam.fps = 0
 }
 
-const publish = (jpeg: Uint8Array) => {
-  const now = Date.now()
+const publish = (jpeg: Uint8Array, age = 0) => {
+  const now = Date.now() - age
   if (cam.frameAt) {
     const gap = (now - cam.frameAt) / 1000
     if (gap > 0) cam.fps = cam.fps ? cam.fps * .7 + (1 / gap) * .3 : 1 / gap
@@ -225,6 +242,36 @@ const fail = (why: string) => {
   retryTimer = window.setTimeout(open, delay)
 }
 
+type RemoteFrame = { status: number, data?: string, age?: number, id?: string }
+const pull = async (serial: string, gen: number) => {
+  if (!ios || gen !== generation) return
+  if (!wanted() || relaySerial() !== serial) { stop(); return }
+  const started = Date.now()
+  try {
+    const res = await ios.call<RemoteFrame>({ op: 'frame', serial, last: lastId })
+    if (gen !== generation) return
+    if (!wanted() || relaySerial() !== serial) { stop(); return }
+    if (res.status === 200 && res.id && res.data && res.id !== lastId) {
+      const age = Math.max(0, Number(res.age) || 0) + Math.max(0, Date.now() - started)
+      if (age > 6000) throw Error('stale')
+      const jpeg = frameData(res.data)
+      lastId = res.id
+      publish(jpeg, age)
+    } else if (res.status !== 204) {
+      if (res.status === 401 || res.status === 403) { clearFrame(); attempt = 4 }
+      fail('HTTP ' + res.status)
+      return
+    } else if (cam.frameAt && Date.now() - cam.frameAt > 6000 && cam.mode === 'live') {
+      clearFrame()
+      cam.status = 'connecting'
+    }
+    // publish() may have ended a snapshot or the session.
+    if (gen === generation) pollTimer = window.setTimeout(() => void pull(serial, gen), 1200)
+  } catch {
+    if (gen === generation) fail('relay')
+  }
+}
+
 const open = () => {
   window.clearTimeout(retryTimer)
   window.clearTimeout(snapTimer)
@@ -232,6 +279,17 @@ const open = () => {
   // a retry may fire after the last viewer left, the page hid or the camera was turned off
   if (!wanted()) {
     stop()
+    return
+  }
+  const serial = relaySerial()
+  if (serial) {
+    const key = 'ios:' + handset.revision + ':' + serial
+    if (target !== key) clearFrame()
+    target = key
+    cam.status = 'connecting'
+    polling = true
+    armStall()
+    void pull(serial, generation)
     return
   }
   // the camera is on the LAN whatever carries status and control
@@ -273,15 +331,16 @@ const sync = () => {
   window.clearTimeout(graceTimer)
   if (wanted()) {
     const dev = lanTarget()
-    const key = dev ? `${dev.ip}|${dev.code}` : ''
-    if (!ws && cam.status !== 'retry' && cam.status !== 'snap') open()
+    const serial = relaySerial()
+    const key = serial ? 'ios:' + handset.revision + ':' + serial : dev ? dev.ip + '|' + dev.code : ''
+    if (!polling && !ws && cam.status !== 'retry' && cam.status !== 'snap') open()
     // a new address or code (or none) also applies while waiting between snapshots or retries
     else if (key !== target) open()
     return
   }
   // turned off, hidden, or nothing open: stop at once (a snapshot wait gets the grace too,
   // so moving between two views does not take an extra frame)
-  if (!cam.enabled || document.hidden || (!ws && cam.status !== 'snap')) {
+  if (ios || !cam.enabled || document.hidden || (!ws && cam.status !== 'snap')) {
     stop()
     return
   }
@@ -306,6 +365,7 @@ export const releaseCamera = () => {
 /* after a device switch or a new access code */
 export const restartCamera = () => {
   attempt = 0
+  if (ios) clearFrame()
   if (wanted()) open()
   else stop()
 }

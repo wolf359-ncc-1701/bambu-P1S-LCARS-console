@@ -226,11 +226,13 @@ import { BUILD, type Cam } from '../plant3d'
 import { stage } from '../stage'
 import { play } from '../sfx'
 import { FALLBACK_ROWS, usePlantModel } from '../plantModel'
-import { cam } from '../camera'
+import { cam, relaySerial } from '../camera'
 import { standby } from '../standby'
 import { gcode } from '../gcode'
 import LSkip from '../components/LSkip.vue'
 import { lanTarget } from '../../printer'
+import { demo } from '../demo'
+import { ios } from '../ios'
 import LViewscreen from '../components/LViewscreen.vue'
 import LCodeElbow from '../components/LCodeElbow.vue'
 import LPbar from '../components/LPbar.vue'
@@ -400,7 +402,8 @@ const canSkip = computed(() => {
 watch(canSkip, (on) => { if (!on) skipOpen.value = false })
 const showCam = computed(() => {
   void device.value // re-read the link with each report
-  return cam.enabled && connected.value && !!lanTarget()
+  void connected.value
+  return cam.enabled && (ios ? !demo.on && !!relaySerial() : connected.value && !!lanTarget())
 })
 useVoiceSurface({
   name: 'home',
@@ -447,7 +450,10 @@ watch(() => route.fullPath, () => {
 }, { immediate: true })
 watch(showCam, (on) => {
   if (!on) camBig.value = false
-  else camShownAt.value = Date.now()
+  else {
+    camShownAt.value = Date.now()
+    if (ios && route.query.v === 'camera') camBig.value = true
+  }
 })
 
 /* ---- readouts ---- */

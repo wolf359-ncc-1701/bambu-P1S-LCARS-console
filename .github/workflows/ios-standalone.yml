@@ -1,0 +1,53 @@
+name: iPhone · LCARS unsigned
+on:
+  push:
+    branches: [ios/v1.3.6-g7]
+    paths:
+      - 'ios/**'
+      - 'frontend/**'
+      - 'packages/**'
+      - 'package*.json'
+      - '.github/workflows/ios-standalone.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 28
+    env:
+      LCARS_IOS: "1"
+      LEGACY: "0"
+      TAG_NAME: "V1.3.6-iOS"
+      LCARS_BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tools
+        run: |
+          xcodebuild -version
+          ruby -v
+          xcodebuild -showsdks
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:web
+      - name: Build arm64 device apps with the iOS SDK
+        run: bash ios/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LCARS-iphone-unsigned
+          path: dist/ios/
+          if-no-files-found: error
+          retention-days: 21
+      - name: Exercise WKWebView on an iPhone simulator
+        run: bash ios/test-simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iPhone-simulator
+          path: dist/simulator/
+          if-no-files-found: ignore
+          retention-days: 7

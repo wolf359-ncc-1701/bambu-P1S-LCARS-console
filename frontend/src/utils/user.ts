@@ -26,7 +26,7 @@ const normalizeCloudUser = (value: unknown): UserRecord => {
 
 export const getCloudUser = (): UserRecord | null => {
   try {
-    const raw = localStorage.getItem(CLOUD_USER_STORAGE_KEY)
+    const raw = window.lcarsIOS ? window.lcarsIOS.user : localStorage.getItem(CLOUD_USER_STORAGE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object') return null
@@ -42,10 +42,15 @@ export const getCloudUser = (): UserRecord | null => {
 }
 
 export const setCloudUser = (user: UserRecord) => {
-  localStorage.setItem(CLOUD_USER_STORAGE_KEY, JSON.stringify(normalizeCloudUser(user)))
+  const json = JSON.stringify(normalizeCloudUser(user))
+  const app = window.lcarsIOS
+  if (app) return app.call({ op: 'user', user: json }).then(() => { app.user = json })
+  localStorage.setItem(CLOUD_USER_STORAGE_KEY, json)
 }
 
 export const removeCloudUser = () => {
+  const app = window.lcarsIOS
+  if (app) return app.call({ op: 'user', user: '' }).then(() => { app.user = '' })
   localStorage.removeItem(CLOUD_USER_STORAGE_KEY)
 }
 

@@ -1,0 +1,214 @@
+import UIKit
+import WebKit
+import UniformTypeIdentifiers
+
+private let rootPage = URL(string: "lcars://localhost/index.html")!
+private func isLocal(_ url: URL?) -> Bool {
+    url?.scheme == "lcars" && url?.host == "localhost" && url?.port == nil && url?.user == nil && url?.password == nil
+}
+
+// Nothing listens on a TCP port. Only files inside the signed web bundle can load as local content.
+@MainActor final class Assets: NSObject, WKURLSchemeHandler {
+    private let root = Bundle.main.bundleURL.appendingPathComponent("Web", isDirectory: true).standardizedFileURL
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let url = task.request.url, isLocal(url), task.request.httpMethod == "GET",
+              !url.path.contains(".."), !url.path.contains("\\") else {
+            task.didFailWithError(URLError(.unsupportedURL)); return
+        }
+        let file = root.appendingPathComponent(url.path == "/" ? "index.html" : url.path).standardizedFileURL
+        guard file.path.hasPrefix(root.path + "/"), let data = try? Data(contentsOf: file, options: .mappedIfSafe) else {
+            task.didFailWithError(URLError(.fileDoesNotExist)); return
+        }
+        let ext = file.pathExtension.lowercased()
+        let types = ["html":"text/html", "js":"text/javascript", "json":"application/json", "css":"text/css",
+                     "svg":"image/svg+xml", "woff2":"font/woff2", "mp3":"audio/mpeg", "wasm":"application/wasm"]
+        let mime = types[ext] ?? UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+        let response = URLResponse(url: url, mimeType: mime, expectedContentLength: data.count,
+                                   textEncodingName: mime.hasPrefix("text/") ? "utf-8" : nil)
+        task.didReceive(response)
+        task.didReceive(data)
+        task.didFinish()
+    }
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+}
+
+@MainActor final class NativeAPI: NSObject, WKScriptMessageHandlerWithReply {
+    let brokers = BrokerLinks()
+    let reporter = ProgressReporter()
+    var onReady: (() -> Void)?
+    var relay: Relay?
+    var authEpoch = 0
+    var frameRequests = 0
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, isLocal(message.frameInfo.request.url),
+              let object = message.body as? [String: Any], let op = object["op"] as? String else {
+            replyHandler(nil, "Origin not allowed"); return
+        }
+        Task { @MainActor in
+            do { replyHandler(try await self.perform(op, object), nil) }
+            catch VaultError.invalid { replyHandler(nil, "Invalid request") }
+            catch VaultError.unavailable { replyHandler(nil, "Keychain unavailable") }
+            catch { replyHandler(nil, "Connection failed") }
+        }
+    }
+
+    private func perform(_ op: String, _ m: [String: Any]) async throws -> Any {
+        switch op {
+        case "bootstrap":
+            relay = try Relay.load()
+            return ["user": try Vault.read("cloud"), "serial": relay?.serial ?? "", "origin": relay?.origin ?? "",
+                    "supported": reporter.supported, "enabled": reporter.enabled] as [String: Any]
+        case "ready": onReady?()
+        case "user":
+            guard let user = m["user"] as? String else { throw VaultError.invalid }
+            try Vault.put("cloud", user)
+            authEpoch += 1
+            if user.isEmpty {
+                brokers.reset()
+                relay = nil
+                try Vault.put("viewer", "")
+                await reporter.clear()
+            }
+        case "http": return try await HTTPS.cloud(m)
+        case "open":
+            guard let id = m["id"] as? Int, let host = m["host"] as? String else { throw VaultError.invalid }
+            try brokers.open(id,host)
+        case "write":
+            guard let id = m["id"] as? Int, let data = m["bytes"] as? String else { throw VaultError.invalid }
+            try brokers.write(id,data)
+        case "close": if let id = m["id"] as? Int { brokers.finish(id) }
+        case "relay":
+            guard let serial = m["serial"] as? String, let origin = m["origin"] as? String,
+                  let token = m["token"] as? String else { throw VaultError.invalid }
+            let item = try Relay(serial: serial, origin: origin, token: token)
+            let mine = authEpoch
+            let result = try await HTTPS.picture(item, probe: true)
+            guard mine == authEpoch else { throw VaultError.invalid }
+            if result["status"] as? Int == 200 {
+                try item.save()
+                relay = item
+                authEpoch += 1
+            }
+            return result
+        case "forget":
+            try Vault.put("viewer", "")
+            authEpoch += 1
+            relay = nil
+        case "frame":
+            guard let relay, let serial = m["serial"] as? String, serial == relay.serial,
+                  UIApplication.shared.applicationState == .active, frameRequests < 2 else { throw VaultError.invalid }
+            frameRequests += 1
+            defer { frameRequests -= 1 }
+            let mine = authEpoch
+            let picture = try await HTTPS.picture(relay, probe: false, last: m["last"] as? String ?? "")
+            guard mine == authEpoch, UIApplication.shared.applicationState == .active else { throw VaultError.invalid }
+            return picture
+        case "activity":
+            await reporter.setEnabled(m["enabled"] as? Bool == true)
+            return reporter.enabled
+        case "status": return await reporter.accept(m)
+        case "end": await reporter.clear()
+        case "availability": return ["supported": reporter.supported, "enabled": reporter.enabled]
+        #if targetEnvironment(simulator)
+        case "testResult":
+            if ProcessInfo.processInfo.arguments.contains("-lcars-smoke"), let result = m["result"] as? String {
+                let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("smoke.txt")
+                try result.write(to: path, atomically: true, encoding: .utf8)
+            }
+        #endif
+        default: throw VaultError.invalid
+        }
+        return true
+    }
+}
+
+@MainActor final class Console: UIViewController, WKNavigationDelegate {
+    private let api = NativeAPI()
+    private var page: WKWebView!
+    private var ready = false
+    private var pending: ConsolePage?
+    private let problem = UIButton(type: .system)
+    override var prefersStatusBarHidden: Bool { true }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { [.bottom] }
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.setURLSchemeHandler(Assets(), forURLScheme: "lcars")
+        let bridge = config.userContentController
+        bridge.addScriptMessageHandler(api, contentWorld: .page, name: "lcars")
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-lcars-smoke"),
+           let url = Bundle.main.url(forResource: "Smoke", withExtension: "js"),
+           let source = try? String(contentsOf: url, encoding: .utf8) {
+            bridge.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        #endif
+        page = WKWebView(frame: .zero, configuration: config)
+        api.brokers.page = page
+        api.onReady = { [weak self] in
+            self?.ready = true
+            self?.problem.isHidden = true
+            if let p = self?.pending { self?.route(p) }
+        }
+        page.navigationDelegate = self
+        page.isOpaque = false
+        page.backgroundColor = .black
+        page.scrollView.contentInsetAdjustmentBehavior = .never
+        page.scrollView.bounces = false
+        page.scrollView.pinchGestureRecognizer?.isEnabled = false
+        page.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(page)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            page.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            page.topAnchor.constraint(equalTo: safe.topAnchor),
+            page.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
+        ])
+        problem.setTitle("LCARS  ·  轻触重试", for: .normal)
+        problem.tintColor = .systemOrange
+        problem.backgroundColor = .black
+        problem.frame = view.bounds
+        problem.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        problem.addTarget(self, action: #selector(loadConsole), for: .touchUpInside)
+        view.addSubview(problem)
+        loadConsole()
+    }
+    @objc private func loadConsole() {
+        problem.isHidden = true
+        ready = false
+        api.brokers.reset()
+        page.load(URLRequest(url: rootPage))
+        DispatchQueue.main.asyncAfter(deadline: .now()+14) { [weak self] in
+            if self?.ready == false { self?.problem.isHidden = false }
+        }
+    }
+    func route(_ target: ConsolePage) {
+        guard ready else { pending = target; return }
+        pending = nil
+        page.callAsyncJavaScript("window.lcarsIOS.navigate(target)", arguments: ["target": target.rawValue],
+                                 in: nil, contentWorld: .page, completionHandler: nil)
+    }
+    func lifecycle(_ state: String) {
+        guard ready else { return }
+        page.callAsyncJavaScript("window.__P1ScreenOnAppLifecycle?.(state)", arguments: ["state":state],
+                                 in: nil, contentWorld: .page, completionHandler: nil)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let url = action.request.url
+        decisionHandler(action.targetFrame?.isMainFrame == true && isLocal(url) &&
+                         ["/","/index.html"].contains(url?.path ?? "") ? .allow : .cancel)
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadConsole() }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { problem.isHidden = false }
+    }
+}

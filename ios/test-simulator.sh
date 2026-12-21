@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export LCARS_SIMULATOR_TEST=1
+bash bootstrap.sh
+xcrun simctl list runtimes
+udid=$(xcrun simctl list devices available -j | python3 -c '
+import json,sys,re
+devices=json.load(sys.stdin)["devices"]
+rows=[(int(m.group(1)), int(m.group(2)), x["name"], x["udid"])
+      for k,v in devices.items() if (m:=re.search(r"iOS-(\d+)-(\d+)",k)) and int(m.group(1))>=18
+      for x in v if x["name"].startswith("iPhone") and x["isAvailable"]]
+print(sorted(rows, key=lambda x:(-x[0],-x[1],"Pro" not in x[2],x[2]))[0][-1])')
+echo "Using simulator $udid"
+xcrun simctl boot "$udid" || true
+xcodebuild -project LCARS.xcodeproj -scheme LCARS -configuration Debug \
+  -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/Derived" \
+  ONLY_ACTIVE_ARCH=YES build -quiet
+xcrun simctl bootstatus "$udid" -b
+app="$PWD/Derived/Build/Products/Debug-iphonesimulator/LCARS.app"
+id=com.wolf359.p1slcars
+xcrun simctl install "$udid" "$app"
+xcrun simctl launch "$udid" "$id" -lcars-smoke
+path=$(xcrun simctl get_app_container "$udid" "$id" data)
+report="$path/Documents/smoke.txt"
+for i in {1..55}; do if [[ -s "$report" ]]; then break; fi; sleep 1; done
+mkdir -p ../dist/simulator
+xcrun simctl io "$udid" screenshot ../dist/simulator/chamber.png
+if [[ ! -s "$report" ]]; then
+  xcrun simctl spawn "$udid" log show --last 75s --predicate 'process == "LCARS"' --style compact | tail -40 || true
+  echo 'No WKWebView test result'; exit 1
+fi
+cp "$report" ../dist/simulator/
+cat "$report"; echo
+grep -q '^PASS' "$report"
+xcrun simctl openurl "$udid" 'p1slcars://connection'
+sleep 3
+xcrun simctl io "$udid" screenshot ../dist/simulator/connection.png

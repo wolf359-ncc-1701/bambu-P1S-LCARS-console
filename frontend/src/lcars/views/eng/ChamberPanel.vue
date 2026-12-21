@@ -28,10 +28,21 @@
       <div class="unset stg" data-o="2">
         <div class="nm">{{ t('x.ch_unset') }}</div>
         <div class="ds">{{ t('x.ch_cfg') }}</div>
-        <LBtn class="go-cfg" :label="t('x.nav_settings')" tone="o3" shape="pr" dot @press="router.replace('/setting')" />
+        <LBtn class="go-cfg" :label="t('x.nav_settings')" tone="o3" shape="pr" dot @press="router.replace(ios ? '/setting?v=chamber' : '/setting')" />
       </div>
     </template>
 
+    <template v-else-if="ios">
+      <div class="stat stg" data-o="2">
+        <div class="nm">{{ t('x.ch_now') }}</div>
+        <div class="tnow num">{{ ok ? ch.temp.toFixed(1) : '--' }}<span class="u">°{{ ch.unit }}</span></div>
+      </div>
+      <div class="modes stg" data-o="2">
+        <LBtn class="reader" :label="t('x.o_chamber')" tone="c3" shape="pr" @press="router.replace('/setting?v=chamber')" />
+      </div>
+      <div class="subs stg c-g5" data-o="3">G7 · {{ langIOS ? '恒温由 G7 执行 · 只读' : 'CONTROL AT G7 · READ ONLY' }}</div>
+      <div class="body stg" data-o="3"><LChamberChart /></div>
+    </template>
     <template v-else>
       <!-- status -->
       <div class="stat stg" data-o="2">
@@ -146,6 +157,7 @@ import {
 import { anchors, useCamera } from '../../plant3d'
 import { WIFI_CEIL_TEMP } from '../../chamberPid'
 import { demo } from '../../demo'
+import { ios } from '../../ios'
 import { stage } from '../../stage'
 import { pad2, usePlant } from '../../systems'
 import { confirmPanel, keypad, notice, run } from '../../ui'
@@ -156,7 +168,8 @@ import LHoloPrinter from '../../components/LHoloPrinter.vue'
 import { holoSupported } from '../../holo/gl'
 import LSlider from '../../components/LSlider.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const langIOS = computed(() => locale.value.startsWith('zh'))
 const router = useRouter()
 const { systems, active } = usePlant()
 const holo = ref(holoSupported())
@@ -371,6 +384,7 @@ svg.view.hand > *, svg.view.hand g > * { opacity: 0 !important; }
 .unset { position: absolute; left: 232px; top: 10px; width: 300px; }
 .go-cfg { position: relative; margin-top: 14px; width: 160px; height: 40px; }
 
+.reader { position: absolute; top: 10px; width: 155px; height: 40px; }
 .stat { position: absolute; left: 232px; top: 0; width: 138px; height: 60px; }
 .tnow { font-size: 28px; line-height: 30px; }
 .tnow[data-sys] { opacity: 1; }

@@ -135,7 +135,7 @@
           </template>
         </div>
       </van-tab>
-      <van-tab name="lan">
+      <van-tab v-if="!ios" name="lan">
         <template #title>
           <span class="device-mode-tab-title">
             <i-material-symbols-lan-outline-rounded />
@@ -216,7 +216,9 @@ import {
   type CloudPreference,
   type LoginSuccessResult,
 } from '@bambulab-p1screen/printer-api'
-import { CLOUD_BASE_URLS, CLOUD_MQTT_BROKERS, connectPrinter, createApiUrl, createMqttUrl } from '../../printer'
+import { ios, resetRelay } from '../../lcars/ios'
+import { restartCamera } from '../../lcars/camera'
+import { CLOUD_BASE_URLS, CLOUD_MQTT_BROKERS, connectPrinter, disconnectPrinter, createApiUrl, createMqttUrl } from '../../printer'
 import { ROUTE_NAME } from '../../router/names'
 import { addDevice, getDevices, removeDevice, setCurrentDevice } from '../../utils/device'
 import { markDeviceListPopupRestore } from '../../utils/navigation'
@@ -403,7 +405,7 @@ const buildCloudUser = (result: LoginSuccessResult): UserRecord => {
 
 const saveCloudLoginResult = async (result: LoginSuccessResult) => {
   const user = buildCloudUser(result)
-  setCloudUser(user)
+  await setCloudUser(user)
   cloudUser.value = user
   await Promise.all([
     refreshCloudPreference(),
@@ -526,8 +528,13 @@ const loginWithVerificationCode = (cloud: CloudClient) => {
   return cloud.loginWithVerificationCode(verificationCode.value)
 }
 
-const handleLogout = () => {
-  removeCloudUser()
+const handleLogout = async () => {
+  try { await removeCloudUser() } catch { showToast('KEYCHAIN'); return }
+  if (ios) {
+    disconnectPrinter()
+    resetRelay()
+    restartCamera()
+  }
   getDevices()
     .filter(device => device.from !== 'local')
     .forEach(device => removeDevice(device.serial))
@@ -554,19 +561,20 @@ const handleAddCloudDevice = async (device: {
   const tempClient = new PrinterClient()
   addingCloudDeviceSerial.value = device.serial
   try {
-    const lanIP = await getCloudDeviceLANIP(tempClient, user, device.serial)
+    const lanIP = ios ? '' : await getCloudDeviceLANIP(tempClient, user, device.serial)
     const deviceItem = {
       connect: 'cloud' as const,
       from: user.region,
       name: device.name,
       ip: lanIP,
       serial: device.serial,
-      code: device.code,
+      code: ios ? '' : device.code,
     }
     addDevice(deviceItem)
     setCurrentDevice(device.serial)
     connectPrinter(deviceItem)
     localDevices.value = getDevices()
+    if (ios) void router.replace('/home')
     showToast({
       message: t('device_add_success'),
       position: 'bottom',

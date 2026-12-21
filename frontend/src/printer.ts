@@ -44,7 +44,7 @@ const canCloud = (device: DeviceRecord) => device.from !== 'local' && !!getCloud
    falls back to the one the printer itself reports, so a cloud device works without typing it. */
 export const lanTarget = (): { ip: string, code: string } | null => {
   // the simulated printer has no LAN: camera, files and G-code stay off
-  if (client.isDemo) return null
+  if (client.isDemo || (typeof window !== 'undefined' && window.lcarsIOS)) return null
   const dev = getCurrentDevice()
   if (!dev?.code) return null
   const lanLink = dev.from === 'local' || dev.connect !== 'cloud' || dev.lanMedia
@@ -157,6 +157,10 @@ export const connectPrinter = (device: DeviceRecord) => {
   // while the simulated printer is on, the real one is not linked (simulation mode ends first)
   if (client.isDemo) return client.mqttClient
   stopAuto()
+  if (typeof window !== 'undefined' && window.lcarsIOS) {
+    if (!canCloud(device) || getCloudUser()?.region !== device.from) { client.disconnect(); return null }
+    return client.connect(cloudOptions(device))
+  }
   if (device.connect === 'auto' && device.from !== 'local' && canCloud(device) && device.ip && device.code) {
     auto.device = device
     autoLocal(false)

@@ -71,6 +71,14 @@ export default defineConfig({
     __BUILD_ID__: JSON.stringify(buildId),
   },
   plugins: [
+    process.env.LCARS_IOS === '1' && {
+      name: 'lcars-iphone-entry',
+      transformIndexHtml: {
+        order: 'pre',
+        handler: (html: string) => html.replace('/src/main.ts', '/src/iosEntry.ts')
+          .replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="default-src 'self' lcars:; script-src 'self' lcars:; style-src 'self' lcars: 'unsafe-inline'; img-src 'self' lcars: https: data: blob:; media-src 'self' lcars: blob: data:; font-src 'self' lcars: data:; connect-src 'self' lcars: blob: data: wss://mq.sinilink.com; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">`),
+      }
+    } as Plugin,
     vue(),
     withLegacy && legacy({
       modernPolyfills: [

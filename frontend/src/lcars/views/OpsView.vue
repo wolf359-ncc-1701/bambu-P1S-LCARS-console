@@ -34,6 +34,8 @@
       </template>
 
       <!-- ===== comms ===== -->
+      <LIOSConnection v-else-if="ios && panel === 'comms'" :serial="current" :name="currentDevice?.name ?? ''"
+        :online="connected" @reconnect="reconnect" />
       <template v-else-if="panel === 'comms'">
         <div class="ph"><span class="lbl">{{ t('x.o_comms') }}</span></div>
         <div class="kv"><span class="k">{{ t('x.status') }}</span><span class="v" :class="connected ? 'c-c4' : 'c-o4'">{{ linkStatus }}</span></div>
@@ -69,10 +71,11 @@
         <div class="kv">
           <span class="k">{{ t('x.ch_broker') }}</span>
           <LBtn slop="3 1 3 1" class="br b1" :label="t('x.ch_cloud')" tone="g2" shape="pl" :active="brokerDraft === 'cloud'" @press="brokerDraft = 'cloud'" />
-          <LBtn slop="3 1 3 1" class="br b2" :label="t('x.ch_sim')" tone="g2" shape="pr" :active="brokerDraft === 'sim'" @press="brokerDraft = 'sim'" />
+          <LBtn v-if="!ios" slop="3 1 3 1" class="br b2" :label="t('x.ch_sim')" tone="g2" shape="pr" :active="brokerDraft === 'sim'" @press="brokerDraft = 'sim'" />
         </div>
         <div class="kv"><span class="k">{{ t('x.address') }}</span><span class="v url">{{ brokerUrl(brokerDraft) }}</span></div>
-        <div class="kv"><span class="k">{{ t('x.ch_log_store') }}</span><span class="v num">{{ logSummary }}</span></div>
+        <div v-if="ios" class="kv"><span class="k">G7</span><span class="v c-c4">{{ locale.startsWith('zh') ? '恒温由 G7 执行 · iPhone 只读' : 'HOLD ON G7 · READ ONLY' }}</span></div>
+        <div v-else class="kv"><span class="k">{{ t('x.ch_log_store') }}</span><span class="v num">{{ logSummary }}</span></div>
         <div v-if="macDraft && !macOk" class="cap c-o4 mac-bad">{{ t('x.ch_mac_bad') }}</div>
         <LBtn class="dx1" :label="t('x.ch_hist_open')" tone="c2" shape="pl" @press="openChamberHistory()" />
         <LBtn class="pa1" :label="t('x.ch_save')" tone="o3" shape="pr" dot :disabled="demo.on || !macOk && macDraft !== ''" @press="saveChamber" />
@@ -287,6 +290,8 @@ import LSeg from '../components/LSeg.vue'
 import LSlider from '../components/LSlider.vue'
 import LToggle from '../components/LToggle.vue'
 import LVoicePanel from '../components/LVoicePanel.vue'
+import LIOSConnection from '../components/LIOSConnection.vue'
+import { ios } from '../ios'
 
 const { t, locale } = useI18n()
 const router = useRouter()

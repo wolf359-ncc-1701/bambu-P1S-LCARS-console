@@ -161,6 +161,8 @@ import LStandby from './components/LStandby.vue'
 import LDemo from './components/LDemo.vue'
 import LAlign from './components/LAlign.vue'
 import { demo } from './demo'
+import { ios, handset, iosRoutes, reportToIsland } from './ios'
+import { setCamEnabled } from './camera'
 import { align } from './align'
 import { cancelVoice, computer, connectVoice, phrase, reportVoiceScene, voiceWindow } from './voice/bridge'
 import { currentSurface } from './voice/context'
@@ -587,9 +589,33 @@ watch(autoActive, (on, was) => {
   quietHandback = false
 })
 
+const updateIsland = () => {
+  if (ios) void reportToIsland(device.value, getCurrentDevice()?.serial ?? '', connected.value, client.lastPrintStatusAt, demo.on)
+}
+if (ios) watch([device, connected, () => handset.enabled, () => demo.on], updateIsland)
+let islandTimer = 0
 let disconnectVoice: () => void = () => {}
 onMounted(() => {
   bindPrinterClient()
+  if (ios) {
+    const app = ios
+    app.navigate = (page) => {
+      let target = iosRoutes.get(page)
+      if (!target || ui.confirm.show || ui.keypad.show || align.editing || redAlert.value) return
+      touched()
+      ui.voiceBrief = null
+      if (ui.chamberHistory) closeChamberHistory()
+      if (page === 'camera') {
+        if (!handset.serial || getCurrentDevice()?.serial !== handset.serial || demo.on) target = '/setting?v=comms'
+        else setCamEnabled(true)
+      }
+      // Force query-driven tabs to reselect even after a manual change inside that page.
+      if (target.includes('?')) target += '&ios=' + Date.now()
+      void router.replace(target)
+    }
+    void router.isReady().then(() => app.call({ op: 'ready' }))
+    islandTimer = window.setInterval(updateIsland, 5000)
+  }
   startChamber()
   onChamberAfterPrint(ok => notice(t(ok ? 'x.ch_after_done' : 'x.ch_after_failed'), ok ? 'o' : 'r'))
   // The legacy English announcements include the word “computer”.
@@ -623,6 +649,7 @@ onMounted(() => {
   autoTimer = window.setInterval(autoTick, 5000)
 })
 onBeforeUnmount(() => {
+  if (ios) { window.clearInterval(islandTimer); ios.navigate = undefined }
   disconnectVoice()
   window.clearTimeout(briefTimer)
   window.clearTimeout(pendingTimer)

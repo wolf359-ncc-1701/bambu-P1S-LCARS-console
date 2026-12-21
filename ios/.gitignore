@@ -1,0 +1,10 @@
+LCARS.xcodeproj/
+Web/
+Assets.xcassets/
+App/Info.plist
+Widgets/Info.plist
+Derived/
+*.mobileprovision
+*.ipa
+*.p12
+.DS_Store

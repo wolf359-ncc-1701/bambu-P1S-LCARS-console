@@ -166,6 +166,7 @@ const pid = createChamberPid()
 const mac = () => chamber.config.mac
 
 const publish = (topic: string, payload: string) => {
+  if (typeof window !== 'undefined' && window.lcarsIOS) throw new Error('G7')
   // the message is shown inside "failed: …"; keep it a symbol, not an English sentence
   if (!client?.connected) throw new Error('MQTT ✕')
   client.publish(topic, payload, { qos: 1 })
@@ -350,6 +351,8 @@ export const startChamber = async () => {
   // late packets from a client being replaced are ignored
   c.on('message', (topic, buf, packet) => { if (client === c && !packet?.retain) onMessage(topic, buf) })
   schedulePoll()
+  // A suspended iPhone cannot be the PID owner. Keep only the read-back loop here.
+  if (typeof window !== 'undefined' && window.lcarsIOS) return
   if (!schedTimer) schedTimer = window.setInterval(runSchedule, 15000)
   if (!pidTimer) pidTimer = window.setInterval(runHold, 2000)
 }
@@ -394,7 +397,7 @@ export const setChamberRelay = (on: boolean) => cmd('relay', on ? 'open' : 'clos
 export const setChamberWork = (on: boolean) => cmd('stop', on ? '0' : '1')
 
 export const setChamberHold = (on: boolean, target?: number) => {
-  if (printer.isDemo) return
+  if (printer.isDemo || (typeof window !== 'undefined' && window.lcarsIOS)) return
   if (on && (chamber.unit !== 'C' || intent?.due)) return
   if (on) chamber.stopStatus = 'idle'
   chamber.hold.on = on

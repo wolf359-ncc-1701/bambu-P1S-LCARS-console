@@ -25,7 +25,7 @@
         @keydown.enter.prevent="ipInputRef?.focus()"
       />
       <van-cell v-if="isCloudDevice" :title="t('region')" :value="sourceLabel" class="readonly-cell" />
-      <van-cell
+      <van-cell v-if="!ios"
         :title="t('connection_mode')"
         :value="connectionModeLabel"
         :class="{ 'readonly-cell': !isCloudDevice }"
@@ -34,7 +34,7 @@
         @click="handleConnectionModeClick"
       />
       <van-field
-        ref="ipInputRef"
+        v-if="!ios" ref="ipInputRef"
         v-model.trim="ip"
         :readonly="isCloudDevice"
         :class="{ 'readonly-cell': isCloudDevice }"
@@ -46,7 +46,7 @@
         @keydown.enter.prevent="codeInputRef?.focus()"
       />
       <van-field
-        ref="codeInputRef"
+        v-if="!ios" ref="codeInputRef"
         v-model.trim="code"
         :readonly="isCloudDevice"
         :class="{ 'readonly-cell': isCloudDevice }"
@@ -61,7 +61,7 @@
 
     <van-cell-group inset>
       <van-cell
-        :title="t('save')"
+        v-if="!ios" :title="t('save')"
         class="save-btn"
         :clickable="canSave"
         @click="handleSave"
@@ -81,6 +81,8 @@
 </template>
 
 <script setup lang="ts">
+import { ios, handset, resetRelay } from '../../lcars/ios'
+import { restartCamera } from '../../lcars/camera'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { showToast } from 'vant'
@@ -169,6 +171,14 @@ const handleConnectionModeSelect = (action: { name: string, value: DeviceConnect
 
 const handleDelete = () => {
   if (!serial.value) return
+  if (ios) {
+    if (getCurrentDevice()?.serial === routeSerial) void ios.call({ op: 'end' })
+    if (handset.serial === routeSerial) {
+      resetRelay()
+      restartCamera()
+      void ios.call({ op: 'forget' })
+    }
+  }
   removeDevice(serial.value)
   const current = getCurrentDevice()
   if (!current) {
