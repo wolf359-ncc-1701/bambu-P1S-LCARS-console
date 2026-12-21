@@ -194,12 +194,12 @@ private func isLocal(_ url: URL?) -> Bool {
         guard ready else { pending = target; return }
         pending = nil
         page.callAsyncJavaScript("window.lcarsIOS.navigate(target)", arguments: ["target": target.rawValue],
-                                 in: nil, contentWorld: .page, completionHandler: nil)
+                                 in: nil, in: .page, completionHandler: nil)
     }
     func lifecycle(_ state: String) {
         guard ready else { return }
         page.callAsyncJavaScript("window.__P1ScreenOnAppLifecycle?.(state)", arguments: ["state":state],
-                                 in: nil, contentWorld: .page, completionHandler: nil)
+                                 in: nil, in: .page, completionHandler: nil)
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

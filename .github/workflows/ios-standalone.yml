@@ -21,10 +21,10 @@ jobs:
       TAG_NAME: "V1.3.6-iOS"
       LCARS_BUILD: ${{ github.run_number }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Tools
@@ -36,7 +36,7 @@ jobs:
       - run: npm run build:web
       - name: Build arm64 device apps with the iOS SDK
         run: bash ios/package.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: LCARS-iphone-unsigned
           path: dist/ios/
@@ -44,7 +44,7 @@ jobs:
           retention-days: 21
       - name: Exercise WKWebView on an iPhone simulator
         run: bash ios/test-simulator.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: iPhone-simulator
