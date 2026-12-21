@@ -11,8 +11,8 @@ test -s "$app/Web/index.html" && test -s "$app/Assets.car"
 test -s "$ext/LCARSWidgets"
 test ! -f "$app/Smoke.js"
 for f in "$app/LCARS" "$ext/LCARSWidgets"; do
-  xcrun lipo -verify_arch arm64 "$f"
-  xcrun vtool -show-build "$f" | grep 'platform IOS$'
+  xcrun lipo "$f" -verify_arch arm64
+  xcrun vtool -show-build "$f" | grep -E 'platform[[:space:]]+IOS[[:space:]]*$'
 done
 stage=$(mktemp -d)
 mkdir -p "$stage/Payload" ../dist/ios
