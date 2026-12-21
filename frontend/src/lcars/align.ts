@@ -12,7 +12,8 @@ export type Edge = 't' | 'r' | 'b' | 'l'
 export type Insets = Record<Edge, number>
 type Saved = { insets: Insets, offset: { x: number, y: number }, step: number }
 
-const KEY = 'lcars_align'
+// Legacy offsets were relative to a different viewport (inside four UIKit insets).
+const KEY = typeof window !== 'undefined' && window.lcarsIOS ? 'lcars_align_ios_edge' : 'lcars_align'
 /* The default: in the Android app (the LG G7 kiosk) the alignment measured on the device in its
    enclosure, 2026-11-28: 81 real px off the left edge, 5 off the right. Elsewhere (a browser)
    none. Reset returns here. */

@@ -20,6 +20,11 @@ xcrun simctl bootstatus "$udid" -b
 app="$PWD/Derived/Build/Products/Debug-iphonesimulator/LCARS.app"
 id=com.wolf359.p1slcars
 xcrun simctl install "$udid" "$app"
+peer="$(mktemp -d)"
+javac -d "$peer" ../android/app/src/main/java/com/bambulab/p1screen/ChamberWire.java Tests/PeerFixture.java
+java -cp "$peer" com.bambulab.p1screen.PeerFixture Tests/chamber-fixture.json > "$peer/fixture.log" &
+peer_pid=$!
+trap 'kill "$peer_pid" 2>/dev/null || true' EXIT
 xcrun simctl launch "$udid" "$id" -lcars-smoke
 path=$(xcrun simctl get_app_container "$udid" "$id" data)
 report="$path/Documents/smoke.txt"
@@ -36,4 +41,5 @@ fi
 cp "$report" ../dist/simulator/
 cat "$report"; echo
 grep -q '^PASS' "$report"
+grep -q '^Authenticated simulator fan change' "$peer/fixture.log"
 for image in home chamber connection login activity-running activity-pause activity-offline; do test -s "../dist/simulator/$image.png"; done

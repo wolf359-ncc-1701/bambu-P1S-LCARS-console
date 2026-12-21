@@ -59,7 +59,7 @@ private struct Shortcuts: View {
             if family == .accessoryCircular {
                 Image(systemName: "thermometer.medium").font(.title2)
             } else if family == .accessoryRectangular {
-                Label("P1S 仓温设置", systemImage: "thermometer.medium").font(.headline)
+                Label("P1S 仓温控制", systemImage: "thermometer.medium").font(.headline)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 5) {
@@ -69,7 +69,7 @@ private struct Shortcuts: View {
                     }
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Label("仓温设置", systemImage: "thermometer.medium")
+                            Label("仓温控制", systemImage: "thermometer.medium")
                                 .font(.headline).minimumScaleFactor(0.7)
                             Text("LCARS").font(.caption.bold()).foregroundStyle(lavender)
                         }.foregroundStyle(cyan)
@@ -94,7 +94,7 @@ private struct Shortcuts: View {
 struct ShortcutWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "LCARS.Quick", provider: ShortcutProvider()) { _ in Shortcuts() }
-            .configurationDisplayName("P1S 快捷入口").description("打开仓温设置。中号组件另含画面和进度。")
+            .configurationDisplayName("P1S 快捷入口").description("打开仓温控制。中号组件另含画面和进度。")
             .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
     }
 }
@@ -104,9 +104,9 @@ struct ChamberControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "LCARS.Chamber") {
             ControlWidgetButton(action: OpenConsole(.chamber)) {
-                Label("仓温设置", systemImage: "thermometer.medium")
+                Label("仓温控制", systemImage: "thermometer.medium")
             }
-        }.displayName("P1S 仓温设置").description("打开仓温设置，不改变温度。")
+        }.displayName("P1S 仓温控制").description("打开仓温控制，不改变温度。")
     }
 }
 @available(iOS 18.0, *)

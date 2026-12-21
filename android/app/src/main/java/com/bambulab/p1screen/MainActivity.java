@@ -69,6 +69,7 @@ public final class MainActivity extends Activity {
 
   private WebView webView;
   private WebService webService;
+  private volatile ChamberLink chamberLink;
   private long lastBackPressedAt;
   private Toast exitToast;
   private SharedPreferences prefs;
@@ -176,6 +177,7 @@ public final class MainActivity extends Activity {
     applyWebOriginExtra(getIntent());
 
     startWebService();
+    chamberLink = new ChamberLink(getApplicationContext(), webService.chamberLogs(), this::readChamber);
 
     SplashScreen.installSplashScreen(this);
 
@@ -481,7 +483,88 @@ public final class MainActivity extends Activity {
     }
   }
 
+  private boolean consoleLoaded() {
+    if (webView == null || webView.getUrl() == null || isFinishing() || isDestroyed()) return false;
+    return webView.getUrl().startsWith(getBaseUrl());
+  }
+
+  private String readChamber(String input, long expires, byte[] generation) throws Exception {
+    CountDownLatch done = new CountDownLatch(1);
+    AtomicReference<String> response = new AtomicReference<>("");
+    mainHandler.post(() -> {
+      long left = Math.min(1800, expires - SystemClock.elapsedRealtime());
+      if (left <= 0 || !consoleLoaded() || chamberLink == null || !chamberLink.current(generation)) {
+        done.countDown();
+        return;
+      }
+      // The WebView can itself be queued. The renderer checks its deadline again
+      // immediately before dispatch. Request values are never executable code.
+      String script = "window.__lcarsChamber && window.__lcarsChamber("
+          + JSONObject.quote(input) + "," + (System.currentTimeMillis() + left) + ")";
+      webView.evaluateJavascript(script, value -> {
+        try { response.set(decodeJavascriptStringResult(value)); }
+        catch (Exception ignored) {}
+        finally { done.countDown(); }
+      });
+    });
+    if (!done.await(Math.max(0, expires - SystemClock.elapsedRealtime()),
+                    java.util.concurrent.TimeUnit.MILLISECONDS)) throw new IOException();
+    return response.get();
+  }
+
+  private void pairingResult(String value) {
+    if (consoleLoaded()) webView.evaluateJavascript(
+        "window.__lcarsPairResult && window.__lcarsPairResult(" + JSONObject.quote(value) + ")", null);
+  }
+
+  private void askPairing(String action) {
+    if (!consoleLoaded() || chamberLink == null) return;
+    boolean off = "disable".equals(action);
+    boolean rotate = "rotate".equals(action);
+    if (!off && !rotate && !"pair".equals(action)) return;
+    ChamberLink link = chamberLink;
+    new android.app.AlertDialog.Builder(this)
+        .setTitle(off ? "关闭仓温共享" : rotate ? "重新配对" : "配对 iPhone")
+        .setMessage(off ? "所有已配对设备将失去访问权限，G7 继续独立恒温。"
+            : (rotate ? "已有设备和配对文件将失效。 " : "")
+            + "扫码的设备可以在局域网内控制加热器。请只让自己的 iPhone 扫码。")
+        .setNegativeButton(android.R.string.cancel, (d, i) -> pairingResult(""))
+        .setOnCancelListener(d -> pairingResult(""))
+        .setPositiveButton(android.R.string.ok, (d, i) -> new Thread(() -> {
+          try {
+            if (off) link.disable();
+            String data = off ? "off" : link.invite(rotate).toString();
+            mainHandler.post(() -> pairingResult(data));
+          } catch (Exception ignored) {
+            mainHandler.post(() -> pairingResult("error"));
+          }
+        }, "g7-pair").start())
+        .show();
+  }
+
   public final class NativeBridge {
+    @JavascriptInterface
+    public void chamberPairing(String action) {
+      if ("cancel".equals(action)) {
+        ChamberLink link = chamberLink;
+        if (link != null) link.expire(null);
+        return;
+      }
+      mainHandler.post(() -> askPairing(action));
+    }
+
+    @JavascriptInterface
+    public boolean chamberInvitation() {
+      ChamberLink link = chamberLink;
+      return link != null && link.inviting();
+    }
+
+    @JavascriptInterface
+    public boolean chamberSharing() {
+      ChamberLink link = chamberLink;
+      return link != null && link.enabled();
+    }
+
     @JavascriptInterface
     public void connectVoice() {
       mainHandler.post(() -> voiceControls.page(true));
@@ -840,6 +923,8 @@ public final class MainActivity extends Activity {
     if (chargeGuard != null) chargeGuard.close();
     if (voiceControls != null) voiceControls.close();
     if (webUpdater != null) webUpdater.shutdown();
+    if (chamberLink != null) chamberLink.close();
+    chamberLink = null;
     stopWebService();
     if (webView != null) {
       ViewGroup parent = (ViewGroup) webView.getParent();

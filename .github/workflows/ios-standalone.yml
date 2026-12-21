@@ -18,7 +18,7 @@ jobs:
     env:
       LCARS_IOS: "1"
       LEGACY: "0"
-      TAG_NAME: "V1.3.6-iOS"
+      TAG_NAME: "V1.0.1-iOS"
       LCARS_BUILD: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v6

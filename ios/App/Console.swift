@@ -35,6 +35,9 @@ private func isLocal(_ url: URL?) -> Bool {
 @MainActor final class NativeAPI: NSObject, WKScriptMessageHandlerWithReply {
     let brokers = BrokerLinks()
     let reporter = ProgressReporter()
+    let chamber = ChamberPairing()
+    let cues = Cues()
+    let frames = InteractionFrames()
     var onReady: (() -> Void)?
     var relay: Relay?
     var authEpoch = 0
@@ -58,9 +61,14 @@ private func isLocal(_ url: URL?) -> Bool {
         switch op {
         case "bootstrap":
             relay = try Relay.load()
-            return ["user": try Vault.read("cloud"), "serial": relay?.serial ?? "", "origin": relay?.origin ?? "",
+            return ["chamberHost": try chamber.load(), "user": try Vault.read("cloud"), "serial": relay?.serial ?? "", "origin": relay?.origin ?? "",
                     "supported": reporter.supported, "enabled": reporter.enabled] as [String: Any]
-        case "ready": onReady?()
+        case "g7": return try await chamber.request(m)
+        case "g7Pair": return try await chamber.pair(m)
+        case "g7Forget": try chamber.forget()
+        case "sound": return try cues.handle(m)
+        case "interaction": frames.boost()
+        case "ready": onReady?(); frames.boost()
         case "user":
             guard let user = m["user"] as? String else { throw VaultError.invalid }
             try Vault.put("cloud", user)
@@ -173,8 +181,10 @@ private func isLocal(_ url: URL?) -> Bool {
         #endif
         page = WKWebView(frame: .zero, configuration: config)
         api.brokers.page = page
+        api.chamber.presenter = self
         api.onReady = { [weak self] in
             self?.ready = true
+            self?.updateEdges(force: true)
             self?.problem.isHidden = true
             if let p = self?.pending { self?.route(p) }
         }
@@ -183,15 +193,17 @@ private func isLocal(_ url: URL?) -> Bool {
         page.backgroundColor = .black
         page.scrollView.contentInsetAdjustmentBehavior = .never
         page.scrollView.bounces = false
+        page.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
+        page.scrollView.isScrollEnabled = false
         page.scrollView.pinchGestureRecognizer?.isEnabled = false
         page.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(page)
-        let safe = view.safeAreaLayoutGuide
+        // The LCARS frame uses the whole glass. The web stage protects controls at the cutout.
         NSLayoutConstraint.activate([
-            page.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            page.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            page.topAnchor.constraint(equalTo: safe.topAnchor),
-            page.bottomAnchor.constraint(equalTo: safe.bottomAnchor)
+            page.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            page.topAnchor.constraint(equalTo: view.topAnchor),
+            page.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
         problem.setTitle("LCARS  ·  轻触重试", for: .normal)
         problem.tintColor = .systemOrange
@@ -206,18 +218,49 @@ private func isLocal(_ url: URL?) -> Bool {
         problem.isHidden = true
         ready = false
         api.brokers.reset()
+        api.chamber.suspend()
         page.load(URLRequest(url: rootPage))
         DispatchQueue.main.asyncAfter(deadline: .now()+14) { [weak self] in
             if self?.ready == false { self?.problem.isHidden = false }
         }
     }
+    private var lastEdge = ""
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateEdges()
+    }
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        updateEdges()
+    }
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.updateEdges() }
+    }
+    private func updateEdges(force: Bool = false) {
+        guard ready, let scene = view.window?.windowScene else { return }
+        // Landscape safe insets are symmetric even when only one end has the camera.
+        let side = scene.interfaceOrientation == .landscapeLeft ? "right" : "left"
+        let margin = UIDevice.current.userInterfaceIdiom == .phone
+            ? Int(max(view.safeAreaInsets.left, view.safeAreaInsets.right).rounded(.up)) : 0
+        let key = side + String(margin)
+        if !force && lastEdge == key { return }
+        lastEdge = key
+        page.callAsyncJavaScript("""
+            window.lcarsIOS.cutout = { side, margin }
+            window.dispatchEvent(new Event('resize'))
+            """, arguments: ["side":side, "margin":margin], in: nil, in: .page, completionHandler: nil)
+    }
     func route(_ target: ConsolePage) {
         guard ready else { pending = target; return }
         pending = nil
+        api.frames.boost()
         page.callAsyncJavaScript("window.lcarsIOS.navigate(target)", arguments: ["target": target.rawValue],
                                  in: nil, in: .page, completionHandler: nil)
     }
     func lifecycle(_ state: String) {
+        if state == "background" { api.cues.stop(); api.frames.stop(); api.chamber.suspend() }
+        if state == "foreground" { updateEdges(); api.frames.boost() }
         guard ready else { return }
         page.callAsyncJavaScript("window.__P1ScreenOnAppLifecycle?.(state)", arguments: ["state":state],
                                  in: nil, in: .page, completionHandler: nil)

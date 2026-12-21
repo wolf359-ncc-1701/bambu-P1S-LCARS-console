@@ -14,7 +14,9 @@ import org.json.JSONObject;
 
 final class Settings {
     final String ip, code, origin, token, pin;
-    Settings(String ip, String code, String origin, String token, String pin) {
+    final boolean useProxy;
+    Settings(String ip, String code, String origin, String token, String pin, boolean useProxy) {
+        this.useProxy = useProxy;
         this.ip = ip; this.code = code; this.origin = origin; this.token = token; this.pin = pin;
         if (!Camera.valid(ip, code, origin, token) || !pin.matches("[A-F0-9]{64}")) throw new IllegalArgumentException();
     }
@@ -31,7 +33,7 @@ final class Settings {
     }
     void save(Context context) throws Exception {
         String json = new JSONObject().put("ip", ip).put("code", code).put("origin",origin)
-            .put("token",token).put("pin",pin).toString();
+            .put("token",token).put("pin",pin).put("proxy",useProxy).toString();
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.ENCRYPT_MODE, key());
         byte[] data = c.doFinal(json.getBytes(StandardCharsets.UTF_8));
@@ -45,7 +47,7 @@ final class Settings {
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(s.getString("iv",""),Base64.NO_WRAP)));
         JSONObject json = new JSONObject(new String(c.doFinal(Base64.decode(s.getString("data",""), Base64.NO_WRAP)), StandardCharsets.UTF_8));
-        return new Settings(json.getString("ip"), json.getString("code"), json.getString("origin"), json.getString("token"), json.getString("pin"));
+        return new Settings(json.getString("ip"), json.getString("code"), json.getString("origin"), json.getString("token"), json.getString("pin"), json.optBoolean("proxy",false));
     }
     static void forget(Context context) throws Exception {
         if (!context.getSharedPreferences("camera",0).edit().clear().commit()) throw new java.io.IOException();

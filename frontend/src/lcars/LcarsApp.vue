@@ -3,6 +3,7 @@
     class="lcars"
     :lang="lang"
     :style="[stageStyle, { '--xw': `${stage.wing}px` }]"
+    :data-cut-left="stage.cutLeft > 20 ? '' : undefined"
     :data-mood="mood"
     :data-alert="alertState"
     :data-tier="kiosk.tier"
@@ -18,21 +19,27 @@
       <rect class="fb" x="244" y="48" width="136" height="8" />
       <rect class="fc" x="384" y="48" width="68" height="8" />
       <rect class="fa" x="456" y="48" width="132" height="8" />
-      <rect class="fb" x="592" y="48" :width="44 + stage.wing" height="8" />
+      <rect class="fb" x="592" y="48" :width="44 + stage.wing + stage.cutRight" height="8" />
 
       <path class="fa" :d="F.lowerTop" />
       <rect class="fc" x="244" y="62" width="86" height="8" />
       <rect class="fa" x="334" y="62" width="166" height="8" />
       <rect class="fb" x="504" y="62" width="56" height="8" />
-      <rect class="fa" x="564" y="62" :width="72 + stage.wing" height="8" />
+      <rect class="fa" x="564" y="62" :width="72 + stage.wing + stage.cutRight" height="8" />
 
       <path class="fb" :d="F.lowerBottom" />
       <rect x="86" y="343" width="5" height="5" fill="#000" />
       <rect class="fa" x="244" y="350" width="156" height="6" />
       <rect class="fc" x="404" y="350" width="66" height="6" />
-      <rect class="fb" x="474" y="350" :width="162 + stage.wing" height="6" />
+      <rect class="fb" x="474" y="350" :width="162 + stage.wing + stage.cutRight" height="6" />
       <rect class="fc" x="4" y="300" width="92" height="19" />
 
+      <g v-if="stage.cutRight >= 16" :transform="`translate(${stage.w - stage.cutRight},0)`">
+        <rect class="fa" y="76" :width="stage.cutRight - 4" height="24" />
+        <rect class="fc" y="104" :width="stage.cutRight - 4" height="152" />
+        <rect v-for="i in 7" :key="i" :class="i === 1 ? 'pip-c' : 'fb'" :y="260 + (i-1)*6" :width="stage.cutRight - 4" height="3" />
+        <rect class="fa" y="304" :width="stage.cutRight - 4" height="40" />
+      </g>
       <!-- micro texture on the frame: data-block cells and pips on unrelated periods -->
       <g v-amb="[2.6, 9]">
         <rect v-for="i in 10" :key="`db${i}`" data-amb :x="406 + i * 6" y="351" width="4" height="4" class="pip-c" />
@@ -139,7 +146,8 @@ import { usePlant } from './systems'
 import { closeChamberHistory, notice, ui } from './ui'
 import { dropGcode, ensureGcode, gcodeIndex } from './gcode'
 import { isNight } from './night'
-import { chamber, chamberPrintReport, onChamberAfterPrint, startChamber } from './chamber'
+import { chamber, chamberPrintReport, onChamberAfterPrint } from './chamber'
+import { endSync, startSync } from './chamberPeer'
 import { chargePref, initKiosk, kiosk, setLight, wake, wakeScreen, type Light } from './kiosk'
 import { AFTER_JOB_MS, STANDBY_AFTER_MS, enterStandby, exitStandby, standby } from './standby'
 import { tlDownload, resetTransfers, mediaSource } from './timelapse/downloads'
@@ -389,6 +397,7 @@ const touched = (e?: Event) => {
 // A tap can start during the dark interval and end after the control appears.
 let hiddenDown = false
 const down = (e: PointerEvent) => {
+  if (ios && e.isPrimary) void ios.call({ op: 'interaction' }).catch(() => {})
   if (e.isPrimary) hiddenDown = false
   if (standby.on) return // the overlay handles waking and consumes both taps
   if (['checking', 'working', 'listening'].includes(computer.state)) cancelVoice()
@@ -616,7 +625,7 @@ onMounted(() => {
     void router.isReady().then(() => app.call({ op: 'ready' }))
     islandTimer = window.setInterval(updateIsland, 5000)
   }
-  startChamber()
+  startSync()
   onChamberAfterPrint(ok => notice(t(ok ? 'x.ch_after_done' : 'x.ch_after_failed'), ok ? 'o' : 'r'))
   // The legacy English announcements include the word “computer”.
   voice.allowed = () => lang.value === 'en' && !computer.enabled
@@ -651,6 +660,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (ios) { window.clearInterval(islandTimer); ios.navigate = undefined }
   disconnectVoice()
+  endSync()
   window.clearTimeout(briefTimer)
   window.clearTimeout(pendingTimer)
   alertStop(false)
@@ -763,6 +773,14 @@ onBeforeUnmount(() => {
 
 .nav-b { position: absolute; left: 4px; width: 92px; height: 38px; font-size: 14px; }
 .lcars:lang(zh) .nav-b { font-size: 15px; }
+/* Keep nav targets full width. Move the codes out of the island, leave the stem behind it. */
+.lcars[data-cut-left] .nav-b:nth-child(-n+4) :deep(.lb-s) { left: auto; right: 6px; }
+.lcars[data-cut-left] .nav-b:nth-child(2) :deep(.lb-t) {
+  font-size: 12px;
+  transform: scaleX(.82);
+  transform-origin: right bottom;
+}
+.lcars[data-cut-left] .nav-b:nth-child(3) :deep(.lb-t) { font-size: 13px; }
 
 .content {
   position: absolute;

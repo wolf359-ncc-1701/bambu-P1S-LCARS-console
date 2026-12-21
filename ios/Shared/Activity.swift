@@ -31,7 +31,7 @@ enum ConsolePage: String, AppEnum, CaseIterable {
     case home, chamber, temperature, camera, connection
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "控制台页面")
     static var caseDisplayRepresentations: [ConsolePage: DisplayRepresentation] = [
-        .home: "打印进度", .chamber: "仓温设置", .temperature: "仓温曲线", .camera: "打印仓画面", .connection: "iPhone 连接"
+        .home: "打印进度", .chamber: "仓温控制", .temperature: "仓温曲线", .camera: "打印仓画面", .connection: "iPhone 连接"
     ]
 
     var url: URL { URL(string: "p1slcars://\(rawValue)")! }

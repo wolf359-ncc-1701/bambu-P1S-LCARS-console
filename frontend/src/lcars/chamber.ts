@@ -81,6 +81,7 @@ export const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/
 /* the device reports every few seconds while we poll; silence for 30 s means it is gone */
 export const chamberLive = () => chamber.hasData && chamber.online && Date.now() - chamber.seen < 30000 && Number.isFinite(chamber.temp)
 
+const iphone = () => typeof window !== 'undefined' && !!window.lcarsIOS
 const initHold = readHold()
 const savedStop = read<StopIntent | null>(AFTER_KEY, null)
 let intent = savedStop && typeof savedStop.job === 'string' && savedStop.job &&
@@ -322,6 +323,7 @@ export const stopChamber = () => {
 
 export const startChamber = async () => {
   stopChamber()
+  if (typeof window !== 'undefined' && window.lcarsIOS?.chamberHost) return
   void fetchChamberLogFiles()
   if (!MAC_RE.test(mac())) return
   chamber.link = 'connecting'
@@ -358,8 +360,21 @@ export const startChamber = async () => {
   if (!pidTimer) pidTimer = window.setInterval(runHold, 2000)
 }
 
+export const restoreChamberMonitor = () => {
+  if (!iphone()) return
+  chamber.config = read<Config>(CFG_KEY, { mac: '', broker: 'cloud' })
+  chamber.hold.on = false
+  chamber.timer = null
+  chamber.plan = []
+  chamber.afterPrint = false
+  chamber.stopStatus = 'idle'
+  chamber.printer.linked = false
+  chamberHistory.value = histBuf.slice()
+  return startChamber()
+}
+
 export const saveChamberConfig = (cfg: Config) => {
-  if (printer.isDemo) return
+  if (printer.isDemo || (iphone() && window.lcarsIOS?.chamberHost)) return
   if (heaterId() !== cfg.broker + '/' + cfg.mac.toUpperCase()) {
     if (intent) finishStop(false)
     setChamberHold(false)
@@ -382,7 +397,7 @@ const cmd = (method: string, param: string) => {
   findTimer = window.setTimeout(find, 700)
 }
 export const setChamberMode = (auto: boolean) => {
-  if (printer.isDemo) return
+  if (printer.isDemo || iphone()) return
   chamber.hold.on = false
   chamber.hold.duty = 0
   chamber.hold.rawDuty = 0
@@ -425,21 +440,21 @@ export const setChamberHold = (on: boolean, target?: number) => {
 }
 
 export const setChamberHoldTarget = (t: number) => {
-  if (printer.isDemo) return
+  if (printer.isDemo || iphone()) return
   chamber.hold.target = clampHoldTarget(t, chamber.hold.alwaysOnFan)
   saveHold()
   if (chamber.hold.on) runHold()
 }
 
 export const setChamberPtcGuard = (on: boolean) => {
-  if (printer.isDemo) return
+  if (printer.isDemo || iphone()) return
   chamber.hold.ptcGuard = on
   saveHold()
   if (chamber.hold.on) runHold()
 }
 
 export const setChamberAlwaysOnFan = (on: boolean) => {
-  if (printer.isDemo) return
+  if (printer.isDemo || iphone()) return
   chamber.hold.alwaysOnFan = on
   chamber.hold.target = clampHoldTarget(chamber.hold.target, on)
   saveHold()
@@ -609,17 +624,17 @@ export const requestChamber = async (id: ChamberRequest, value?: number,
 
 /* ---- local timer and schedule ---- */
 export const setChamberTimer = (kind: 'start' | 'stop', minutes: number) => {
-  if (printer.isDemo) return
+  if (printer.isDemo || iphone()) return
   chamber.timer = { kind, at: Date.now() + minutes * 60000 }
   write(TIMER_KEY, chamber.timer)
 }
 export const clearChamberTimer = () => {
-  if (printer.isDemo) return
+  if (printer.isDemo || iphone()) return
   chamber.timer = null
   write(TIMER_KEY, null)
 }
 export const savePlan = (plan: PlanEntry[]) => {
-  if (printer.isDemo) return
+  if (printer.isDemo || iphone()) return
   chamber.plan = plan
   write(PLAN_KEY, plan)
 }
@@ -640,7 +655,7 @@ const finishStop = (confirmed: boolean) => {
   onAfterPrint?.(confirmed)
 }
 export const setChamberAfterPrint = (on: boolean) => {
-  if (printer.isDemo) return
+  if (printer.isDemo || iphone()) return
   if (!on) return saveIntent(null)
   const p = lastReport
   if (!p || !ACTIVE.includes(p.gcode_state) || lastSerial !== serial() || !lastSerial ||
@@ -669,8 +684,21 @@ const stopAfterPrint = () => {
   saveIntent(req)
 }
 
+// The peer receives only the revision, never the job name or the heater broker connection.
+export const chamberAuthority = () => {
+  const current = !!lastReport && !!lastSerial && lastSerial === serial() &&
+    Date.now() - lastReportAt < 30000 && Date.now() >= lastReportAt
+  const active = current && !!lastReport && ACTIVE.includes(lastReport.gcode_state) && jobKey(lastReport) !== '||'
+  return {
+    writable: !iphone() && !printer.isDemo && !voiceBusy && !intent?.due && !!client?.connected &&
+      MAC_RE.test(mac()) && chamber.config.broker === 'cloud' && chamber.link === 'connected' &&
+      chamberLive() && voiceReport && chamber.seen <= Date.now() && chamber.unit === 'C',
+    active, serial: serial(), job: active && lastReport ? jobKey(lastReport) : '',
+  }
+}
+
 export const chamberPrintReport = (p: DevicePrint | undefined, sliceZ?: number) => {
-  if (printer.isDemo) return
+  if (printer.isDemo || iphone()) return
   const state = p?.gcode_state
   if (!p || !state || state === 'UNKNOWN') {
     lastReport = undefined

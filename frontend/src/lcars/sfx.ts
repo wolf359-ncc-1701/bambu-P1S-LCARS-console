@@ -1,5 +1,5 @@
 /* Console sounds: sampled LCARS cues from the owner's licensed library (public/sfx/).
-   - Off by default; switched on in Settings → Interface. The phone sits beside the printer,
+   - Off by default on the kiosk, on for a new iPhone install; switched on in Settings → Interface. The phone sits beside the printer,
      so levels are low and nothing repeats faster than its throttle.
    - Web Audio: files are decoded once and replayed from memory (no <audio> element churn,
      low latency on old WebViews). Pitch varies by playback rate so repeats never sound
@@ -44,11 +44,15 @@ export const CUES = {
 
 export type CueName = keyof typeof CUES
 
+const native = typeof window !== 'undefined' && window.lcarsIOS || undefined
 const KEY = 'lcars_sound'
 const BASE = './sfx/'
 
 const readPref = () => {
-  try { return localStorage.getItem(KEY) === '1' } catch { return false }
+  try {
+    const pref = localStorage.getItem(KEY)
+    return pref === null ? !!native : pref === '1'
+  } catch { return !!native }
 }
 
 export const sound = { on: readPref() }
@@ -96,7 +100,10 @@ const load = (file: string): Promise<AudioBuffer | null> => {
   return p
 }
 
-const can = () => sound.on && !!ctx && ctx.state === 'running' && !document.hidden
+let touched = false
+let nativeAlarm = false
+const can = () => sound.on && (native ? touched : !!ctx && ctx.state === 'running') && !document.hidden
+const nativeSound = (params: Record<string, unknown>) => native?.call<boolean>({ op: 'sound', ...params }).catch(() => false)
 
 const start = (buf: AudioBuffer, vol: number, rate = 1, loop = false) => {
   const src = ctx!.createBufferSource()
@@ -130,6 +137,11 @@ export const play = (name: CueName, opts: { gain?: number, rate?: number } = {})
   const file = pick(cue.files)
   const vol = (Array.isArray(cue.vol) ? rand(cue.vol[0], cue.vol[1]) : cue.vol) * (opts.gain ?? 1)
   const rate = opts.rate ?? (cue.rate ? rand(cue.rate[0], cue.rate[1]) : 1)
+  if (native) {
+    lastAt.set(name, now)
+    void nativeSound({ file, volume: vol, rate })
+    return
+  }
   const fire = (buf: AudioBuffer) => {
     // the throttle starts when a sound actually plays, so a dropped cue does not lock it out
     lastAt.set(name, Date.now())
@@ -154,6 +166,12 @@ export const alertStart = () => {
   window.clearTimeout(klaxonTimer)
   klaxonTimer = window.setTimeout(() => {
     if (gen !== alertGen || !can() || klaxonSrc) return
+    if (native) {
+      nativeAlarm = true
+      void nativeSound({ file: CUES.klaxon.files[0], volume: CUES.klaxon.vol, rate: 1, alert: true })
+      klaxonTimer = window.setTimeout(() => { if (gen === alertGen) alertStop(false) }, 9000)
+      return
+    }
     load(CUES.klaxon.files[0]).then((buf) => {
       if (gen !== alertGen || !buf || !can() || klaxonSrc) return
       klaxonSrc = start(buf, CUES.klaxon.vol as number, 1, true)
@@ -165,6 +183,11 @@ export const alertStart = () => {
 export const alertStop = (closing = true) => {
   alertGen++
   window.clearTimeout(klaxonTimer)
+  if (nativeAlarm) {
+    nativeAlarm = false
+    void nativeSound({ endAlert: true })
+    if (closing) play('alertOff')
+  }
   if (klaxonSrc) {
     try { klaxonSrc.stop() } catch { /* already stopped */ }
     klaxonSrc = null
@@ -178,7 +201,7 @@ const WARM: CueName[] = ['press', 'nav', 'toggleOn', 'toggleOff', 'key', 'set', 
 const WARM_LATER: CueName[] = ['alertOn', 'caution', 'printStart', 'printDone', 'pause', 'feed', 'fed', 'library']
 let warmed = false
 const warm = () => {
-  if (warmed) return
+  if (warmed || native) return
   warmed = true
   WARM.forEach(n => CUES[n].files.forEach(f => load(f)))
   window.setTimeout(() => WARM_LATER.forEach(n => CUES[n].files.forEach(f => load(f))), 3000)
@@ -186,6 +209,7 @@ const warm = () => {
 
 /* WebViews only start audio from inside a user gesture (click / touchend on Android 7). */
 const unlock = () => {
+  if (native) { touched = true; return }
   const c = context()
   if (!c || c.state === 'running') return
   c.resume().catch(() => {})
@@ -221,6 +245,7 @@ export const setSound = (on: boolean) => {
     confirmTimer = window.setTimeout(() => play('set'), 80)
   } else {
     alertStop(false)
+    void nativeSound({ stop: true })
     // silence whatever is still ringing and let Android release the audio path
     if (master) master.gain.value = 0
     ctx?.suspend().catch(() => {})
@@ -239,6 +264,10 @@ export const initSound = (isIdle: () => boolean) => {
   // touchend/click carry user activation on old Android WebViews; pointerdown may not
   for (const ev of ['pointerdown', 'touchend', 'click', 'keydown']) window.addEventListener(ev, onGesture, true)
   document.addEventListener('visibilitychange', () => {
+    if (native && document.hidden) {
+      alertStop(false)
+      void nativeSound({ stop: true })
+    }
     if (!ctx) return
     if (document.hidden) {
       alertStop(false)

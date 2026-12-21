@@ -13,7 +13,7 @@ export const resetRelay = (serial = '', origin = '') => {
   handset.revision++
 }
 export const iosRoutes = new Map([
-  ['home', '/home'], ['chamber', '/setting?v=chamber'], ['temperature', '/control?m=chamber'],
+  ['home', '/home'], ['chamber', '/control?m=chamber'], ['temperature', '/control?m=chamber'],
   ['camera', '/home?v=camera'], ['connection', '/setting?v=comms'],
 ])
 

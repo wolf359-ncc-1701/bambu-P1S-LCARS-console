@@ -31,7 +31,7 @@ describe('iPhone status boundary', () => {
   })
   it('only maps page identifiers, without control parameters', () => {
     expect([...iosRoutes.keys()]).toEqual(['home','chamber','temperature','camera','connection'])
-    expect(iosRoutes.get('chamber')).toBe('/setting?v=chamber')
+    expect(iosRoutes.get('chamber')).toBe('/control?m=chamber')
     for (const key of ['chamber?on=1','stop','__proto__','/control','https://example.org']) expect(iosRoutes.has(key)).toBe(false)
   })
 })

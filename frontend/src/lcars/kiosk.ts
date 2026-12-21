@@ -57,7 +57,7 @@ export type FxRes = 'low' | 'mid' | 'high' | 'max'
 export const FX_SCALE: Record<FxRes, number> = { low: 1, mid: 1.5, high: 2.5, max: 8 }
 const FX_KEY = 'lcars_fx_res'
 export const fxPref = reactive({
-  res: ((): FxRes => { try { const v = localStorage.getItem(FX_KEY); return v === 'low' || v === 'mid' || v === 'max' ? v : 'high' } catch { return 'high' } })(),
+  res: ((): FxRes => { try { const v = localStorage.getItem(FX_KEY); if (v === null && window.lcarsIOS) return 'max'; return v === 'low' || v === 'mid' || v === 'max' ? v : 'high' } catch { return 'high' } })(),
 })
 export const setFxRes = (r: FxRes) => {
   fxPref.res = r

@@ -46,6 +46,66 @@ const voiceReport = (mode: string, stopped: boolean, unit = 'C', error: unknown 
 const commands = () => sim.broker.publish.mock.calls.map((call: any[]) => JSON.parse(call[1]))
   .filter((msg: any) => msg.method && msg.method !== 'find').map((msg: any) => msg.method + '=' + msg.param)
 
+const fakePeer = async () => {
+  const host = (await import('./chamberHost')).makeChamberHost()
+  const sync = (q: unknown, expiry = Date.now() + 1000) => JSON.parse(host(JSON.stringify(q), expiry))
+  const state = () => sync({ op: 'state' })
+  const control = (action: unknown, revision = state().revision, expiry?: number) =>
+    sync({ op: 'control', revision, action }, expiry)
+  api.chamber.config.broker = 'cloud'
+  voiceReport('M', false)
+  return { host, state, control }
+}
+it('runs paired edits on G7 once, rejecting expired, stale or out-of-range commands', async () => {
+  const { host, state, control } = await fakePeer()
+  expect(state()).toMatchObject({ writable: true, active: false, serial: 'fake', reset: true })
+  expect(host('{"op":"arbitrary"}', Date.now())).toBe('')
+  const original = state()
+  expect(control({ kind: 'hold' }, original.revision, Date.now() - 1).error).toBe('offline')
+  expect(api.chamber.hold.on).toBe(false)
+  expect(control({ kind: 'hold' }).state.hold.on).toBe(true)
+  const next = state()
+  expect(control({ kind: 'target', value: 34.5 }, next.revision).state.hold.target).toBe(34.5)
+  expect(control({ kind: 'target', value: 45 }, next.revision).error).toBe('changed')
+  for (const action of [null, { kind: 'target', value: 68.1 }, { kind: 'target', value: '34' },
+    { kind: 'target', value: 33.55 }, { kind: 'relay', value: true }, { kind: 'fan', value: 1 },
+    { kind: 'after', value: true }, { kind: 'timer', task: 'start', minutes: 1441 }, { kind: 'publish' }]) {
+    expect(['invalid','offline']).toContain(control(action).error)
+  }
+  expect(state().state.hold.target).toBe(34.5)
+  expect(control({ kind: 'fan', value: true }).state.hold.alwaysOnFan).toBe(true)
+  expect(control({ kind: 'target', value: 56 }).error).toBe('invalid')
+  expect(control({ kind: 'guard', value: true }).state.hold.ptcGuard).toBe(true)
+  expect(control({ kind: 'timer', task: 'stop', minutes: 90 }).state.timer.at).toBe(Date.now()+90*60000)
+  expect(control({ kind: 'cancelTimer' }).state.timer).toBeNull()
+  const plan = control({ kind: 'addPlan', hh: 9, mm: 10, temp: 31.5 }).state.plan[0]
+  expect(plan.temp).toBe(31.5)
+  expect(control({ kind: 'editPlan', id: plan.id, field: 'daily', value: false }).state.plan[0].daily).toBe(false)
+  expect(control({ kind: 'deletePlan', value: plan.id }).state.plan).toHaveLength(0)
+})
+it('rechecks the current job, user changes, sensor health, demo and connection at execution', async () => {
+  const { state, control } = await fakePeer()
+  api.chamberPrintReport(report('RUNNING'))
+  const first = state()
+  expect(first.active).toBe(true)
+  api.chamberPrintReport(report('RUNNING','255','b'))
+  expect(control({ kind: 'after', value: true }, first.revision).error).toBe('changed')
+  expect(control({ kind: 'after', value: true }).state.afterPrint).toBe(true)
+  const current = state()
+  api.setChamberHold(true, 38)
+  expect(control({ kind: 'target', value: 28 }, current.revision).error).toBe('changed')
+  expect(api.chamber.hold.target).toBe(38)
+  sim.broker.publish.mockClear()
+  const locked = () => expect(control({ kind: 'target', value: 46 }).error).toBe('offline')
+  sim.isDemo = true; locked(); sim.isDemo = false
+  sim.broker.connected = false; locked(); sim.broker.connected = true
+  api.chamber.config.broker = 'sim'; locked(); api.chamber.config.broker = 'cloud'
+  voiceReport('M', false, 'C', '1'); locked()
+  voiceReport('M', false, 'C', 0)
+  vi.setSystemTime(Date.now()+31000); locked()
+  expect(api.chamber.hold.target).toBe(38)
+  expect(commands()).toEqual([])
+})
 it('starts a guarded hold, deduplicates and retargets it without clearing the current job stop', async () => {
   api.chamberPrintReport(report('RUNNING'))
   expect(await api.requestChamber('chamberAfter')).toBe('ok')

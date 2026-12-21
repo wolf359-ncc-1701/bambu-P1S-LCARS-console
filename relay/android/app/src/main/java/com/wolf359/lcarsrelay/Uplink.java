@@ -17,7 +17,7 @@ public final class Uplink extends Service {
     static volatile boolean running;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService frames = Executors.newSingleThreadExecutor();
-    private final OkHttpClient http = new OkHttpClient.Builder()
+    private OkHttpClient http = new OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false).pingInterval(25,TimeUnit.SECONDS)
         .connectTimeout(10,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).build();
     private volatile WebSocket socket;
@@ -59,6 +59,13 @@ public final class Uplink extends Service {
         try {
             settings = Settings.read(this);
             if (settings == null) throw new IOException();
+            // Only this WSS client may use Clash. TLS and hostname validation stay with
+            // OkHttp. Printer TLS remains on the LAN, outside this client's proxy.
+            if (settings.useProxy) {
+                java.net.Proxy proxy = new java.net.Proxy(java.net.Proxy.Type.HTTP,
+                        new java.net.InetSocketAddress("127.0.0.1",7897));
+                http = http.newBuilder().proxy(proxy).build();
+            }
             connect();
         } catch (Exception e) {
             state = "配置无效，请重新保存";
@@ -97,12 +104,18 @@ public final class Uplink extends Service {
             }
             @Override public void onFailure(WebSocket s,Throwable e,Response response) {
                 int code = response == null ? 0 : response.code();
-                main.post(() -> lost(s,code));
+                String reason = e instanceof javax.net.ssl.SSLException ? "TLS"
+                        : e instanceof java.net.UnknownHostException ? "DNS"
+                        : e instanceof java.net.SocketTimeoutException ? "超时"
+                        : code > 0 ? "HTTP " + code : "网络";
+                main.post(() -> lost(s,code,reason));
             }
         });
     }
 
-    private void lost(WebSocket s, int code) {
+    private void lost(WebSocket s, int code) { lost(s,code,"断开"); }
+
+    private void lost(WebSocket s, int code, String reason) {
         if (stopped || socket != s) return;
         socket = null;
         until = 0;
@@ -114,7 +127,7 @@ public final class Uplink extends Service {
             return;
         }
         int seconds = 1 << Math.min(6,++failures);
-        status("连接中断 · " + seconds + " 秒后重试");
+        status("连接中断 · " + (settings.useProxy ? "本地代理 " : "") + reason + " · " + seconds + " 秒后重试");
         main.postDelayed(this::connect,seconds*1000L);
     }
 

@@ -1,0 +1,16 @@
+{
+  "revision": "lab-1", "serial": "TEST00000000001", "at": 0, "active": true, "writable": true,
+  "state": {
+    "config": { "mac": "00:00:00:00:00:00", "broker": "cloud" },
+    "link": "connected", "online": true, "hasData": true, "seen": 0, "temp": 33.2, "unit": "C",
+    "relay": false, "auto": false, "startT": 30, "stopT": 35, "stopped": false, "version": "test",
+    "timer": null, "plan": [], "afterPrint": false, "stopStatus": "idle",
+    "hold": {
+      "on": true, "target": 33, "ptcGuard": true, "alwaysOnFan": false, "duty": 0.29, "rawDuty": 0.29,
+      "dutyCap": 1, "ptcEst": 42, "ptcIntakeEst": 35, "bedComp": 0, "bedZ": 36, "error": -0.2,
+      "rate": 0, "phase": "hold", "cutoffCount": 0
+    },
+    "printer": { "bedTemp": 60, "bedTarget": 60, "bedZ": 36, "chamberFan": 0.2, "auxFan": 0, "linked": true }
+  },
+  "samples": "[]", "reset": true
+}

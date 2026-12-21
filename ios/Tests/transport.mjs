@@ -21,10 +21,12 @@ const image=await (async()=>{
 try {
  for(const global of [false,true]){
   const region=global?'global':'china'
-  const p=await browser.newPage({locale:'zh-CN',hasTouch:true,viewport:global?{width:717,height:351}:{width:852,height:373}})
+  const p=await browser.newPage({locale:'zh-CN',hasTouch:true,deviceScaleFactor:global?2:3,viewport:global?{width:812,height:375}:{width:912,height:420}})
   const live={...fixture.print,command:'push_status',sequence_id:'0',gcode_state:'RUNNING',mc_percent:74,layer_num:352,total_layer_num:480,mc_remaining_time:54,task_id:'77',subtask_id:'101',subtask_name:'TEST MODEL',gcode_file:'model.gcode.3mf',stg_cur:255,print_error:0,hms:[],s_obj:[]}
   let feed,frames=0,cloud='',relay='',subscriptions=0
-  const logs=[],errors=[],states=[],controls=[]
+  const logs=[],errors=[],states=[],controls=[],actions=[],sounds=[]
+  const g7=JSON.parse(readFileSync(new URL('./chamber-fixture.json',import.meta.url)))
+  let paired='',reachable=true
   const brokers=new Map()
   p.on('console',m=>{if(m.type()==='error'||m.text().includes('connect failed'))errors.push(m.text().slice(0,120))})
   p.on('pageerror',e=>errors.push(e.message))
@@ -39,7 +41,28 @@ try {
   await p.routeWebSocket(/.*/, ws=>{errors.push('unapproved socket');ws.close()})
   await p.exposeFunction('native',async m=>{
    switch(m.op){
-    case 'bootstrap': return {user:cloud,supported:true,enabled:false,serial:relay,origin:relay?'https://unit.workers.dev':''}
+    case 'interaction':return true
+    case 'sound':if(m.file)sounds.push(m.file);return true
+    case 'g7Pair':assert.equal(m.source,'file');paired='192.168.1.200';return paired
+    case 'g7Forget':paired='';return true
+    case 'g7':{
+      assert(paired)
+      if(!reachable) throw Error('G7 offline')
+      const r=m.request
+      if(r.op==='files')return {files:[],totalBytes:0}
+      if(r.op==='history')return {rows:[]}
+      assert(['state','control'].includes(r.op))
+      if(r.op==='control'){
+        assert.equal(r.revision,g7.revision)
+        assert.deepEqual(r.action,{kind:'fan',value:true})
+        g7.state.hold.alwaysOnFan=true
+        g7.revision='lab-2'
+        actions.push(r.action)
+      }
+      g7.at=g7.state.seen=Date.now()
+      return structuredClone(g7)
+    }
+    case 'bootstrap': return {chamberHost:paired,user:cloud,supported:true,enabled:false,serial:relay,origin:relay?'https://unit.workers.dev':''}
     case 'user': cloud=m.user;if(!cloud)relay='';return true
     case 'http':{
      const {host,path,method,body,headers}=m
@@ -100,7 +123,13 @@ try {
   try {
     await p.goto('http://localhost/index.html')
     await p.waitForFunction(()=>window.lcarsIOS?.navigate&&document.querySelector('.home'))
+    await p.evaluate(side=>{
+      window.lcarsIOS.cutout={side,margin:59}
+      window.dispatchEvent(new Event('resize'))
+    },global?'right':'left')
     await p.waitForTimeout(2600)
+    const bounds=await p.evaluate(()=>{const r=document.querySelector('.lcars').getBoundingClientRect();return [r.left,r.top,r.right-innerWidth,r.bottom-innerHeight]})
+    assert(bounds.every(x=>Math.abs(x)<=1), 'unexpected stage margins '+bounds)
     await p.evaluate(()=>{location.hash='#/setting/device/add'})
     const login=p.locator('.cloud-login-form')
     await login.waitFor()
@@ -150,9 +179,40 @@ try {
     assert(frames>=2)
     feed({gcode_state:'PAUSE',mc_percent:76});await sleep(350)
     await p.evaluate(()=>window.lcarsIOS.navigate('chamber'))
-    await p.locator('.ops input[maxlength="17"]').waitFor()
-    await sleep(650)
+    await p.locator('.ch .unset .go-cfg').waitFor()
+    await sleep(1200)
+    await p.locator('.ch .unset .go-cfg').click()
+    await p.locator('.g7 .pair-file').waitFor()
+    await sleep(1050)
+    await shot('pairing')
+    await p.locator('.g7 .pair-file').click()
+    await p.waitForFunction(()=>document.querySelector('.g7 .line b')?.innerText.includes('同步'))
+    await sleep(400)
+    await shot('paired')
+    await p.locator('.g7 .control').click()
+    await p.locator('.ch .fan:enabled').waitFor()
+    await sleep(1150)
     await shot('chamber')
+    assert.equal(await p.locator('.ch .fan').getAttribute('aria-pressed'),'false')
+    await p.locator('.ch .fan').click()
+    await p.locator('.ch .fan[aria-pressed=true]:enabled').waitFor()
+    assert.equal(actions.length,1)
+    g7.state.hold.target=37
+    g7.revision='lab-3'
+    await p.waitForFunction(()=>document.querySelector('.ch .sl-v')?.innerText.includes('37.0'))
+    // No control when the G7 selects a different printer or the local connection fails.
+    g7.serial='OTHER'
+    await p.locator('.ch .fan:disabled').waitFor()
+    g7.serial=serial
+    await p.locator('.ch .fan:enabled').waitFor()
+    reachable=false
+    await p.locator('.ch .fan:disabled').waitFor()
+    await shot('offline')
+    reachable=true
+    await p.locator('.ch .fan:enabled').waitFor()
+    assert.equal(actions.length,1)
+    assert.equal(relay,serial)
+    assert(sounds.length>0,'iPhone sounds')
     const count=frames
     await sleep(1600);assert.equal(count,frames)
     assert(states.some(x=>x.percent===75&&x.layers===480&&x.phase==='RUNNING'))

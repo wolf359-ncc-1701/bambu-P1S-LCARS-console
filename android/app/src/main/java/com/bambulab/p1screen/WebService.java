@@ -47,6 +47,8 @@ public final class WebService extends NanoWSD {
     this.chamberLogStore = new ChamberLogStore(context);
   }
 
+  ChamberLogStore chamberLogs() { return chamberLogStore; }
+
   @Override
   public void start() throws IOException {
     start(0, false);

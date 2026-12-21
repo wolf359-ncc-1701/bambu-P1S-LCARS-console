@@ -19,12 +19,15 @@ public final class Setup extends Activity {
     private TextView status;
     private EditText ip,code,host,key;
     private Button start,off;
+    private CheckBox proxy;
     private String trustedIP="",trustedPin="",trustedHost="";
     private boolean checking;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
         public void run(){
-            status.setText(checking ? "正在核对打印机证书" : Uplink.state);
+            String text = checking ? "正在核对打印机证书" : Uplink.state;
+            if (!text.contentEquals(status.getText())) status.setText(text);
+            proxy.setEnabled(!checking && !Uplink.running);
             status.setTextColor(Uplink.running ? BLUE : ORANGE);
             start.setEnabled(!checking && !Uplink.running);
             off.setEnabled(Uplink.running);
@@ -101,6 +104,11 @@ public final class Setup extends Activity {
         code=field("02   打印机访问码","8 位 LAN 访问码",true);
         host=field("03   中继地址","https://…workers.dev",false);
         key=field("04   发布密钥","PUBLISH_TOKEN · 64 位",true);
+        proxy=new CheckBox(this);
+        proxy.setText("仅中继连接使用本机 HTTP 代理 · 127.0.0.1:7897");
+        proxy.setTextColor(BLUE);
+        proxy.setMinHeight(px(46));
+        column.addView(proxy);
         button("从文件导入中继地址和发布密钥",GREY,v->{
             if (Uplink.running || checking) { toast("请先停止转发"); return; }
             Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
@@ -115,6 +123,7 @@ public final class Setup extends Activity {
                     stopService(new Intent(this,Uplink.class));
                     try {
                         Settings.forget(this);
+                    proxy.setChecked(false);
                         for(EditText e : new EditText[]{ip,code,host,key}) e.setText("");
                         trustedIP=trustedPin=trustedHost="";
                         Uplink.state="已清除";
@@ -124,6 +133,7 @@ public final class Setup extends Activity {
         try {
             Settings old=Settings.read(this);
             if(old!=null){
+                proxy.setChecked(old.useProxy);
                 trustedIP=old.ip;trustedPin=old.pin;trustedHost=old.origin;
                 ip.setText(old.ip);code.setText(old.code);host.setText(old.origin);key.setText(old.token);
             }
@@ -178,7 +188,7 @@ public final class Setup extends Activity {
     private void begin(String ip,String pass,String root,String token,String pin){
         if(Uplink.running)return;
         try{
-            new Settings(ip,pass,root,token,pin).save(this);
+            new Settings(ip,pass,root,token,pin,proxy.isChecked()).save(this);
             trustedIP=ip;trustedPin=pin;trustedHost=root;
             startForegroundService(new Intent(this,Uplink.class));
         }catch(Exception e){toast("启动失败，请检查应用权限和密钥存储");}

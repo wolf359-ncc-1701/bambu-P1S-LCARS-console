@@ -9,6 +9,8 @@ type IOS = {
   serial: string
   enabled: boolean
   supported: boolean
+  chamberHost?: string
+  cutout?: { side: 'left' | 'right', margin: number }
   navigate?: (page: string) => void
 }
 

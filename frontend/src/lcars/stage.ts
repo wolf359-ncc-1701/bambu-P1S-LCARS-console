@@ -18,7 +18,7 @@ export const MAX_W = 780
 const MIN_WING = 72
 
 // area: the usable screen area inside the alignment insets, in CSS px of the viewport
-export const stage = reactive({ w: BASE_W, wing: 0, scale: 1, area: { x: 0, y: 0, w: 0, h: 0 } })
+export const stage = reactive({ w: BASE_W, wing: 0, cutLeft: 0, cutRight: 0, scale: 1, area: { x: 0, y: 0, w: 0, h: 0 } })
 
 const SHIFTS: [number, number][] = [[0, 0], [1, 1], [2, 0], [1, -1], [0, -2], [-1, -1], [-2, 0], [-1, 1]]
 const SHIFT_MS = 30 * 60 * 1000
@@ -26,6 +26,19 @@ const SHIFT_MS = 30 * 60 * 1000
 export const stageWidthFor = (vw: number, vh: number) => {
   const w = Math.min(MAX_W, Math.floor(STAGE_H * vw / vh))
   return w - BASE_W >= MIN_WING ? w : BASE_W
+}
+
+// A landscape phone has room for a full-height canvas, including behind the camera.
+// On the right, spend part of the additional width on an instrument rail at the cutout.
+// On the left the existing 92-unit navigation stem can absorb it without losing a column.
+export const phoneStage = (width: number, height: number, cut?: { side: string, margin: number }) => {
+  const exact = width * STAGE_H / height
+  const w = exact >= BASE_W + MIN_WING ? Math.min(812, exact) : BASE_W
+  const scale = Math.min(width / w, height / STAGE_H)
+  const safe = Math.min(58, Math.max(0, Math.ceil(((cut?.margin || 0) - (width - w * scale) / 2) / scale)))
+  const cutRight = cut?.side === 'right' ? Math.min(safe, Math.max(0, w - BASE_W - MIN_WING)) : 0
+  const cutLeft = cut?.side === 'left' ? safe : 0
+  return { w, cutLeft, cutRight, wing: w - BASE_W - cutRight, scale }
 }
 
 export const useStageFit = () => {
@@ -42,7 +55,7 @@ export const useStageFit = () => {
     if (!vw || !vh) return
     const portrait = vh > vw * 1.15
     // no drift while aligning: the boundary must hold still
-    const [dx, dy] = align.editing ? [0, 0] : SHIFTS[shiftIdx % SHIFTS.length]
+    const [dx, dy] = align.editing || window.lcarsIOS ? [0, 0] : SHIFTS[shiftIdx % SHIFTS.length]
     // the alignment, held to this screen: values saved on a larger screen (or a sharper one)
     // can never push the console off this one. The saved values themselves are kept.
     const a = alignCss()
@@ -55,6 +68,7 @@ export const useStageFit = () => {
     const aw = vw - l - r
     const ah = vh - t - b
     stage.area = { x: l, y: t, w: aw, h: ah }
+    stage.cutLeft = stage.cutRight = 0
     if (portrait) {
       stage.w = BASE_W
       stage.wing = 0
@@ -64,10 +78,13 @@ export const useStageFit = () => {
       const y = t + (ah - BASE_W * s) / 2 + oy + dy
       style.value = { width: `${BASE_W}px`, transform: `translate(${x}px, ${y}px) rotate(90deg) scale(${s})` }
     } else {
-      const w = stageWidthFor(aw, ah)
+      const phone = window.lcarsIOS && phoneStage(aw, ah, window.lcarsIOS.cutout)
+      const w = phone?.w ?? stageWidthFor(aw, ah)
       stage.w = w
-      stage.wing = w - BASE_W
-      const s = Math.min(aw / w, ah / STAGE_H)
+      stage.cutLeft = phone?.cutLeft ?? 0
+      stage.cutRight = phone?.cutRight ?? 0
+      stage.wing = phone?.wing ?? w - BASE_W
+      const s = phone?.scale ?? Math.min(aw / w, ah / STAGE_H)
       stage.scale = s
       const x = l + (aw - w * s) / 2 + ox + dx
       const y = t + (ah - STAGE_H * s) / 2 + oy + dy

@@ -339,10 +339,14 @@ export const flushChamberLogs = async (keepalive = false): Promise<boolean> => {
   return flushing
 }
 
+const logPeer = () => typeof window !== 'undefined' && window.lcarsIOS?.chamberHost ? window.lcarsIOS : undefined
+
 export const fetchChamberLogFiles = async (): Promise<ChamberLogFileInfo[]> => {
-  if (!canHttpFetch()) return []
+  const peer = logPeer()
+  if (!canHttpFetch() && !peer) return []
   try {
-    const data = await logRequest('/api/chamber-log/files', { cache: 'no-store' }) as { storageDir?: string, totalBytes?: number, files?: ChamberLogFileInfo[] }
+    const data = (peer ? await peer.call({ op: 'g7', request: { op: 'files' } })
+      : await logRequest('/api/chamber-log/files', { cache: 'no-store' })) as { storageDir?: string, totalBytes?: number, files?: ChamberLogFileInfo[] }
     const files = Array.isArray(data.files) ? data.files : []
     chamberLogState.available = true
     chamberLogState.storageDir = String(data.storageDir ?? '')
@@ -374,7 +378,7 @@ export const fetchChamberLogQuery = async (opts: {
   liveSamples?: ChamberSample[]
 }): Promise<ChamberLogQueryResponse> => {
   const maxPts = Math.max(40, Math.min(2400, Math.round(opts.max ?? 480)))
-  const pendingSamples = outbox.map(entryToSample)
+  const pendingSamples = logPeer() ? [] : outbox.map(entryToSample)
   const extraLocal = mergeChamberSamples([opts.liveSamples ?? [], pendingSamples])
 
   let filterFrom = typeof opts.from === 'number' && Number.isFinite(opts.from) ? opts.from : undefined
@@ -394,7 +398,8 @@ export const fetchChamberLogQuery = async (opts: {
     await flushChamberLogs(false)
   }
 
-  if (canHttpFetch()) {
+  const peer = logPeer()
+  if (canHttpFetch() || peer) {
     try {
       const params = new URLSearchParams()
       params.set('format', 'json')
@@ -403,7 +408,12 @@ export const fetchChamberLogQuery = async (opts: {
       if (typeof opts.from === 'number' && Number.isFinite(opts.from)) params.set('from', String(Math.round(opts.from)))
       if (typeof opts.to === 'number' && Number.isFinite(opts.to)) params.set('to', String(Math.round(opts.to)))
 
-      const data = await logRequest('/api/chamber-log?' + params.toString(), { cache: 'no-store' }) as {
+      const data = (peer
+        ? await peer.call({ op: 'g7', request: { op: 'history', max: maxPts,
+          ...(opts.date ? { date: opts.date } : {}),
+          ...(filterFrom !== undefined ? { from: Math.round(filterFrom) } : {}),
+          ...(filterTo !== undefined ? { to: Math.round(filterTo) } : {}) } })
+        : await logRequest('/api/chamber-log?' + params.toString(), { cache: 'no-store' })) as {
         storageDir?: string
         total?: number
         samples?: Record<string, unknown>[]
@@ -439,7 +449,8 @@ export const fetchChamberLogQuery = async (opts: {
     } catch { /* fall back to IndexedDB + ring buffer */ }
   }
 
-  const idbSamples = await idbReadRange(filterFrom, filterTo)
+  // A previously monitored heater on the phone is not part of the G7 archive.
+  const idbSamples = peer ? [] : await idbReadRange(filterFrom, filterTo)
   const localAll = mergeChamberSamples([idbSamples, inRange(extraLocal)])
   return {
     samples: downsampleSamples(localAll, maxPts),

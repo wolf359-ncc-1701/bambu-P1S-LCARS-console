@@ -61,6 +61,7 @@
       </template>
 
       <!-- ===== bay heater link ===== -->
+      <LG7Pair v-else-if="panel === 'chamber' && ios && (!monitor || peer.host)" @monitor="monitor = true" />
       <template v-else-if="panel === 'chamber'">
         <div class="ph"><span class="lbl">{{ t('x.ch_link') }}</span></div>
         <div class="kv"><span class="k">{{ t('x.status') }}</span><span class="v" :class="chamberLive() ? 'c-c4' : 'c-o4'">{{ chStatus }}</span></div>
@@ -74,11 +75,15 @@
           <LBtn v-if="!ios" slop="3 1 3 1" class="br b2" :label="t('x.ch_sim')" tone="g2" shape="pr" :active="brokerDraft === 'sim'" @press="brokerDraft = 'sim'" />
         </div>
         <div class="kv"><span class="k">{{ t('x.address') }}</span><span class="v url">{{ brokerUrl(brokerDraft) }}</span></div>
-        <div v-if="ios" class="kv"><span class="k">G7</span><span class="v c-c4">{{ locale.startsWith('zh') ? '恒温由 G7 执行 · iPhone 只读' : 'HOLD ON G7 · READ ONLY' }}</span></div>
+        <div v-if="ios" class="kv">
+          <span class="k">G7</span>
+          <LBtn class="br b1" tone="c2" shape="pr" :label="locale.startsWith('zh') ? '配对 G7' : 'PAIR G7'" @press="monitor = false" />
+        </div>
         <div v-else class="kv"><span class="k">{{ t('x.ch_log_store') }}</span><span class="v num">{{ logSummary }}</span></div>
         <div v-if="macDraft && !macOk" class="cap c-o4 mac-bad">{{ t('x.ch_mac_bad') }}</div>
         <LBtn class="dx1" :label="t('x.ch_hist_open')" tone="c2" shape="pl" @press="openChamberHistory()" />
         <LBtn class="pa1" :label="t('x.ch_save')" tone="o3" shape="pr" dot :disabled="demo.on || !macOk && macDraft !== ''" @press="saveChamber" />
+        <LG7Invite v-if="invite" />
       </template>
 
       <!-- ===== software revisions ===== -->
@@ -292,6 +297,12 @@ import LToggle from '../components/LToggle.vue'
 import LVoicePanel from '../components/LVoicePanel.vue'
 import LIOSConnection from '../components/LIOSConnection.vue'
 import { ios } from '../ios'
+import { androidPeer } from '../chamberHost'
+import { peer } from '../chamberPeer'
+import LG7Pair from '../components/LG7Pair.vue'
+import LG7Invite from '../components/LG7Invite.vue'
+const monitor = ref(false)
+const invite = !ios && !!androidPeer()?.chamberPairing
 
 const { t, locale } = useI18n()
 const router = useRouter()
@@ -412,6 +423,7 @@ const logSummary = computed(() => (
 ))
 watch(panel, (v) => {
   if (v === 'chamber') void fetchChamberLogFiles()
+  else monitor.value = false
 })
 
 /* ---- software ---- */
