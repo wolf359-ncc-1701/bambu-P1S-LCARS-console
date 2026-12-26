@@ -240,7 +240,16 @@ it('restores an allowlisted station before navigation, leaving explicit destinat
   expect(saved.get(page)).toBe('/control?m=fans')
   expect(prepare().options.history.location).toBe('/control?m=fans')
   expect(prepare('/home').options.history.location).toBe('/home')
-  for (const unsafe of ['/home?v=camera&extra=private', '/setting/device/add', '/control?m=__proto__', '//external']) {
+  await router.replace('/setting?v=comms&ios=1')
+  recovery.rememberIOSSection('/setting', 'chamber')
+  expect(prepare().options.history.location).toBe('/setting?v=chamber')
+  recovery.rememberIOSSection('/setting', 'standby')
+  expect(prepare().options.history.location).toBe('/setting?v=standby')
+  recovery.rememberIOSSection('/files', 'tl')
+  expect(prepare().options.history.location).toBe('/files?v=tl')
+  recovery.rememberIOSSection('/setting', 'device/add?code=private')
+  expect(prepare().options.history.location).toBe('/setting')
+  for (const unsafe of ['/home?v=camera&extra=private', '/setting?v=chamber&extra=private', '/setting/device/add', '/control?m=__proto__', '//external']) {
     saved.set(page, unsafe)
     expect(prepare().options.history.location).toBe('/')
   }

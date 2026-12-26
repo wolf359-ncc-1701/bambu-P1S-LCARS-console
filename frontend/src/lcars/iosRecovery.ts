@@ -11,7 +11,8 @@ export const LIVE_MS = 45_000
 const destinations: Record<string, string[]> = {
   '/home': ['camera'],
   '/control': ['thermal', 'fans', 'speed', 'align', 'chamber'],
-  '/setting': ['comms'],
+  '/setting': ['vessel', 'comms', 'chamber', 'soft', 'diag', 'proto', 'iface',
+    'display', 'standby', 'power', 'voice', 'modes'],
   '/files': ['tl', 'local', 'files'],
   '/ams': [],
   '/alerts': [],
@@ -20,6 +21,14 @@ const safePage = (path: string, tab: unknown) => {
   if (!Object.prototype.hasOwnProperty.call(destinations, path)) return ''
   return typeof tab === 'string' && destinations[path].includes(tab)
     ? path + (path === '/control' ? '?m=' : '?v=') + tab : path
+}
+
+// Some LCARS panels change in-place, leaving the route at an earlier deep link.
+// Store the visible tab name only, without replaying navigation or changing the URL.
+export function rememberIOSSection(path: string, tab: unknown) {
+  const page = safePage(path, tab)
+  if (!page) return
+  try { localStorage.setItem(PAGE, page) } catch { /* storage is optional */ }
 }
 
 export function rememberIOSPage(router: Router) {
@@ -33,9 +42,7 @@ export function rememberIOSPage(router: Router) {
   } catch { /* storage is optional */ }
   router.afterEach((to, _from, failure) => {
     if (failure) return
-    const page = safePage(to.path, to.path === '/control' ? to.query.m : to.query.v)
-    if (!page) return
-    try { localStorage.setItem(PAGE, page) } catch { /* storage is optional */ }
+    rememberIOSSection(to.path, to.path === '/control' ? to.query.m : to.query.v)
   })
 }
 

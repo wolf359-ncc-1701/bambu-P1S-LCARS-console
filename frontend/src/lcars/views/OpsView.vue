@@ -297,6 +297,7 @@ import LToggle from '../components/LToggle.vue'
 import LVoicePanel from '../components/LVoicePanel.vue'
 import LIOSConnection from '../components/LIOSConnection.vue'
 import { ios } from '../ios'
+import { rememberIOSSection } from '../iosRecovery'
 import { androidPeer } from '../chamberHost'
 import { peer } from '../chamberPeer'
 import LG7Pair from '../components/LG7Pair.vue'
@@ -510,6 +511,10 @@ watch(() => route.fullPath, () => {
     openPanel(target)
   }
 }, { immediate: true })
+
+if (ios) watch([panel, iface, () => route.fullPath], () => {
+  if (route.path === '/setting') rememberIOSSection('/setting', panel.value === 'iface' ? iface.value : panel.value)
+}, { immediate: true, flush: 'post' })
 
 /* simulation: confirmed, since it takes the real printer off the console */
 const setSim = async (on: boolean) => {

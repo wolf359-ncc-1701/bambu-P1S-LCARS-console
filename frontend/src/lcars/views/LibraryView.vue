@@ -93,6 +93,7 @@ import { useRouter } from 'vue-router'
 import { GcodeState, type FTPFileInfo } from '@bambulab-p1screen/printer-api'
 import { client, lanTarget } from '../../printer'
 import { releaseChain } from '../ambient'
+import { rememberIOSSection } from '../iosRecovery'
 import { usePlant } from '../systems'
 import { ftpQueue, openFtp, read3mf } from '../thumbnail'
 import { autoMap, loadedTrays, toAmsMapping, type FileFilament } from '../amsMap'
@@ -122,6 +123,9 @@ const TAB_KEY = 'lcars_lib_tab'
 const target = router.currentRoute.value.query.v
 const localOnly = ref(target === 'local')
 const tab = ref<'files' | 'tl'>(target === 'files' ? 'files' : localOnly.value || target === 'tl' ? 'tl' : (() => { try { return sessionStorage.getItem(TAB_KEY) === 'tl' ? 'tl' : 'files' } catch { return 'files' } })())
+if (window.lcarsIOS) watch([tab, localOnly, () => router.currentRoute.value.fullPath], () => {
+  if (router.currentRoute.value.path === '/files') rememberIOSSection('/files', localOnly.value ? 'local' : tab.value)
+}, { immediate: true, flush: 'post' })
 const setTab = (v: 'files' | 'tl', local = false) => {
   localOnly.value = local
   if (v === 'tl' && state.value === 'loading') cancelRefresh()

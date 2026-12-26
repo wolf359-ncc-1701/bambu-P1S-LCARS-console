@@ -39,3 +39,17 @@ grep -q '^Authenticated same-printer session' "$peer/fixture.log"
 grep -q '^Authenticated native progress' "$peer/fixture.log"
 grep -q '^Authenticated simulator fan change' "$peer/fixture.log"
 for image in home chamber connection login activity-running activity-pause activity-offline; do test -s "../dist/simulator/$image.png"; done
+
+# The process and session storage are disposable. Only an allowlisted station
+# and the authenticated peer should survive, never the previous command.
+echo 'Exercise a separate cold launch'
+sleep 3
+xcrun simctl terminate "$udid" "$id"
+mv "$report" "$peer/first-launch.txt"
+xcrun simctl launch "$udid" "$id" -lcars-smoke
+for i in {1..130}; do if [[ -s "$report" ]]; then break; fi; sleep 1; done
+test -s "$report"
+cp "$report" ../dist/simulator/reopen.txt
+cat "$report"; echo
+grep -q '^PASS cold launch' "$report"
+test "$(grep -c 'Authenticated simulator fan change' "$peer/fixture.log")" -eq 1

@@ -65,7 +65,7 @@ try {
       g7.at=g7.state.seen=Date.now()
       return {...structuredClone(g7),route:global?'relay':'lan'}
     }
-    case 'bootstrap': return {chamberHost:paired,user:cloud,supported:true,enabled:false,serial:relay,origin:relay?'https://unit.workers.dev':''}
+    case 'bootstrap': return {chamberHost:paired,user:cloud,supported:true,enabled,serial:relay,origin:relay?'https://unit.workers.dev':''}
     case 'user': cloud=m.user;if(!cloud)relay='';return true
     case 'http':{
      const {host,path,method,body,headers}=m
@@ -129,7 +129,7 @@ try {
     default:throw Error('unexpected bridge operation '+m.op)
    }
   })
-  await p.addInitScript(()=>{window.webkit={messageHandlers:{lcars:{postMessage:m=>window.native(m)}}}; localStorage.setItem('app_locale','zh')})
+  await p.addInitScript(()=>{if(location.protocol!=='http:')return;window.webkit={messageHandlers:{lcars:{postMessage:m=>window.native(m)}}}; localStorage.setItem('app_locale','zh')})
   const shot=async name=>p.screenshot({path:out+'/'+region+'-'+name+'.png'})
   try {
     await p.goto('http://localhost/index.html')
@@ -242,6 +242,32 @@ try {
     g7.state.hold.target=37
     g7.revision='lab-3'
     await p.waitForFunction(()=>document.querySelector('.ch .sl-v')?.innerText.includes('37.0'))
+    if(global){
+      // A fresh document with no sessionStorage simulates WebContent reclamation.
+      // The app must rebuild a known page, reauthenticate and never replay a command.
+      const coldBoot=async()=>{
+        await p.evaluate(()=>sessionStorage.clear())
+        await p.goto('about:blank')
+        await p.goto('http://localhost/index.html')
+        await p.waitForFunction(()=>window.lcarsIOS?.navigate && window.client?.mqttClient?.connected)
+        assert.equal(manual,0)
+        assert.equal(actions.length,1)
+      }
+      await coldBoot()
+      await p.locator('.ch .fan[aria-pressed=true]:enabled').waitFor()
+      await p.waitForFunction(()=>document.querySelector('.ch .sl-v')?.innerText.includes('37.0'))
+      await p.evaluate(()=>window.lcarsIOS.navigate('connection'))
+      await p.locator('.ios-pane').waitFor()
+      await sleep(900)
+      await p.locator('.ops .sub-b').nth(2).click()
+      await p.locator('.g7 .line b').first().waitFor()
+      await p.waitForFunction(()=>localStorage.getItem('lcars_ios_page_v1')==='/setting?v=chamber')
+      await coldBoot()
+      await p.waitForFunction(()=>document.querySelector('.g7 .line b')?.innerText.includes('已同步'))
+      await p.locator('.g7 .control').click()
+      await p.locator('.ch .fan:enabled').waitFor()
+      assert.equal(actions.length,1)
+    }
     // No control when the G7 selects a different printer or the local connection fails.
     g7.serial='OTHER'
     await p.locator('.ch .fan:disabled').waitFor()

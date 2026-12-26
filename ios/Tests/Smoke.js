@@ -18,6 +18,17 @@
     throw Error('timeout ' + location.href + ' ' + document.body.innerText.slice(-130))
   }
   async function start() {
+    if (localStorage.getItem('test-reopen') === 'settings') {
+      await wait(() => window.lcarsIOS?.navigate && location.hash.includes('/setting?v=chamber') &&
+        document.querySelector('.g7 .line b')?.innerText.includes('已同步'))
+      if ((await window.lcarsIOS.call({op:'bootstrap'})).chamberHost !== '127.0.0.1') throw Error('lost G7')
+      await sleep(1100)
+      window.lcarsIOS.navigate('chamber')
+      await wait(() => document.querySelector('.ch .fan[aria-pressed=true]:enabled'))
+      localStorage.removeItem('test-reopen')
+      report('PASS cold launch, settings tab, restored G7 session and observed fan state')
+      return
+    }
     await wait(() => window.lcarsIOS?.navigate && document.querySelector('.home'))
     await document.fonts.ready
     await sleep(750)
@@ -92,6 +103,13 @@
     await snapshot('chamber')
     const activity = await app.call({ op: 'testActivity' })
     if (shared !== true || activity.includes('missing')) throw Error('G7 ' + shared + ' · ' + activity)
+    app.navigate('connection')
+    await wait(() => document.querySelector('.ios-pane'))
+    await sleep(1100)
+    document.querySelectorAll('.ops .sub-b')[2].click()
+    await wait(() => localStorage.getItem('lcars_ios_page_v1') === '/setting?v=chamber' &&
+      document.querySelector('.g7 .line b')?.innerText.includes('已同步'))
+    localStorage.setItem('test-reopen','settings')
     report('PASS WKWebView ' + width + 'x' + height + ' fonts=' + document.fonts.size + ' home, keychain, transport restrictions, playback, automatic G7 + progress via WebSocket, paired G7 (Java + CryptoKit), chamber control, camera setup, cloud login, navigation intent · ' + activity)
   }
   window.addEventListener('DOMContentLoaded', () => { start().catch(e => report(String(e))) })
