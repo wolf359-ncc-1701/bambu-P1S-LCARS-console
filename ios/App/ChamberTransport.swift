@@ -25,7 +25,7 @@ final class ChamberTransport: ChamberExchange, @unchecked Sendable {
     private var cancelled = false
 
     static func valid(_ host: String) -> Bool {
-        #if targetEnvironment(simulator) && LCARS_SIMULATOR_TEST
+        #if (targetEnvironment(simulator) && LCARS_SIMULATOR_TEST) || (os(macOS) && LCARS_MAC_TEST)
         if host == "127.0.0.1", ProcessInfo.processInfo.arguments.contains("-lcars-smoke") { return true }
         #endif
         let fields = host.split(separator: ".", omittingEmptySubsequences: false)
@@ -47,7 +47,14 @@ final class ChamberTransport: ChamberExchange, @unchecked Sendable {
         connection = NWConnection(host: .ipv4(address), port: 8891, using: config)
         secret = SymmetricKey(data: key)
         mutation = operation == "control"
-        timeout = (operation == "history" || operation == "files") ? 15 : (operation == "pair" ? 12 : 4)
+        let seconds = (operation == "history" || operation == "files") ? 15 : (operation == "pair" ? 12 : 4)
+        #if targetEnvironment(simulator) && LCARS_SIMULATOR_TEST
+        // Cold boot of Network.framework in a virtual iPhone can stall for seconds.
+        // The macOS preflight runs both transports with the device deadlines.
+        timeout = host == "127.0.0.1" && operation != "control" ? 32 : seconds
+        #else
+        timeout = seconds
+        #endif
     }
 
     func exchange(_ data: Data) async throws -> Data {
@@ -152,7 +159,7 @@ final class RemoteChamberTransport: ChamberExchange, @unchecked Sendable {
               components.scheme == "https", components.host != nil else { throw VaultError.invalid }
         components.scheme = "wss"
         components.path = "/v1/control"
-        #if targetEnvironment(simulator) && LCARS_SIMULATOR_TEST
+        #if (targetEnvironment(simulator) && LCARS_SIMULATOR_TEST) || (os(macOS) && LCARS_MAC_TEST)
         if relay.origin == "https://loopback.invalid", ProcessInfo.processInfo.arguments.contains("-lcars-smoke") {
             components.scheme = "ws"
             components.host = "127.0.0.1"
@@ -166,7 +173,12 @@ final class RemoteChamberTransport: ChamberExchange, @unchecked Sendable {
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
-        limit = ["history", "files"].contains(operation) ? 20 : (operation == "control" ? 7 : 9)
+        let seconds: TimeInterval = ["history", "files"].contains(operation) ? 20 : (operation == "control" ? 7 : 9)
+        #if targetEnvironment(simulator) && LCARS_SIMULATOR_TEST
+        limit = url.host == "127.0.0.1" && operation != "control" ? 32 : seconds
+        #else
+        limit = seconds
+        #endif
         config.timeoutIntervalForRequest = limit
         config.timeoutIntervalForResource = limit
         session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)

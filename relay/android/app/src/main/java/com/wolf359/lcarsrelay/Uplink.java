@@ -13,6 +13,8 @@ import okio.ByteString;
 public final class Uplink extends Service {
     private static final String CHANNEL = "camera";
     private static final long LEASE_MS = 12000;
+    private static final String HEARTBEAT = "X-LCARS-Heartbeat";
+    private static final long PULSE_MS = 20000;
     static volatile String state = "未启动";
     static volatile boolean running;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -81,6 +83,7 @@ public final class Uplink extends Service {
         if (stopped) return;
         Request request = new Request.Builder().url(settings.origin + "/v1/publish")
                 .header("Authorization","Bearer " + settings.token)
+                .header(HEARTBEAT,"ping-v1")
                 .header(ControlLink.CAPABILITY, ControlLink.CANCEL).build();
         final ControlLink link = new ControlLink();
         controls = link;
@@ -90,10 +93,21 @@ public final class Uplink extends Service {
                 main.post(() -> {
                     if (stopped || s != socket) return;
                     failures = 0;
+                    if ("ping-v1".equals(r.header(HEARTBEAT))) {
+                        lastPong = SystemClock.elapsedRealtime();
+                        main.removeCallbacks(pulse);
+                        main.post(pulse);
+                    }
                     status("在线 · 等待查看");
                 });
             }
             @Override public void onMessage(WebSocket s, String text) {
+                if ("pong".equals(text)) {
+                    main.post(() -> {
+                        if (!stopped && s == socket) lastPong = SystemClock.elapsedRealtime();
+                    });
+                    return;
+                }
                 if (!"watch".equals(text)) return;
                 main.post(() -> {
                     if (stopped || s != socket) return;
@@ -132,6 +146,7 @@ public final class Uplink extends Service {
         controls = null;
         until = 0;
         main.removeCallbacks(expire);
+        main.removeCallbacks(pulse);
         closeCameraAsync();
         if (code == 401 || code == 403 || code == 409 || (code >= 300 && code < 400)) {
             state = code == 409 ? "另一台上传端已连接" : "请检查 HTTPS 域名、发布密钥和访问策略";
@@ -142,6 +157,21 @@ public final class Uplink extends Service {
         status("连接中断 · " + (settings.useProxy ? "本地代理 " : "") + reason + " · " + seconds + " 秒后重试");
         main.postDelayed(this::connect,seconds*1000L);
     }
+
+    private long lastPong;
+    private final Runnable pulse = new Runnable() {
+        @Override public void run() {
+            WebSocket s = socket;
+            if (s == null || stopped) return;
+            // Ping the Worker itself. A local proxy acknowledging TCP is insufficient.
+            if (SystemClock.elapsedRealtime() - lastPong > 55000 || !s.send("ping")) {
+                s.cancel();
+                lost(s, 0, "中继无响应");
+                return;
+            }
+            main.postDelayed(this, PULSE_MS);
+        }
+    };
 
     private final Runnable expire = () -> {
         if (SystemClock.elapsedRealtime() < until) return;

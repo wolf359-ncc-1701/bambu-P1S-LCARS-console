@@ -36,6 +36,15 @@ jobs:
           ruby -v
           xcodebuild -showsdks
       - run: npm ci --no-audit --no-fund
+      - name: Verify native chamber and job transports against the Android listener
+        run: |
+          cd ios
+          set -euo pipefail
+          source Tests/start-peer.sh
+          xcrun swiftc -D LCARS_MAC_TEST -parse-as-library -o "$peer/probe" \
+            -target "$(uname -m)-apple-macosx15.0" \
+            App/{Storage,ChamberTransport,JobSource,SharedPrinter}.swift Tests/RelayProbe.swift
+          "$peer/probe" -lcars-smoke
       - run: npm run build:web
       - name: Build arm64 device apps with the iOS SDK
         run: bash ios/package.sh

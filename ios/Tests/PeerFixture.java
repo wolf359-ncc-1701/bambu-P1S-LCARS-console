@@ -18,9 +18,11 @@ public final class PeerFixture {
         byte[] shared = java.util.Base64.getDecoder().decode(args[1]);
         boolean fan = false;
         try (ServerSocket listener = new ServerSocket(ChamberWire.PORT, 4, InetAddress.getByName("127.0.0.1"))) {
+            System.out.println("Peer ready");
             while (true) {
                 try (Socket client = listener.accept()) {
-                    client.setSoTimeout(9000);
+                    System.out.println("Connection " + System.currentTimeMillis());
+                    client.setSoTimeout(35000);
                     DataOutputStream out = new DataOutputStream(client.getOutputStream());
                     byte[] question = ChamberWire.random(ChamberWire.QUESTION_SIZE);
                     out.write(question);
@@ -60,7 +62,7 @@ public final class PeerFixture {
                     }
                     ChamberWire.send(out, ChamberWire.seal(key, question, reply.getBytes(StandardCharsets.UTF_8), sealed));
                 } catch (java.io.IOException e) {
-                    System.err.println("Simulator connection interrupted");
+                    System.out.println("Connection interrupted " + System.currentTimeMillis() + " " + e);
                 }
             }
         }

@@ -51,15 +51,21 @@ private func isLocal(_ url: URL?) -> Bool {
         }
         Task { @MainActor in
             do { replyHandler(try await self.perform(op, object), nil) }
-            catch VaultError.invalid { replyHandler(nil, "Invalid request") }
-            catch VaultError.unavailable { replyHandler(nil, "Keychain unavailable") }
             catch {
                 #if targetEnvironment(simulator) && LCARS_SIMULATOR_TEST
-                let problem = error as NSError
-                replyHandler(nil, "\(op) failed: \(problem.domain) / \(problem.code)")
-                #else
-                replyHandler(nil, "Connection failed")
+                if ProcessInfo.processInfo.arguments.contains("-lcars-smoke"), ["g7Pair","testShared","g7"].contains(op) {
+                    let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                        .appendingPathComponent(op + "-failure.txt")
+                    try? String(describing: error).write(to: path, atomically: true, encoding: .utf8)
+                    replyHandler(nil, op + " " + String(describing: error))
+                    return
+                }
                 #endif
+                switch error {
+                case VaultError.invalid: replyHandler(nil, "Invalid request")
+                case VaultError.unavailable: replyHandler(nil, "Keychain unavailable")
+                default: replyHandler(nil, "Connection failed")
+                }
             }
         }
     }

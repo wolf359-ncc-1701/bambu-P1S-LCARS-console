@@ -9,6 +9,8 @@ const RECENT_IDS = 24 // Keep the publisher attachment well below 2 KiB.
 const TIMEOUT = { begin: 5000, challenge: 5000, request: 3000, reply: 15000 }
 const CAPABILITY = 'X-LCARS-Control'
 const CANCEL = 'cancel-v1'
+const HEARTBEAT = 'X-LCARS-Heartbeat'
+const MAX_SILENCE = 75000
 const TTL = 5000
 const WATCH = 12000
 const safeHeaders = {
@@ -45,6 +47,7 @@ export default {
     const headers = new Headers()
     if (upload || control) headers.set('Upgrade', 'websocket')
     if (upload && request.headers.get(CAPABILITY) === CANCEL) headers.set(CAPABILITY, CANCEL)
+    if (upload && request.headers.get(HEARTBEAT) === 'ping-v1') headers.set(HEARTBEAT, 'ping-v1')
     const last = request.headers.get('X-Last-Frame')
     if (!upload && last && /^[a-f0-9-]{36}$/.test(last)) headers.set('X-Last-Frame', last)
     // Rotation moves viewers to a new object even if a former publisher is still connected.
@@ -76,8 +79,9 @@ export class Camera extends DurableObject {
       this.controls.set(socket, state)
     }
   }
-  startSession(cancel) {
-    this.session = { generation: crypto.randomUUID(), cancel, recent: [] }
+  startSession(cancel, heartbeat = false) {
+    this.lastTraffic = 0
+    this.session = { generation: crypto.randomUUID(), cancel, recent: [], since: heartbeat ? Date.now() : 0 }
     this.publisher.serializeAttachment(this.session)
   }
   clear() {
@@ -86,7 +90,17 @@ export class Camera extends DurableObject {
     this.frame = null
   }
   socket() {
-    return this.publisher?.readyState === WebSocket.OPEN ? this.publisher : null
+    if (this.publisher?.readyState !== WebSocket.OPEN) return null
+    // Some proxies leave their upstream TCP connection open after the phone
+    // has gone away. Auto-pongs are timestamped even while the DO hibernates.
+    if (this.session?.since) {
+      const ping = this.ctx.getWebSocketAutoResponseTimestamp(this.publisher)?.getTime() || 0
+      if (Date.now() - Math.max(ping, this.lastTraffic || 0, this.session.since) > MAX_SILENCE) {
+        this.disconnect(1011, 'heartbeat expired')
+        return null
+      }
+    }
+    return this.publisher
   }
   hex(bytes) {
     return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
@@ -183,8 +197,12 @@ export class Camera extends DurableObject {
       const cancel = request.headers.get(CAPABILITY) === CANCEL
       this.publisher = server
       this.ctx.acceptWebSocket(server, ['publisher'])
-      this.startSession(cancel)
-      return new Response(null, { status: 101, webSocket: client, headers: cancel ? { [CAPABILITY]: CANCEL } : {} })
+      const heartbeat = request.headers.get(HEARTBEAT) === 'ping-v1'
+      this.startSession(cancel, heartbeat)
+      const headers = new Headers()
+      if (cancel) headers.set(CAPABILITY, CANCEL)
+      if (heartbeat) headers.set(HEARTBEAT, 'ping-v1')
+      return new Response(null, { status: 101, webSocket: client, headers })
     }
     if (path === '/v1/control') {
       if (request.headers.get('Upgrade') !== 'websocket') return empty(426)
@@ -197,7 +215,14 @@ export class Camera extends DurableObject {
       return new Response(null, { status: 101, webSocket: client })
     }
     const publisher = this.socket()
-    if (path === '/v1/status') return Response.json({ service: 'lcars-camera-v1', publisher: !!publisher }, { headers: safeHeaders })
+    if (path === '/v1/status') {
+      const result = { service: 'lcars-camera-v1', publisher: !!publisher }
+      if (publisher && this.session.since) {
+        const ping = this.ctx.getWebSocketAutoResponseTimestamp(publisher)
+        result.heartbeatAgeMs = ping ? Math.max(0, Date.now() - ping.getTime()) : null
+      }
+      return Response.json(result, { headers: safeHeaders })
+    }
     if (path !== '/v1/frame.jpg') return empty(404)
     if (!publisher) { this.clear(); return empty(503) }
     const now = Date.now()
@@ -217,7 +242,8 @@ export class Camera extends DurableObject {
       if (state) this.fromViewer(ws, bytes, state)
       return
     }
-    if (ws !== this.socket()) return
+    if (ws !== this.publisher || ws.readyState !== WebSocket.OPEN) return
+    this.lastTraffic = Date.now()
     if (!(bytes instanceof ArrayBuffer)) return this.disconnect(1003, 'invalid frame')
     const a = new Uint8Array(bytes)
     // Even truncated, oversized and orphaned control replies are never JPEGs.

@@ -8,8 +8,8 @@ import { readFile } from 'node:fs/promises'
 const key = () => randomBytes(32).toString('hex')
 const view = key(), upload = key()
 const script = await readFile(new URL('worker.mjs', import.meta.url), 'utf8')
-function fixture(v=view, p=upload) {
-  return new Miniflare(convertV4MiniflareOptions({ name: 'relay-test', modules: true, script, compatibilityDate:'2025-09-01',
+function fixture(v=view, p=upload, source=script) {
+  return new Miniflare(convertV4MiniflareOptions({ name: 'relay-test', modules: true, script:source, compatibilityDate:'2025-09-01',
     durableObjects:{ CAMERA: { className:'Camera', useSQLite:true } }, bindings:{VIEW_TOKEN:v,PUBLISH_TOKEN:p} }))
 }
 function get(mf, path, token, headers={}, method='GET') {
@@ -139,6 +139,7 @@ async function connect(m, publish = false, headers = {}) {
   const res = await get(m, publish ? '/v1/publish' : '/v1/control', publish ? upload : view, {...ws,...headers})
   assert.equal(res.status, 101)
   if (publish) assert.equal(res.headers.get('X-LCARS-Control'), headers['X-LCARS-Control'] ?? null)
+  if (publish) assert.equal(res.headers.get('X-LCARS-Heartbeat'), headers['X-LCARS-Heartbeat'] ?? null)
   res.webSocket.accept()
   return res.webSocket
 }
@@ -330,4 +331,29 @@ test('a stalled sealed reply expires without blocking the next sync or forwardin
   const next = await begin(m, p)
   p.send(packet(2, id, 64).buffer)
   await finish(p, next)
+})
+
+test('a disconnected phone behind a half-open proxy cannot report online indefinitely', async t => {
+  const m = fixture(view, upload, script.replace('const MAX_SILENCE = 75000','const MAX_SILENCE = 1800'))
+  t.after(() => m.dispose())
+  const publisher = await connect(m, true, {...capability, 'X-LCARS-Heartbeat':'ping-v1'})
+  const online = async () => (await (await get(m, '/v1/status', view)).json()).publisher
+  assert.equal(await online(),true)
+  await delay(1150)
+  await ping(publisher)
+  await hibernate(m)
+  await delay(800)
+  assert.equal(await online(),true)
+  const status = await (await get(m, '/v1/status', view)).json()
+  assert(Number.isFinite(status.heartbeatAgeMs) && status.heartbeatAgeMs < 1800)
+  const stale = closed(publisher,5000)
+  await delay(1900)
+  assert.equal(await online(),false)
+  assert.equal(await stale,1011)
+  assert.equal((await get(m,'/v1/control',view,{...ws})).status,503)
+  assert.equal((await get(m,'/v1/frame.jpg',view)).status,503)
+  const legacy = await connect(m, true)
+  await delay(1900)
+  assert.equal(await online(),true)
+  await finish(legacy, await begin(m, legacy))
 })

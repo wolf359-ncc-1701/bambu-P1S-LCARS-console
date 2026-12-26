@@ -1,10 +1,11 @@
 // This file is added only to the simulator product, never to either device package.
 (() => {
   localStorage.setItem('app_locale', 'zh')
-  let done = false
+  let done = false, shared
   const report = result => {
     if (done) return
     done = true
+    if (!result.startsWith('PASS')) result += '\nAutomatic sync: '+shared
     window.webkit.messageHandlers.lcars.postMessage({ op: 'testResult', result })
   }
   window.addEventListener('error', e => {
@@ -13,7 +14,7 @@
   window.addEventListener('unhandledrejection', e => report('REJECTION ' + String(e.reason)))
   const sleep = n => new Promise(r => setTimeout(r,n))
   const wait = async test => {
-    for (let i = 0; i < 180; i++) { if (test()) return; await sleep(125) }
+    for (let i = 0; i < 360; i++) { if (test()) return; await sleep(125) }
     throw Error('timeout ' + location.href + ' ' + document.body.innerText.slice(-130))
   }
   async function start() {
@@ -43,7 +44,7 @@
     await app.call({ op: 'user', user: '{"test":true}' })
     if ((await app.call({op:'bootstrap'})).user !== '{"test":true}') throw Error('keychain')
     await app.call({ op: 'user', user: JSON.stringify({region:'china',accessToken:'fixture'}) })
-    const shared = await app.call({op:'testShared'}).catch(error=>String(error))
+    shared = await app.call({op:'testShared'}).catch(error=>String(error))
     if (shared !== true) console.warn('shared session', shared)
     await app.call({ op: 'user', user: '' })
     await app.call({ op: 'testNavigate', target: 'p1slcars://chamber' })
