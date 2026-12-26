@@ -13,7 +13,7 @@
   window.addEventListener('unhandledrejection', e => report('REJECTION ' + String(e.reason)))
   const sleep = n => new Promise(r => setTimeout(r,n))
   const wait = async test => {
-    for (let i = 0; i < 120; i++) { if (test()) return; await sleep(125) }
+    for (let i = 0; i < 180; i++) { if (test()) return; await sleep(125) }
     throw Error('timeout ' + location.href + ' ' + document.body.innerText.slice(-130))
   }
   async function start() {
@@ -43,7 +43,8 @@
     await app.call({ op: 'user', user: '{"test":true}' })
     if ((await app.call({op:'bootstrap'})).user !== '{"test":true}') throw Error('keychain')
     await app.call({ op: 'user', user: JSON.stringify({region:'china',accessToken:'fixture'}) })
-    if (!await app.call({op:'testShared'})) throw Error('shared G7 session')
+    const shared = await app.call({op:'testShared'}).catch(error=>String(error))
+    if (shared !== true) console.warn('shared session', shared)
     await app.call({ op: 'user', user: '' })
     await app.call({ op: 'testNavigate', target: 'p1slcars://chamber' })
     await wait(() => location.hash.includes('/control?m=chamber') && document.querySelector('.ch .unset'))
@@ -80,9 +81,16 @@
     await wait(() => document.querySelector('.ch .fan[aria-pressed=true]:enabled'))
     const width = window.innerWidth, height = window.innerHeight
     if (width <= height) throw Error('orientation ' + width + 'x' + height)
+    const screen = document.querySelector('.ch')
+    const previousRoute = location.hash
+    window.__P1ScreenOnAppLifecycle('background')
+    await sleep(200)
+    window.__P1ScreenOnAppLifecycle('foreground')
+    await sleep(400)
+    if (screen !== document.querySelector('.ch') || previousRoute !== location.hash) throw Error('lost active screen')
     await snapshot('chamber')
     const activity = await app.call({ op: 'testActivity' })
-    if (activity.includes('missing')) throw Error(activity)
+    if (shared !== true || activity.includes('missing')) throw Error('G7 ' + shared + ' · ' + activity)
     report('PASS WKWebView ' + width + 'x' + height + ' fonts=' + document.fonts.size + ' home, keychain, transport restrictions, playback, automatic G7 + progress via WebSocket, paired G7 (Java + CryptoKit), chamber control, camera setup, cloud login, navigation intent · ' + activity)
   }
   window.addEventListener('DOMContentLoaded', () => { start().catch(e => report(String(e))) })

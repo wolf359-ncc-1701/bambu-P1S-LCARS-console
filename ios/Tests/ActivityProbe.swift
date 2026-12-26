@@ -37,11 +37,17 @@ import UIKit
                                   "layer":352,"layers":480,"minutes":54]
         guard await reporter.accept(msg) else { return "Activity.request unavailable" }
         guard await received(phase:"RUNNING", percent:74, countdown:true) else { return "missing running state" }
+        // A foreground transition should keep a recent reading on screen.
+        reporter.didResume()
+        guard await reporter.accept(["phase":"OFFLINE"]),
+              await received(phase:"RUNNING",percent:74,countdown:true) else { return "missing resume" }
         msg["phase"] = "PAUSE"
         msg["percent"] = 75
         guard await reporter.accept(msg),
               await received(phase:"PAUSE",percent:75,countdown:false) else { return "missing pause" }
-        guard await reporter.accept(["phase":"OFFLINE"]),
+        // A newly attached reporter with no pending resume should show a real disconnect.
+        let disconnected = ProgressReporter()
+        guard await disconnected.accept(["phase":"OFFLINE"]),
               await received(phase:"OFFLINE",percent:75,countdown:false) else { return "missing offline" }
         msg["phase"] = "FINISH"
         guard await reporter.accept(msg) else { return "missing finish" }

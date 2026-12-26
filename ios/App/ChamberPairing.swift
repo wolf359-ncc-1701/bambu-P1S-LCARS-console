@@ -35,10 +35,32 @@ import VisionKit
     private var chosen: Peer?
     private var selected = ""
     private var source: Relay?
+    private var fallbackRelay: Relay?
     private var useRelay = false
     private var nextLocalTry = Date.distantPast
     private var nextAuthentication = Date.distantPast
     private var sessionExpires = Date.distantPast
+    private var identity: Data?
+    private let cache = "chamber-shared-v2"
+    private struct SavedSession: Codable {
+        let identity: Data
+        let expires: Date
+        let peer: Peer
+    }
+    // Bounded Keychain cache. A fresh process can use the last verified LAN
+    // route even while outside services are unavailable. Never store the code.
+    private func saveVerifiedSession(_ p: Peer) {
+        guard let identity, automatic?.key == p.key, Date() < sessionExpires else { return }
+        let session = SavedSession(identity: identity, expires: sessionExpires, peer: p)
+        if let data = try? JSONEncoder().encode(session) {
+            try? Vault.put(cache, String(decoding: data, as: UTF8.self))
+        }
+    }
+
+    func invalidateSession() {
+        resetSource()
+        try? Vault.put(cache, "")
+    }
     private var recentRevision = ""
     private var verifiedAt = Date.distantPast
     private let disabled = "lcars.shared.off"
@@ -63,7 +85,9 @@ import VisionKit
         suspend()
         chosen = nil
         automatic = nil
+        identity = nil
         source = nil
+        fallbackRelay = nil
         selected = ""
         nextLocalTry = .distantPast
         nextAuthentication = .distantPast
@@ -74,17 +98,32 @@ import VisionKit
         guard !writing, !pairing else { throw VaultError.invalid }
         resetSource()
         selected = serial
-        if retry { UserDefaults.standard.removeObject(forKey: disabled) }
+        fallbackRelay = relay?.serial == serial ? relay : nil
+        if retry {
+            UserDefaults.standard.removeObject(forKey: disabled)
+            try? Vault.put(cache, "")
+        }
         if let relay, relay.serial == serial, !UserDefaults.standard.bool(forKey: disabled),
            !(try Vault.read("cloud")).isEmpty {
             source = relay
+            // A different login, viewer, origin or printer cannot reuse this entry.
+            let account = try Vault.read("cloud")
+            let mark = Data(SHA256.hash(data: Data("\(serial)\n\(relay.origin)\n\(relay.token)\n\(account)".utf8)))
+            identity = mark
+            if !retry, let saved = try? Vault.read(cache),
+               let item = try? JSONDecoder().decode(SavedSession.self, from: Data(saved.utf8)),
+               item.identity == mark, (0.0...21600.0).contains(item.expires.timeIntervalSinceNow),
+               let verified = try? Peer(item.peer.host, item.peer.key) {
+                automatic = verified
+                sessionExpires = item.expires
+            }
             return "G7"
         }
         return peer?.host ?? ""
     }
 
     func forget() throws {
-        resetSource()
+        invalidateSession()
         try Vault.put(name, "")
         peer = nil
         UserDefaults.standard.set(true, forKey: disabled)
@@ -99,7 +138,7 @@ import VisionKit
             client = try RemoteChamberTransport(relay: relay, key: p.key, operation: op)
         } else {
             guard !p.host.isEmpty else { throw VaultError.invalid }
-            client = try ChamberTransport(host: p.host, key: p.key, operation: op)
+            client = try ChamberTransport(host: p.host, key: p.key, operation: op, fastProbe: fallbackRelay != nil)
         }
         let mine = epoch
         links[id] = client
@@ -158,6 +197,9 @@ import VisionKit
         if let ip = response["address"] as? String, ChamberTransport.valid(ip) {
             verified = try Peer(ip, p.key)
             if automatic?.key == p.key { automatic = verified }
+        }
+        if chosen?.key != verified.key || chosen?.host != verified.host {
+            saveVerifiedSession(verified)
         }
         chosen = verified
         useRelay = remote
@@ -223,9 +265,9 @@ import VisionKit
     // access while locked, and no ability to construct a command from the widget.
     func progressSource() throws -> JobSource {
         guard let chosen, !selected.isEmpty, !recentRevision.isEmpty,
-              Date().timeIntervalSince(verifiedAt) < 15 else { throw VaultError.unavailable }
+              (0..<15.0).contains(Date().timeIntervalSince(verifiedAt)) else { throw VaultError.unavailable }
         return JobSource(serial: selected, host: chosen.host, key: chosen.key,
-                         relay: source, preferRemote: useRelay)
+                         relay: fallbackRelay, preferRemote: useRelay)
     }
 
     func pair(_ m: [String: Any], relay: Relay?) async throws -> String {
@@ -243,6 +285,7 @@ import VisionKit
                   object.count == 3, object["type"] == "LCARS-G7/1", let host = object["host"],
                   ChamberTransport.valid(host), let encoded = object[qr ? "pair" : "key"],
                   let secret = Data(base64Encoded: encoded) else { throw VaultError.invalid }
+            guard ChamberTransport.valid(host) else { throw VaultError.invalid }
             let offered = try Peer(host, secret)
             if qr {
                 let reply = try await query(offered, ["op":"pair"])
@@ -256,8 +299,9 @@ import VisionKit
               selected.isEmpty || proof["serial"] as? String == selected else { throw VaultError.network }
         try Vault.put(name, String(decoding: JSONEncoder().encode(candidate), as: UTF8.self))
         let printer = selected
-        resetSource()
+        invalidateSession()
         selected = printer
+        fallbackRelay = relay?.serial == printer ? relay : nil
         peer = candidate
         UserDefaults.standard.set(true, forKey: disabled)
         return candidate.host

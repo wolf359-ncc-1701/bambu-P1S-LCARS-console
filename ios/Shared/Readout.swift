@@ -46,14 +46,14 @@ struct TimeLeft: View {
     let stale: Bool
     var body: some View {
         Group {
-            if stale {
-                Label("待刷新", systemImage: "clock").foregroundStyle(peach)
-            } else if s.phase == "RUNNING", let end = s.estimate, end > s.measured {
+            if s.phase == "RUNNING", let end = s.estimate, end > s.measured, end > Date() {
                 HStack(spacing: 4) {
-                    Text("剩余")
+                    Text(stale ? "上次预计" : "预计剩余")
                     Text(timerInterval: s.measured...end, countsDown: true, showsHours: true)
                         .monospacedDigit().multilineTextAlignment(.leading).frame(maxWidth: 92)
-                }.foregroundStyle(lavender)
+                }.foregroundStyle(stale ? peach : lavender)
+            } else if stale {
+                Label("待刷新", systemImage: "clock").foregroundStyle(peach)
             } else {
                 Text(s.status).foregroundStyle(peach)
             }

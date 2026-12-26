@@ -58,6 +58,9 @@ readout = project.main_group.new_file('Shared/Readout.swift')
     t.resources_build_phase.add_file_reference(web, true)
     t.resources_build_phase.add_file_reference(project.main_group.new_file('Assets.xcassets'), true)
     if ENV['LCARS_SIMULATOR_TEST'] == '1'
+      # Only the loopback test exchanges traffic without TLS. The device app
+      # uses wss: exclusively and never ships this dictionary.
+      info['NSAppTransportSecurity'] = { 'NSAllowsLocalNetworking' => true }
       t.resources_build_phase.add_file_reference(project.main_group.new_file('Tests/Smoke.js'), true)
       t.source_build_phase.add_file_reference(project.main_group.new_file('Tests/ActivityProbe.swift'), true)
       t.source_build_phase.add_file_reference(readout, true)

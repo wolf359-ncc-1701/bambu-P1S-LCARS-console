@@ -4,19 +4,13 @@ cd "$(dirname "$0")"
 export LCARS_SIMULATOR_TEST=1
 bash bootstrap.sh
 xcrun simctl list runtimes
-udid=$(xcrun simctl list devices available -j | python3 -c '
-import json,sys,re
-devices=json.load(sys.stdin)["devices"]
-rows=[(int(m.group(1)), int(m.group(2)), x["name"], x["udid"])
-      for k,v in devices.items() if (m:=re.search(r"iOS-(\d+)-(\d+)",k)) and int(m.group(1))>=18
-      for x in v if x["name"].startswith("iPhone") and x["isAvailable"]]
-print(sorted(rows, key=lambda x:(-x[0],-x[1],"Pro" not in x[2],x[2]))[0][-1])')
-echo "Using simulator $udid"
-xcrun simctl boot "$udid" || true
+echo 'Compile WKWebView harness for the simulator'
 xcodebuild -project LCARS.xcodeproj -scheme LCARS -configuration Debug \
-  -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$PWD/Derived" \
-  ONLY_ACTIVE_ARCH=YES build -quiet
-xcrun simctl bootstatus "$udid" -b
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$PWD/Derived" \
+  ONLY_ACTIVE_ARCH=NO ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=YES build -quiet
+echo 'Boot the most recent available simulator'
+udid=$(python3 Tests/boot.py)
+echo "Using simulator $udid"
 app="$PWD/Derived/Build/Products/Debug-iphonesimulator/LCARS.app"
 id=com.wolf359.p1slcars
 xcrun simctl install "$udid" "$app"
@@ -25,13 +19,17 @@ javac -d "$peer" ../android/app/src/main/java/com/bambulab/p1screen/ChamberWire.
 shared=$(node --input-type=module -e "import {sharedKey} from '../tools/g7-share.mjs'; console.log(sharedKey('a'.repeat(64),'https://loopback.invalid','TEST00000000001','TEST1234').toString('base64'))")
 java -cp "$peer" com.bambulab.p1screen.PeerFixture Tests/chamber-fixture.json "$shared" > "$peer/fixture.log" &
 peer_pid=$!
-node Tests/RelayFixture.mjs &
+node Tests/RelayFixture.mjs > "$peer/relay.log" &
 ws_pid=$!
-trap 'kill "$ws_pid" "$peer_pid" 2>/dev/null || true' EXIT
+trap 'cat "$peer/fixture.log" "$peer/relay.log"; kill "$ws_pid" "$peer_pid" 2>/dev/null || true' EXIT
+for i in {1..30}; do if grep -q 'Simulator relay ready' "$peer/relay.log"; then break; fi; sleep 1; done
+grep -q 'Simulator relay ready' "$peer/relay.log"
+kill -0 "$peer_pid"
+echo "Launching smoke test"
 xcrun simctl launch "$udid" "$id" -lcars-smoke
 path=$(xcrun simctl get_app_container "$udid" "$id" data)
 report="$path/Documents/smoke.txt"
-for i in {1..55}; do if [[ -s "$report" ]]; then break; fi; sleep 1; done
+for i in {1..115}; do if [[ -s "$report" ]]; then break; fi; sleep 1; done
 mkdir -p ../dist/simulator
 for name in home chamber connection login activity-running activity-pause activity-offline; do
   if [[ -s "$path/Documents/$name.png" ]]; then cp "$path/Documents/$name.png" ../dist/simulator/; fi

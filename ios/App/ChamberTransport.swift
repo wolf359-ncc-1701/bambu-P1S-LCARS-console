@@ -3,7 +3,7 @@ import Foundation
 import Network
 import Security
 
-protocol ChamberExchange {
+protocol ChamberExchange: Sendable {
     func exchange(_ data: Data) async throws -> Data
     func cancel()
 }
@@ -11,13 +11,15 @@ protocol ChamberExchange {
 /// A single LAN transaction. No HTTP server, redirects, DNS names, user-selected ports,
 /// general-purpose network transport or background retries. Each request must receive a
 /// fresh server challenge before sending an authenticated frame.
-final class ChamberTransport: ChamberExchange {
+// All mutable connection state lives on the single request queue.
+final class ChamberTransport: ChamberExchange, @unchecked Sendable {
     private let queue = DispatchQueue(label: "LCARS.G7.request", qos: .userInitiated)
     private let connection: NWConnection
     private let secret: SymmetricKey
     private let started = DispatchTime.now()
     private let mutation: Bool
     private let timeout: Int
+    private let fastProbe: Bool
     private var pending: CheckedContinuation<Data, Error>?
     private var sent = false
     private var cancelled = false
@@ -36,7 +38,8 @@ final class ChamberTransport: ChamberExchange {
             (ip[0] == 172 && (16...31).contains(ip[1]))
     }
 
-    init(host: String, key: Data, operation: String) throws {
+    init(host: String, key: Data, operation: String, fastProbe: Bool = false) throws {
+        self.fastProbe = fastProbe
         guard Self.valid(host), let address = IPv4Address(host), key.count == 32 else { throw VaultError.invalid }
         let config = NWParameters.tcp
         config.prohibitedInterfaceTypes = [.cellular]
@@ -63,6 +66,13 @@ final class ChamberTransport: ChamberExchange {
                         self.read(16) { question in self.send(data, question) }
                     case .failed, .cancelled: self.finish(nil)
                     default: break
+                    }
+                }
+                // A remembered LAN address may not exist on the current Wi-Fi.
+                // Only abandon a read when no TCP connection has been made yet.
+                if fastProbe && !mutation {
+                    queue.asyncAfter(deadline: .now() + .milliseconds(850)) { [weak self] in
+                        if let self, !self.sent { self.finish(nil) }
                     }
                 }
                 connection.start(queue: queue)
@@ -152,6 +162,7 @@ final class RemoteChamberTransport: ChamberExchange, @unchecked Sendable {
         guard let url = components.url else { throw VaultError.invalid }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
+        config.httpAdditionalHeaders = ["Authorization": "Bearer " + relay.token]
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil

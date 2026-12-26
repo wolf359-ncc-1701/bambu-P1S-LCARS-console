@@ -34,7 +34,7 @@ struct StatusWidget: Widget {
             } compactLeading: {
                 Gauge(value: s.percent, stale: stale)
             } compactTrailing: {
-                Text(stale ? "旧" : s.phase == "PAUSE" ? "暂停" : "\(s.percent)%")
+                Text(stale ? "旧\(s.percent)%" : s.phase == "PAUSE" ? "暂停" : "\(s.percent)%")
                     .font(.caption.bold().monospacedDigit()).foregroundStyle(stale || s.phase == "PAUSE" ? peach : cyan)
             } minimal: {
                 Gauge(value: s.percent, stale: stale)

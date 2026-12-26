@@ -54,7 +54,8 @@ def verify(src, dest):
                 native=z.read(base+'LCARS')
                 device_binary(native)
                 assert b'LCARS-G7/1/request' in native and b'LCARS-G7/1/reply' in native
-                assert b'-lcars-smoke' not in native and b'PeerFixture' not in native
+                assert all(marker not in native for marker in (b'-lcars-smoke', b'PeerFixture', b'loopback.invalid', b'TEST1234'))
+                assert b'BGContinuedProcessingTask' in native and b'CCKeyDerivationPBKDF' in native
                 assert info['NSCameraUsageDescription'] and z.read(base+'Web/sfx/keyok1.mp3')
                 programs.append(digest(native))
                 assert (b'cn.mqtt.bambulab.com' in native and b'us.mqtt.bambulab.com' in native)
@@ -65,6 +66,7 @@ def verify(src, dest):
                 scripts=b''.join(z.read(path) for path in paths if path.startswith(web) and path.endswith('.js'))
                 assert b'lcarsIOS' in scripts and b'api.bambulab.cn' in scripts and b'/v1/user-service/' in scripts
                 assert b'PUBLISH_TOKEN' not in scripts and b'PUBLISH_TOKEN' not in native
+                assert all(marker in scripts for marker in (b'g7Select', b'followJob', b'lcars_ios_print_v1'))
                 assert z.read(web+'sfx/'+next(n.split('/')[-1] for n in paths if n.startswith(web+'sfx/') and n.endswith('.mp3')))
                 data[v]={n[len(web):]:digest(z.read(n)) for n in paths if n.startswith(web) and not n.endswith('/')}
                 if v=='Full':

@@ -15,7 +15,7 @@ struct JobSource {
             guard let relay, relay.serial == serial else { throw VaultError.invalid }
             transport = try RemoteChamberTransport(relay: relay, key: key, operation: "progress")
         } else {
-            transport = try ChamberTransport(host: host, key: key, operation: "progress")
+            transport = try ChamberTransport(host: host, key: key, operation: "progress", fastProbe: relay != nil)
         }
         let beginning = DispatchTime.now().uptimeNanoseconds
         let bytes = try await withTaskCancellationHandler(operation: {

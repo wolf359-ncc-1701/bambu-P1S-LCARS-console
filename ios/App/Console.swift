@@ -53,7 +53,14 @@ private func isLocal(_ url: URL?) -> Bool {
             do { replyHandler(try await self.perform(op, object), nil) }
             catch VaultError.invalid { replyHandler(nil, "Invalid request") }
             catch VaultError.unavailable { replyHandler(nil, "Keychain unavailable") }
-            catch { replyHandler(nil, "Connection failed") }
+            catch {
+                #if targetEnvironment(simulator) && LCARS_SIMULATOR_TEST
+                let problem = error as NSError
+                replyHandler(nil, "\(op) failed: \(problem.domain) / \(problem.code)")
+                #else
+                replyHandler(nil, "Connection failed")
+                #endif
+            }
         }
     }
 
@@ -82,7 +89,7 @@ private func isLocal(_ url: URL?) -> Bool {
             guard let user = m["user"] as? String else { throw VaultError.invalid }
             try Vault.put("cloud", user)
             JobTracking.shared.stop()
-            chamber.resetSource()
+            chamber.invalidateSession()
             authEpoch += 1
             if user.isEmpty {
                 brokers.reset()
@@ -108,14 +115,14 @@ private func isLocal(_ url: URL?) -> Bool {
             if result["status"] as? Int == 200 {
                 try item.save()
                 JobTracking.shared.stop()
-                chamber.resetSource()
+                chamber.invalidateSession()
                 relay = item
                 authEpoch += 1
             }
             return result
         case "forget":
             JobTracking.shared.stop()
-            chamber.resetSource()
+            chamber.invalidateSession()
             try Vault.put("viewer", "")
             authEpoch += 1
             relay = nil
@@ -169,8 +176,19 @@ private func isLocal(_ url: URL?) -> Bool {
             }
             let readOnly = try proof.progressSource()
             proof.suspend()
+            // Cancelling old reads also invalidates stale writes. A new page
+            // must reacquire its own proof before exposing any controls.
+            let restored = ChamberPairing()
+            guard try restored.select(stub.serial, relay: stub, retry: false) == "G7",
+                  let next = try await restored.request(["request":["op":"state"]], relay: stub) as? [String:Any],
+                  next["revision"] as? String == "lab-1" else { throw VaultError.invalid }
+            restored.suspend()
             let actual = try await readOnly.sample()
-            return actual["percent"] as? Int == 72 && actual["job"] as? String == stub.serial + "|77|101"
+            let job = stub.serial + "|77|101"
+            guard case .active = JobReading.classify(actual, job: job),
+                  case .ended = JobReading.classify(["phase":"FINISH", "job":job], job: job),
+                  case .other = JobReading.classify(actual, job: "different") else { throw VaultError.invalid }
+            return actual["percent"] as? Int == 72 && actual["job"] as? String == job
         case "testActivity":
             guard ProcessInfo.processInfo.arguments.contains("-lcars-smoke") else { throw VaultError.invalid }
             return try await ActivityProbe.run()
@@ -321,6 +339,7 @@ private func isLocal(_ url: URL?) -> Bool {
         backgrounded = state == "background"
         if backgrounded { api.cues.stop(); api.frames.stop(); api.chamber.suspend() }
         if state == "foreground" {
+            api.reporter.didResume()
             if needsReload { loadConsole(); return }
             updateEdges(); api.frames.boost()
         }

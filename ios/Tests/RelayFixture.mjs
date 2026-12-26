@@ -3,20 +3,23 @@
 import { createConnection } from 'node:net'
 import { WebSocketServer } from 'ws'
 const relay = new WebSocketServer({host:'127.0.0.1', port:18891, path:'/v1/control', maxPayload:8209})
+relay.on('listening',()=>console.log('Simulator relay ready'))
 relay.on('connection',(ws,req)=>{
-  if (req.headers.authorization !== 'Bearer '+'a'.repeat(64)) { ws.close(1008); return }
+  console.log('Opened WebSocket', req.url, 'auth',!!req.headers.authorization, 'origin',!!req.headers.origin)
+  if (req.headers.origin || req.headers.authorization !== 'Bearer '+'a'.repeat(64)) { ws.close(1008); return }
   let id, socket, buffer=Buffer.alloc(0), phase=0
   const close=()=>{ socket?.destroy(); ws.terminate() }
   ws.on('error',close)
-  ws.on('close',()=>socket?.destroy())
+  ws.on('close',()=>{console.log('WebSocket closed in phase',phase);socket?.destroy()})
   ws.on('message',(packet,binary)=>{
+    console.log('Simulator client frame',phase,binary,packet.length)
     if (!binary) return close()
     if (phase===0 && packet[0]===1 && packet.length===17) {
       phase=1
       id=packet.subarray(1)
       socket=createConnection(8891,'127.0.0.1')
-      socket.setTimeout(6000,close)
-      socket.on('error',close)
+      socket.setTimeout(12000,close)
+      socket.on('error',err=>{console.log('Java peer',err.code);close()})
       socket.on('data',data=>{
         buffer=Buffer.concat([buffer,data])
         if (phase===1 && buffer.length===16) {

@@ -5,6 +5,8 @@ import UIKit
 @MainActor final class ProgressReporter {
     private var lastKey: String?
     private var lastStart: Date?
+    private var resumeAt = Date.distantPast
+    func didResume() { resumeAt = Date() }
     var needsSample: Bool {
         guard let previous else { return true }
         return Date().timeIntervalSince(previous.measured) > 30
@@ -49,15 +51,16 @@ import UIKit
         let now = Date().addingTimeInterval(-Double(age) / 1000)
         if phase == "OFFLINE" {
             // Reconnecting the foreground MQTT socket isn't evidence the G7 lost the printer.
-            if !needsSample { return true }
+            let recentlyResumed = Date().timeIntervalSince(resumeAt) < 8
+            if JobTracking.shared.running && !needsSample { return true }
             for a in Activity<PrintActivity>.activities {
                 let s = a.content.state
-                if now.timeIntervalSince(s.measured) < 30 { continue }
+                if recentlyResumed && now.timeIntervalSince(s.measured) < 90 { continue }
                 let stale = PrintActivity.ContentState(phase: "OFFLINE", percent: s.percent, layer: s.layer,
                     layers: s.layers, estimate: nil, measured: s.measured)
                 await a.update(ActivityContent(state: stale, staleDate: now))
             }
-            previous = nil
+            if !recentlyResumed { previous = nil }
             return true
         }
         guard let raw = p["job"] as? String, !raw.isEmpty, raw.utf8.count <= 512 else { return false }

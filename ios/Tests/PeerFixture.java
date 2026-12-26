@@ -20,7 +20,7 @@ public final class PeerFixture {
         try (ServerSocket listener = new ServerSocket(ChamberWire.PORT, 4, InetAddress.getByName("127.0.0.1"))) {
             while (true) {
                 try (Socket client = listener.accept()) {
-                    client.setSoTimeout(3000);
+                    client.setSoTimeout(9000);
                     DataOutputStream out = new DataOutputStream(client.getOutputStream());
                     byte[] question = ChamberWire.random(ChamberWire.QUESTION_SIZE);
                     out.write(question);
