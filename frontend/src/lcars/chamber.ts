@@ -697,6 +697,26 @@ export const chamberAuthority = () => {
   }
 }
 
+// Background followers receive only the fields used by the island, never
+// the part name, cloud profile, camera, MQTT credentials or command surface.
+export const chamberPrintProgress = () => {
+  const p = lastReport
+  const now = Date.now()
+  const age = now - lastReportAt
+  if (printer.isDemo || iphone() || !p || !lastSerial || lastSerial !== serial() ||
+      age < 0 || age >= 30000 || !printer.mqttClient?.connected ||
+      !printer.lastPrintStatusAt || now < printer.lastPrintStatusAt ||
+      now - printer.lastPrintStatusAt >= 45000) return null
+  const n = (v: number) => Number.isFinite(v) ? Math.round(v) : 0
+  const phase = p.gcode_state === 'SLICING' ? 'PREPARE' : String(p.gcode_state)
+  if (!['RUNNING','PREPARE','PAUSE','FINISH','FAILED','IDLE'].includes(phase)) return null
+  if (['RUNNING','PAUSE'].includes(phase) &&
+      (!Number.isFinite(p.mc_percent) || p.mc_percent < 0 || p.mc_percent > 100)) return null
+  return { phase, job: [lastSerial, p.task_id, p.subtask_id].join('|'),
+    percent: n(p.mc_percent), layer: n(p.layer_num), layers: n(p.total_layer_num),
+    minutes: n(p.mc_remaining_time), age: Math.max(age, now - printer.lastPrintStatusAt) }
+}
+
 export const chamberPrintReport = (p: DevicePrint | undefined, sliceZ?: number) => {
   if (printer.isDemo || iphone()) return
   const state = p?.gcode_state

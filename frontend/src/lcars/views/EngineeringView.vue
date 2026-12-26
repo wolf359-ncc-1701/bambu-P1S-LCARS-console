@@ -2,7 +2,7 @@
   <!-- Engineering: one system at a time. The open system fills the deck; the others fold
        into tabs along the bottom right, as an engineering console pages between stations. -->
   <div class="eng">
-    <div class="deck">
+    <div class="deck" :inert="ios && !connected && mode !== 'chamber' ? true : undefined">
       <component :is="panel" :key="mode" />
     </div>
 
@@ -22,6 +22,7 @@
       />
       <LBtn
         class="tab light"
+        :disabled="!!ios && !connected"
         slop="4 1 10 1"
         :style="{ left: `${TAB_X + MODES.length * tabW}px` }"
         :label="t('x.m_light')"
@@ -44,6 +45,7 @@ import { LightType } from '@bambulab-p1screen/printer-api'
 import { client } from '../../printer'
 import { refreshPrinter } from '../../stores/printer'
 import { usePlant } from '../systems'
+import { ios } from '../ios'
 import { stage } from '../stage'
 import { run, useStrobe } from '../ui'
 import LBtn from '../components/LBtn.vue'
@@ -54,7 +56,7 @@ type Mode = 'thermal' | 'fans' | 'speed' | 'chamber' | 'align'
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const { device } = usePlant()
+const { device, connected } = usePlant()
 
 const MODES: { key: Mode, tone: string }[] = [
   { key: 'thermal', tone: 'o3' },

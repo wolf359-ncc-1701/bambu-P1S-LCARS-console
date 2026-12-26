@@ -14,7 +14,8 @@ import java.nio.file.Paths;
 public final class PeerFixture {
     public static void main(String[] args) throws Exception {
         String fixture = Files.readString(Paths.get(args[0]));
-        byte[] key = new byte[ChamberWire.KEY_SIZE];
+        byte[] manual = new byte[ChamberWire.KEY_SIZE];
+        byte[] shared = java.util.Base64.getDecoder().decode(args[1]);
         boolean fan = false;
         try (ServerSocket listener = new ServerSocket(ChamberWire.PORT, 4, InetAddress.getByName("127.0.0.1"))) {
             while (true) {
@@ -25,9 +26,22 @@ public final class PeerFixture {
                     out.write(question);
                     out.flush();
                     byte[] sealed = ChamberWire.read(new DataInputStream(client.getInputStream()), ChamberWire.REQUEST_MAX);
-                    String input = new String(ChamberWire.open(key, question, sealed, null), StandardCharsets.UTF_8);
+                    byte[] key = manual;
+                    byte[] data;
+                    try {
+                        data = ChamberWire.open(key, question, sealed, null);
+                    } catch (java.security.GeneralSecurityException ex) {
+                        key = shared;
+                        data = ChamberWire.open(key, question, sealed, null);
+                        System.out.println("Authenticated same-printer session");
+                    }
+                    String input = new String(data, StandardCharsets.UTF_8);
                     String reply;
-                    if (input.contains("\"op\":\"files\"")) {
+                    if (input.contains("\"op\":\"progress\"")) {
+                        if (key != shared) throw new IllegalArgumentException("expected shared identity");
+                        reply = "{\"serial\":\"TEST00000000001\",\"print\":{\"job\":\"TEST00000000001|77|101\",\"phase\":\"RUNNING\",\"percent\":72,\"age\":200,\"minutes\":13}}";
+                        System.out.println("Authenticated native progress");
+                    } else if (input.contains("\"op\":\"files\"")) {
                         reply = "{\"files\":[],\"totalBytes\":0}";
                     } else {
                         if (input.contains("\"op\":\"control\"")) {

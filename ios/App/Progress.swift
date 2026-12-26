@@ -5,6 +5,22 @@ import UIKit
 @MainActor final class ProgressReporter {
     private var lastKey: String?
     private var lastStart: Date?
+    var needsSample: Bool {
+        guard let previous else { return true }
+        return Date().timeIntervalSince(previous.measured) > 30
+    }
+
+    private func fingerprint(_ raw: String) -> String {
+        SHA256.hash(data: Data(raw.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func endJob(_ raw: String) async {
+        let key = fingerprint(raw)
+        if key == lastKey { lastKey = nil; previous = nil; lastStart = nil }
+        for a in Activity<PrintActivity>.activities where a.attributes.key == key {
+            await a.end(nil, dismissalPolicy: .immediate)
+        }
+    }
     private var previous: PrintActivity.ContentState?
     private let allowed = Set(["RUNNING", "PREPARE", "PAUSE", "FINISH", "FAILED", "IDLE", "OFFLINE"])
     private let enabledKey = "lcars.follow.v1"
@@ -28,10 +44,15 @@ import UIKit
     func accept(_ p: [String: Any]) async -> Bool {
         guard enabled else { return false }
         guard let phase = p["phase"] as? String, allowed.contains(phase) else { return false }
-        let now = Date()
+        let age = p["age"] as? Int ?? 0
+        guard (0..<45000).contains(age) else { return false }
+        let now = Date().addingTimeInterval(-Double(age) / 1000)
         if phase == "OFFLINE" {
+            // Reconnecting the foreground MQTT socket isn't evidence the G7 lost the printer.
+            if !needsSample { return true }
             for a in Activity<PrintActivity>.activities {
                 let s = a.content.state
+                if now.timeIntervalSince(s.measured) < 30 { continue }
                 let stale = PrintActivity.ContentState(phase: "OFFLINE", percent: s.percent, layer: s.layer,
                     layers: s.layers, estimate: nil, measured: s.measured)
                 await a.update(ActivityContent(state: stale, staleDate: now))
@@ -40,7 +61,7 @@ import UIKit
             return true
         }
         guard let raw = p["job"] as? String, !raw.isEmpty, raw.utf8.count <= 512 else { return false }
-        let key = SHA256.hash(data: Data(raw.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        let key = fingerprint(raw)
         let terminal = ["FINISH","FAILED","IDLE"].contains(phase)
         let active = Activity<PrintActivity>.activities
         if terminal {
@@ -52,6 +73,7 @@ import UIKit
         }
         guard let percent = p["percent"] as? Int, (0...100).contains(percent) else { return false }
         let matching = active.first { $0.attributes.key == key }
+        if let old = matching?.content.state, old.phase != "OFFLINE", old.measured > now, age > 0 { return true }
         for a in active where a.id != matching?.id { await a.end(nil, dismissalPolicy: .immediate) }
         let remaining = p["minutes"] as? Int ?? 0
         let until = (phase == "RUNNING" && (1...43200).contains(remaining)) ? now.addingTimeInterval(60 * Double(remaining)) : nil

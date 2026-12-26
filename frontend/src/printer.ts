@@ -2,8 +2,20 @@ import { PrinterClient, PrinterEvent } from '@bambulab-p1screen/printer-api'
 import { getCurrentDevice, type DeviceRecord } from './utils/device'
 import type { ServerRegion } from './utils/user'
 import { getCloudUser } from './utils/user'
+import { LIVE_MS } from './lcars/iosRecovery'
 
-export const client = new PrinterClient()
+// Some controls (including already-open dialogs) call the client directly. Gate at the
+// common publish boundary as well as disabling buttons, even when JS timers were frozen.
+class IOSPrinterClient extends PrinterClient {
+  override async request(command: string, params?: Record<string, any>, timeoutMs = 0) {
+    if (!this.isDemo && command !== 'pushing.pushall' && command !== 'info.get_version') {
+      const age = Date.now() - this.lastPrintStatusAt
+      if (document.hidden || !this.lastPrintStatusAt || age < 0 || age >= LIVE_MS) throw Error('Printer status expired')
+    }
+    return super.request(command, params, timeoutMs)
+  }
+}
+export const client = typeof window !== 'undefined' && window.lcarsIOS ? new IOSPrinterClient() : new PrinterClient()
 
 export const CLOUD_MQTT_BROKERS: Record<ServerRegion, string> = {
   china: 'cn.mqtt.bambulab.com',

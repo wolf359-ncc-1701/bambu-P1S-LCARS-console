@@ -1,5 +1,5 @@
 import {
-  chamber as ch, chamberAuthority, chamberHistory, clearChamberTimer, savePlan,
+  chamber as ch, chamberAuthority, chamberHistory, chamberPrintProgress, clearChamberTimer, savePlan,
   setChamberAfterPrint, setChamberAlwaysOnFan, setChamberHold, setChamberHoldTarget,
   setChamberMode, setChamberPtcGuard, setChamberRelay, setChamberStart,
   setChamberStop, setChamberTimer, setChamberWork,
@@ -16,6 +16,7 @@ export type ChamberAction =
   | { kind: 'editPlan', id: number, field: 'daily' | 'on', value: boolean }
 
 export type Snapshot = {
+  route?: 'relay' | 'lan'
   at: number, revision: string, serial: string, active: boolean, writable: boolean,
   state: typeof ch, samples?: string, reset?: boolean, error?: string,
 }
@@ -128,6 +129,12 @@ export const makeChamberHost = () => {
   }
   return (input: string, expires: number): string => {
     const req = JSON.parse(input)
+    // The Android ingress overwrites binding. Re-check here on the same JS turn
+    // as dispatch so a device switch cannot race a queued heater command.
+    if (req?.binding && (req.binding.serial !== chamberAuthority().serial ||
+        req.binding.mac !== ch.config.mac || ch.config.broker !== 'cloud')) return ''
+    if (req?.op === 'scope') return req.binding ? 'ok' : ''
+    if (req?.op === 'progress') return JSON.stringify({ serial: chamberAuthority().serial, print: chamberPrintProgress() })
     if (req?.op !== 'state' && req?.op !== 'control') return ''
     let base = read()
     let error = ''

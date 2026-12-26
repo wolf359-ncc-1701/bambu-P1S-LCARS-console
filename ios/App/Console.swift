@@ -64,14 +64,25 @@ private func isLocal(_ url: URL?) -> Bool {
             return ["chamberHost": try chamber.load(), "user": try Vault.read("cloud"), "serial": relay?.serial ?? "", "origin": relay?.origin ?? "",
                     "supported": reporter.supported, "enabled": reporter.enabled] as [String: Any]
         case "g7": return try await chamber.request(m, relay: relay)
-        case "g7Pair": return try await chamber.pair(m)
-        case "g7Forget": try chamber.forget()
+        case "g7Select":
+            guard let serial = m["serial"] as? String, serial.utf8.count <= 64 else { throw VaultError.invalid }
+            if JobTracking.shared.running && serial != relay?.serial { JobTracking.shared.stop() }
+            return try chamber.select(serial, relay: relay, retry: m["retry"] as? Bool == true)
+        case "g7Pair":
+            let host = try await chamber.pair(m, relay: relay)
+            JobTracking.shared.stop()
+            return host
+        case "g7Forget":
+            JobTracking.shared.stop()
+            try chamber.forget()
         case "sound": return try cues.handle(m)
         case "interaction": frames.boost()
         case "ready": onReady?(); frames.boost()
         case "user":
             guard let user = m["user"] as? String else { throw VaultError.invalid }
             try Vault.put("cloud", user)
+            JobTracking.shared.stop()
+            chamber.resetSource()
             authEpoch += 1
             if user.isEmpty {
                 brokers.reset()
@@ -96,11 +107,15 @@ private func isLocal(_ url: URL?) -> Bool {
             guard mine == authEpoch else { throw VaultError.invalid }
             if result["status"] as? Int == 200 {
                 try item.save()
+                JobTracking.shared.stop()
+                chamber.resetSource()
                 relay = item
                 authEpoch += 1
             }
             return result
         case "forget":
+            JobTracking.shared.stop()
+            chamber.resetSource()
             try Vault.put("viewer", "")
             authEpoch += 1
             relay = nil
@@ -114,13 +129,48 @@ private func isLocal(_ url: URL?) -> Bool {
             guard mine == authEpoch, UIApplication.shared.applicationState == .active else { throw VaultError.invalid }
             return picture
         case "activity":
+            if m["enabled"] as? Bool != true { JobTracking.shared.stop() }
             await reporter.setEnabled(m["enabled"] as? Bool == true)
             return reporter.enabled
-        case "status": return await reporter.accept(m)
-        case "end": await reporter.clear()
-        case "availability": return ["supported": reporter.supported, "enabled": reporter.enabled]
+        case "followJob":
+            if m["enabled"] as? Bool == false {
+                JobTracking.shared.stop()
+                return true
+            }
+            guard m["enabled"] as? Bool == true, let report = m["report"] as? [String: Any],
+                  let job = report["job"] as? String, let phase = report["phase"] as? String,
+                  ["PREPARE", "RUNNING", "PAUSE"].contains(phase), reporter.supported else { throw VaultError.invalid }
+            try JobTracking.shared.start(chamber.progressSource(), reporter: reporter, job: job)
+            await reporter.setEnabled(true)
+            _ = await reporter.accept(report)
+            return true
+        case "status":
+            JobTracking.shared.observe(m)
+            return await reporter.accept(m)
+        case "end":
+            JobTracking.shared.stop()
+            await reporter.clear()
+        case "availability":
+            return ["supported": reporter.supported, "enabled": reporter.enabled,
+                    "tracking": JobTracking.shared.running, "trackingState": JobTracking.shared.state,
+                    "canTrack": JobTracking.shared.available] as [String: Any]
         #if targetEnvironment(simulator)
         #if LCARS_SIMULATOR_TEST
+        case "testShared":
+            guard ProcessInfo.processInfo.arguments.contains("-lcars-smoke") else { throw VaultError.invalid }
+            let proof = ChamberPairing()
+            let stub = try Relay(serial: "TEST00000000001", origin: "https://loopback.invalid",
+                token: String(repeating: "a", count: 64))
+            guard try proof.select("OTHER", relay: stub, retry: false) == "",
+                  try proof.select(stub.serial, relay: stub, retry: false) == "G7" else { throw VaultError.invalid }
+            guard let snapshot = try await proof.request(["request":["op":"state"]], relay: stub) as? [String: Any],
+                  snapshot["route"] as? String == "relay", snapshot["revision"] as? String == "lab-1" else {
+                throw VaultError.invalid
+            }
+            let readOnly = try proof.progressSource()
+            proof.suspend()
+            let actual = try await readOnly.sample()
+            return actual["percent"] as? Int == 72 && actual["job"] as? String == stub.serial + "|77|101"
         case "testActivity":
             guard ProcessInfo.processInfo.arguments.contains("-lcars-smoke") else { throw VaultError.invalid }
             return try await ActivityProbe.run()
@@ -158,6 +208,9 @@ private func isLocal(_ url: URL?) -> Bool {
     private let api = NativeAPI()
     private var page: WKWebView!
     private var ready = false
+    private var backgrounded = false
+    private var needsReload = false
+    private var loadGeneration = 0
     private var pending: ConsolePage?
     private let problem = UIButton(type: .system)
     override var prefersStatusBarHidden: Bool { true }
@@ -183,10 +236,12 @@ private func isLocal(_ url: URL?) -> Bool {
         api.brokers.page = page
         api.chamber.presenter = self
         api.onReady = { [weak self] in
-            self?.ready = true
-            self?.updateEdges(force: true)
-            self?.problem.isHidden = true
-            if let p = self?.pending { self?.route(p) }
+            guard let self, !self.needsReload else { return }
+            self.ready = true
+            self.updateEdges(force: true)
+            self.problem.isHidden = true
+            if self.backgrounded { self.notifyLifecycle("background") }
+            if let p = self.pending { self.route(p) }
         }
         page.navigationDelegate = self
         page.isOpaque = false
@@ -215,13 +270,17 @@ private func isLocal(_ url: URL?) -> Bool {
         loadConsole()
     }
     @objc private func loadConsole() {
+        needsReload = false
+        loadGeneration += 1
+        let generation = loadGeneration
         problem.isHidden = true
         ready = false
         api.brokers.reset()
         api.chamber.suspend()
         page.load(URLRequest(url: rootPage))
         DispatchQueue.main.asyncAfter(deadline: .now()+14) { [weak self] in
-            if self?.ready == false { self?.problem.isHidden = false }
+            guard let self, generation == self.loadGeneration, !self.ready, !self.needsReload else { return }
+            self.problem.isHidden = false
         }
     }
     private var lastEdge = ""
@@ -259,8 +318,15 @@ private func isLocal(_ url: URL?) -> Bool {
                                  in: nil, in: .page, completionHandler: nil)
     }
     func lifecycle(_ state: String) {
-        if state == "background" { api.cues.stop(); api.frames.stop(); api.chamber.suspend() }
-        if state == "foreground" { updateEdges(); api.frames.boost() }
+        backgrounded = state == "background"
+        if backgrounded { api.cues.stop(); api.frames.stop(); api.chamber.suspend() }
+        if state == "foreground" {
+            if needsReload { loadConsole(); return }
+            updateEdges(); api.frames.boost()
+        }
+        notifyLifecycle(state)
+    }
+    private func notifyLifecycle(_ state: String) {
         guard ready else { return }
         page.callAsyncJavaScript("window.__P1ScreenOnAppLifecycle?.(state)", arguments: ["state":state],
                                  in: nil, in: .page, completionHandler: nil)
@@ -271,7 +337,15 @@ private func isLocal(_ url: URL?) -> Bool {
         decisionHandler(action.targetFrame?.isMainFrame == true && isLocal(url) &&
                          ["/","/index.html"].contains(url?.path ?? "") ? .allow : .cancel)
     }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadConsole() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // A suspended scene cannot reliably finish bootstrapping a replacement document.
+        ready = false
+        needsReload = true
+        api.brokers.reset()
+        if !backgrounded && view.window?.windowScene?.activationState == .foregroundActive {
+            loadConsole()
+        }
+    }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code != NSURLErrorCancelled { problem.isHidden = false }
     }

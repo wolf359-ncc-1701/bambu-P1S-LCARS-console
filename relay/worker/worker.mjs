@@ -4,6 +4,11 @@ import { DurableObject } from 'cloudflare:workers'
 const MAX = 4 * 1024 * 1024
 const CONTROL_MAX = 2 * 1024 * 1024
 const CONTROL_REQUEST_MAX = 8192
+const CONTROL_LIMIT = 4
+const RECENT_IDS = 24 // Keep the publisher attachment well below 2 KiB.
+const TIMEOUT = { begin: 5000, challenge: 5000, request: 3000, reply: 15000 }
+const CAPABILITY = 'X-LCARS-Control'
+const CANCEL = 'cancel-v1'
 const TTL = 5000
 const WATCH = 12000
 const safeHeaders = {
@@ -36,10 +41,10 @@ export default {
     }
     if ((upload || control) && request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return empty(426)
     if (!upload && !control && request.headers.has('Upgrade')) return empty(403)
-    // Only the opaque frame identifier and WS handshake are passed through. Never relay credentials.
+    // Only the opaque frame identifier and WS handshake capabilities are passed through. Never relay credentials.
     const headers = new Headers()
-    if (upload) headers.set('Upgrade', 'websocket')
-    if (control) headers.set('Upgrade', 'websocket')
+    if (upload || control) headers.set('Upgrade', 'websocket')
+    if (upload && request.headers.get(CAPABILITY) === CANCEL) headers.set(CAPABILITY, CANCEL)
     const last = request.headers.get('X-Last-Frame')
     if (!upload && last && /^[a-f0-9-]{36}$/.test(last)) headers.set('X-Last-Frame', last)
     // Rotation moves viewers to a new object even if a former publisher is still connected.
@@ -54,10 +59,26 @@ export class Camera extends DurableObject {
     this.frame = null
     this.expire = null
     this.asked = 0
-    this.controls = new Map()
-    this.controlUses = new Map()
-    this.publisher = null
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping','pong'))
+    this.publisher = ctx.getWebSockets('publisher').find(s => s.readyState === WebSocket.OPEN)
+    this.session = this.publisher?.deserializeAttachment()
+    // A pre-upgrade publisher has no attachments and only understands v1.
+    if (this.publisher && !this.session) this.startSession(false)
+    this.controls = new Map()
+    for (const socket of ctx.getWebSockets('control')) {
+      const state = socket.deserializeAttachment()
+      // A locally closed socket can remain tagged until its close handshake finishes.
+      if (socket.readyState === WebSocket.CLOSED) continue
+      if (!this.publisher || state?.generation !== this.session.generation || this.controls.size >= CONTROL_LIMIT) {
+        this.closeControl(socket, 1011, 'session ended')
+        continue
+      }
+      this.controls.set(socket, state)
+    }
+  }
+  startSession(cancel) {
+    this.session = { generation: crypto.randomUUID(), cancel, recent: [] }
+    this.publisher.serializeAttachment(this.session)
   }
   clear() {
     clearTimeout(this.expire)
@@ -65,34 +86,114 @@ export class Camera extends DurableObject {
     this.frame = null
   }
   socket() {
-    return this.ctx.getWebSockets('publisher').find(s => s.readyState === WebSocket.OPEN)
+    return this.publisher?.readyState === WebSocket.OPEN ? this.publisher : null
   }
   hex(bytes) {
     return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
   }
-  closeControl(socket, code = 1000, reason = 'done') {
+  // Only routing metadata survives hibernation. Never restart a deadline on wake.
+  schedule() {
+    let next = Infinity
+    for (const { deadline } of this.controls.values()) next = Math.min(next, deadline)
+    if (next === this.wakeup) return
+    this.wakeup = next
+    // A JS timer pins the object in memory. Only the next wake time belongs in storage.
+    this.ctx.waitUntil(next === Infinity ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(next))
+  }
+  alarm() {
+    this.wakeup = undefined
+    this.sweep()
+    this.schedule()
+  }
+  advance(socket, stage, id = null) {
+    const state = { generation: this.session.generation, stage, id, deadline: Date.now() + TIMEOUT[stage] }
+    socket.serializeAttachment(state)
+    this.controls.set(socket, state)
+    this.schedule()
+  }
+  sweep() {
+    const now = Date.now()
+    for (const [socket, state] of this.controls) {
+      if (socket.readyState !== WebSocket.OPEN || now >= state.deadline)
+        this.closeControl(socket, 1011, 'control timeout')
+    }
+  }
+  owner(id) {
+    for (const [socket, state] of this.controls) if (state.id === id) return socket
+  }
+  closeControl(socket, code, reason, cancel = true) {
+    const state = this.controls.get(socket)
+    if (this.controls.delete(socket)) this.schedule()
+    const id = state?.id
+    if (id && this.socket()) {
+      // Remember a bounded window of finished ids across wakeups. A retry uses a fresh id.
+      this.session.recent = [...this.session.recent.slice(1 - RECENT_IDS), id]
+      this.publisher.serializeAttachment(this.session)
+      if (cancel && this.session.cancel) {
+        const abort = Uint8Array.from([3, ...id.match(/../g).map(s => parseInt(s, 16))])
+        try { this.publisher.send(abort) } catch {}
+      }
+    }
     try { socket.close(code, reason) } catch {}
-    this.controlUses.delete(socket)
-    for (const [id, target] of this.controls) if (target === socket) this.controls.delete(id)
+  }
+  disconnect(code, reason) {
+    const publisher = this.publisher
+    this.publisher = null
+    try { publisher?.close(code, reason) } catch {}
+    for (const socket of this.controls.keys()) this.closeControl(socket, 1011, 'publisher offline')
+    this.clear()
+    this.asked = 0
+  }
+  fromViewer(socket, bytes, state) {
+    const invalid = () => this.closeControl(socket, 1003, 'invalid control')
+    if (!this.socket()) return this.closeControl(socket, 1011, 'publisher offline')
+    if (!(bytes instanceof ArrayBuffer) || bytes.byteLength < 17) return invalid()
+    const a = new Uint8Array(bytes)
+    const id = this.hex(a.subarray(1, 17))
+    if (state.stage === 'begin' && a[0] === 1 && a.length === 17) {
+      if (this.owner(id) || this.session.recent.includes(id)) return invalid()
+      this.advance(socket, 'challenge', id)
+    } else if (state.stage === 'request' && a[0] === 2 && id === state.id &&
+               a.length >= 45 && a.length <= 17 + CONTROL_REQUEST_MAX) {
+      this.advance(socket, 'reply', id)
+    } else return invalid()
+    try { this.publisher.send(bytes) } catch { this.closeControl(socket, 1011, 'publisher offline') }
+  }
+  fromPublisher(a) {
+    if (a.length < 17) return
+    this.sweep()
+    const target = this.owner(this.hex(a.subarray(1, 17)))
+    if (!target) return
+    const state = this.controls.get(target)
+    if (a[0] === 3 && this.session.cancel && a.length === 17)
+      return this.closeControl(target, 1011, 'chamber unavailable', false)
+    const challenge = a[0] === 1 && state.stage === 'challenge' && a.length === 33
+    const reply = a[0] === 2 && state.stage === 'reply' && a.length >= 45 && a.length <= 17 + CONTROL_MAX
+    if (!challenge && !reply) return this.closeControl(target, 1003, 'invalid control')
+    try { target.send(a.buffer) } catch { return this.closeControl(target, 1011, 'delivery failed') }
+    if (reply) this.closeControl(target, 1000, 'done', false)
+    else this.advance(target, 'request', state.id)
   }
   async fetch(request) {
     const path = new URL(request.url).pathname
     if (path === '/v1/publish') {
       if (request.headers.get('Upgrade') !== 'websocket') return empty(426)
-      for (const old of this.ctx.getWebSockets('publisher')) old.close(1000, 'replaced')
-      this.clear()
-      this.asked = 0
+      this.disconnect(1000, 'replaced')
       const [client, server] = Object.values(new WebSocketPair())
+      const cancel = request.headers.get(CAPABILITY) === CANCEL
       this.publisher = server
       this.ctx.acceptWebSocket(server, ['publisher'])
-      return new Response(null, { status: 101, webSocket: client })
+      this.startSession(cancel)
+      return new Response(null, { status: 101, webSocket: client, headers: cancel ? { [CAPABILITY]: CANCEL } : {} })
     }
     if (path === '/v1/control') {
       if (request.headers.get('Upgrade') !== 'websocket') return empty(426)
       if (!this.socket()) return empty(503)
+      this.sweep()
+      if (this.controls.size >= CONTROL_LIMIT) return empty(429, { 'Retry-After': '1' })
       const [client, server] = Object.values(new WebSocketPair())
-      this.controlUses.set(server, 0)
       this.ctx.acceptWebSocket(server, ['control'])
+      this.advance(server, 'begin')
       return new Response(null, { status: 101, webSocket: client })
     }
     const publisher = this.socket()
@@ -110,54 +211,22 @@ export class Camera extends DurableObject {
       'X-Frame-Age': String(Math.max(0, now - frame.time)), 'X-Frame-Id': frame.id } })
   }
   webSocketMessage(ws, bytes) {
-    if (typeof bytes === 'string' || !(bytes instanceof ArrayBuffer)) {
-      if (this.controlUses.has(ws)) this.closeControl(ws, 1003, 'invalid control')
-      else if (ws === this.socket()) { ws.close(1003, 'invalid frame'); this.clear() }
-      return
-    }
-    const a = new Uint8Array(bytes)
-    if ((a[0] === 1 || a[0] === 2) && a.length >= 17 && this.controlUses.has(ws)) {
-      const publisher = this.socket()
-      if (!publisher) { this.closeControl(ws, 1011, 'publisher offline'); return }
-      const id = this.hex(a.subarray(1, 17))
-      const uses = this.controlUses.get(ws) + 1
-      if (uses > 2 || (a[0] === 1 && a.length !== 17) ||
-          (a[0] === 2 && (a.length < 45 || a.length > 17 + CONTROL_REQUEST_MAX)) ||
-          (a[0] === 1 && this.controls.has(id))) {
-        this.closeControl(ws, 1003, 'invalid control')
-        return
-      }
-      this.controlUses.set(ws, uses)
-      if (a[0] === 1) this.controls.set(id, ws)
-      else if (this.controls.get(id) !== ws) { this.closeControl(ws, 1003, 'invalid control'); return }
-      try { publisher.send(bytes) } catch { this.closeControl(ws, 1011, 'publisher offline') }
+    if (this.controls.has(ws)) {
+      this.sweep()
+      const state = this.controls.get(ws)
+      if (state) this.fromViewer(ws, bytes, state)
       return
     }
     if (ws !== this.socket()) return
-    if (bytes.byteLength > MAX || bytes.byteLength < 5) {
-      ws.close(1003, 'invalid frame')
-      this.clear()
-      return
-    }
-    if ((a[0] === 1 || a[0] === 2) && a.length >= 17 && this.controls.size) {
-      if (!(bytes instanceof ArrayBuffer) || bytes.byteLength > 17 + CONTROL_MAX) {
-        ws.close(1003, 'invalid control')
-        this.clear()
-        return
-      }
-      const id = this.hex(a.subarray(1, 17))
-      const target = this.controls.get(id)
-      if (!target || target.readyState !== WebSocket.OPEN) { ws.close(1003, 'invalid control'); this.clear(); return }
-      try { target.send(bytes) } catch { this.closeControl(target, 1011, 'delivery failed') }
-      if (a[0] === 2) this.controls.delete(id)
-      return
-    }
+    if (!(bytes instanceof ArrayBuffer)) return this.disconnect(1003, 'invalid frame')
+    const a = new Uint8Array(bytes)
+    // Even truncated, oversized and orphaned control replies are never JPEGs.
+    if (a[0] === 1 || a[0] === 2 || a[0] === 3) return this.fromPublisher(a)
+    if (a.length > MAX || a.length < 5) return this.disconnect(1003, 'invalid frame')
     const now = Date.now()
     if (now - this.asked >= WATCH || (this.frame && now - this.frame.time < 400)) return
     if (a[0] !== 255 || a[1] !== 216 || a[a.length - 2] !== 255 || a[a.length - 1] !== 217) {
-      ws.close(1003, 'JPEG required')
-      this.clear()
-      return
+      return this.disconnect(1003, 'JPEG required')
     }
     this.clear()
     // Stored only in memory, with no object storage, SQL rows, analytics or frame logs.
@@ -165,18 +234,8 @@ export class Camera extends DurableObject {
     this.expire = setTimeout(() => this.clear(), TTL)
   }
   webSocketClose(ws) {
-    try { ws.close(1000, 'done') } catch {}
-    if (this.controlUses.has(ws)) {
-      this.closeControl(ws)
-      return
-    }
-    if (ws === this.publisher) {
-      for (const target of this.controlUses.keys()) this.closeControl(target, 1011, 'publisher offline')
-      this.controls.clear()
-      this.controlUses.clear()
-      this.clear()
-      this.asked = 0
-    }
+    if (ws === this.publisher) this.disconnect(1000, 'done')
+    else this.closeControl(ws, 1000, 'done')
   }
   webSocketError(ws) { this.webSocketClose(ws) }
 }

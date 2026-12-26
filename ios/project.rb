@@ -40,10 +40,12 @@ readout = project.main_group.new_file('Shared/Readout.swift')
       'UIStatusBarHidden' => true,
       'CADisableMinimumFrameDurationOnPhone' => true,
       'NSCameraUsageDescription' => '仅在你选择扫码时读取 G7 屏幕上的仓温配对二维码。也可以改用文件配对。',
-      'NSLocalNetworkUsageDescription' => '连接已配对的 G7，同步仓温、曲线和定时计划。恒温由 G7 执行。',
+      'NSLocalNetworkUsageDescription' => '连接已授权的 G7，同步仓温、曲线和定时计划。恒温由 G7 执行。',
       'UIViewControllerBasedStatusBarAppearance' => true,
       'UIApplicationSceneManifest' => {'UIApplicationSupportsMultipleScenes' => false, 'UISceneConfigurations' => {}},
       'NSSupportsLiveActivities' => true,
+      'UIBackgroundModes' => ['processing'],
+      'BGTaskSchedulerPermittedIdentifiers' => ['$(PRODUCT_BUNDLE_IDENTIFIER).tracking.*', '$(PRODUCT_BUNDLE_IDENTIFIER).tracking.active'],
       'CFBundleURLTypes' => [{'CFBundleURLName' => id, 'CFBundleURLSchemes' => ['p1slcars'], 'CFBundleTypeRole' => 'Viewer'}],
       'UIApplicationShortcutItems' => [
         ['chamber','仓温控制','thermometer.medium'], ['camera','打印仓画面','video'],
@@ -74,8 +76,8 @@ readout = project.main_group.new_file('Shared/Readout.swift')
       'PRODUCT_BUNDLE_IDENTIFIER' => bundle, 'PRODUCT_NAME' => '$(TARGET_NAME)',
       'TARGETED_DEVICE_FAMILY' => '1,2', 'SWIFT_VERSION' => '5.0',
       'IPHONEOS_DEPLOYMENT_TARGET' => '16.2', 'GENERATE_INFOPLIST_FILE' => 'NO',
-      'INFOPLIST_FILE' => "#{folder}/Info.plist", 'CURRENT_PROJECT_VERSION' => ENV.fetch('LCARS_BUILD', '10100'),
-      'MARKETING_VERSION' => '1.0.2', 'SKIP_INSTALL' => main ? 'NO' : 'YES',
+      'INFOPLIST_FILE' => "#{folder}/Info.plist", 'CURRENT_PROJECT_VERSION' => ENV.fetch('LCARS_BUILD', '10300'),
+      'MARKETING_VERSION' => '1.0.3', 'SKIP_INSTALL' => main ? 'NO' : 'YES',
       'LD_RUNPATH_SEARCH_PATHS' => main ? '$(inherited) @executable_path/Frameworks' : '$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks',
       'CODE_SIGN_STYLE' => 'Automatic', 'ENABLE_USER_SCRIPT_SANDBOXING' => 'YES'
     })

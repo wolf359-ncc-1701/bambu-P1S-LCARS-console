@@ -5,86 +5,187 @@ import java.io.DataOutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Arrays;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import okhttp3.Request;
 import okhttp3.WebSocket;
 import okio.ByteString;
 
-/** JVM-only fixture for the fixed loopback target and framed chamber bytes. */
+/** JVM-only fixture. Bind the fixed loopback address before allowing any connection. */
 public final class ControlLinkTest {
   private static final class FakeWebSocket implements WebSocket {
-    final ConcurrentLinkedQueue<ByteString> sent = new ConcurrentLinkedQueue<>();
+    final LinkedBlockingQueue<ByteString> sent = new LinkedBlockingQueue<>();
+    volatile boolean disconnected;
+    volatile long queued;
     public Request request() { return null; }
-    public long queueSize() { return 0; }
-    public boolean send(String text) { return false; }
+    public long queueSize() { return queued; }
+    public boolean send(String text) { throw new AssertionError("unexpected text"); }
     public boolean send(ByteString bytes) { return sent.add(bytes); }
-    public boolean close(int code, String reason) { return true; }
-    public void cancel() {}
+    public boolean close(int code, String reason) { disconnected = true; return true; }
+    public void cancel() { disconnected = true; }
+
+    void expect(ByteString message) throws Exception {
+      check(message.equals(sent.poll(5, TimeUnit.SECONDS)), "missing or misrouted relay message");
+      check(!disconnected, "publisher closed");
+    }
+
+    void quiet() throws Exception {
+      check(sent.poll(100, TimeUnit.MILLISECONDS) == null, "unexpected relay message");
+      check(!disconnected, "publisher closed");
+    }
   }
 
   private static void check(boolean condition, String why) {
     if (!condition) throw new AssertionError(why);
   }
 
-  private static ByteString await(FakeWebSocket socket, int count) throws Exception {
-    for (int i = 0; i < 100 && socket.sent.size() < count; i++) TimeUnit.MILLISECONDS.sleep(20);
-    check(socket.sent.size() >= count, "missing relay message");
-    return Arrays.asList(socket.sent.toArray(new ByteString[0])).get(count - 1);
+  private static byte[] bytes(int size, int value) {
+    byte[] data = new byte[size];
+    Arrays.fill(data, (byte) value);
+    return data;
   }
 
-  private static ByteString join(ByteString... parts) {
-    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-    for (ByteString part : parts) out.write(part.toByteArray(), 0, part.size());
-    return ByteString.of(out.toByteArray());
+  private static ByteString frame(int code, int id, int size) {
+    byte[] data = bytes(17 + size, id + code);
+    data[0] = (byte) code;
+    Arrays.fill(data, 1, 17, (byte) id);
+    return ByteString.of(data);
+  }
+
+  private static Socket begin(ServerSocket server, ControlLink link, FakeWebSocket ws, int id) throws Exception {
+    check(link.handle(ws, frame(1, id, 0)), "begin rejected");
+    Socket peer = server.accept();
+    peer.setSoTimeout(5000);
+    return peer;
+  }
+
+  private static void challenge(Socket peer, FakeWebSocket ws, int id) throws Exception {
+    peer.getOutputStream().write(bytes(16, id + 1));
+    ws.expect(frame(1, id, 16));
+  }
+
+  private static void request(Socket peer, ControlLink link, FakeWebSocket ws, int id) throws Exception {
+    check(link.handle(ws, frame(2, id, 80)), "request rejected");
+    check(!link.handle(ws, frame(2, id, 80)), "duplicate accepted");
+    DataInputStream input = new DataInputStream(peer.getInputStream());
+    check(input.readInt() == 80, "request length");
+    byte[] sealed = new byte[80];
+    input.readFully(sealed);
+    check(Arrays.equals(sealed, bytes(80, id + 2)), "request bytes");
+  }
+
+  private static void complete(Socket peer, ControlLink link, FakeWebSocket ws, int id) throws Exception {
+    request(peer, link, ws, id);
+    DataOutputStream output = new DataOutputStream(peer.getOutputStream());
+    output.writeInt(128);
+    output.write(bytes(128, id + 2));
+    output.flush();
+    ws.expect(frame(2, id, 128));
+    check(peer.getInputStream().read() == -1, "completed socket leaked");
+    check(!link.handle(ws, frame(2, id, 80)), "late request accepted");
+  }
+
+  private static void legacy(ServerSocket server) throws Exception {
+    ControlLink link = new ControlLink();
+    FakeWebSocket ws = new FakeWebSocket();
+    link.negotiate(null);
+    try (Socket a = begin(server, link, ws, 1); Socket b = begin(server, link, ws, 2)) {
+      check(!link.handle(ws, frame(1, 1, 0)), "duplicate id accepted");
+      check(!link.handle(ws, frame(2, 1, 80)), "premature request accepted");
+      check(!link.handle(ws, frame(3, 2, 0)), "unnegotiated cancel accepted");
+      challenge(a, ws, 1);
+      challenge(b, ws, 2);
+      check(!link.handle(ws, frame(2, 2, 27)), "short request accepted");
+      check(!link.handle(ws, frame(2, 2, 8193)), "oversized request accepted");
+      complete(b, link, ws, 2);
+      check(a.getInputStream().read() == -1, "unanswered challenge leaked");
+      check(!link.handle(ws, frame(2, 1, 80)), "expired request accepted");
+      ws.quiet();
+      try (Socket next = begin(server, link, ws, 3)) {
+        challenge(next, ws, 3);
+        complete(next, link, ws, 3);
+      }
+    } finally { link.close(); }
+  }
+
+  private static void isolation(ServerSocket server) throws Exception {
+    ControlLink link = new ControlLink();
+    FakeWebSocket ws = new FakeWebSocket();
+    link.negotiate(ControlLink.CANCEL);
+    try (Socket a = begin(server, link, ws, 4); Socket b = begin(server, link, ws, 5);
+         Socket c = begin(server, link, ws, 6); Socket d = begin(server, link, ws, 7)) {
+      check(!link.handle(ws, frame(1, 8, 0)), "fifth transaction accepted");
+      ws.expect(frame(3, 8, 0));
+      challenge(b, ws, 5);
+      challenge(c, ws, 6);
+      request(c, link, ws, 6);
+      for (int id = 4; id <= 6; id++) {
+        check(link.handle(ws, frame(3, id, 0)), "cancel rejected");
+        check(!link.handle(ws, frame(3, id, 0)), "stale cancel accepted");
+      }
+      for (Socket peer : new Socket[]{a,b,c}) check(peer.getInputStream().read() == -1, "cancel leaked");
+      challenge(d, ws, 7);
+      complete(d, link, ws, 7);
+      try (Socket bad = begin(server, link, ws, 8)) {
+        challenge(bad, ws, 8);
+        request(bad, link, ws, 8);
+        new DataOutputStream(bad.getOutputStream()).writeInt(2 * 1024 * 1024 + 1);
+        ws.expect(frame(3, 8, 0));
+        check(bad.getInputStream().read() == -1, "bad response leaked");
+      }
+      try (Socket eof = begin(server, link, ws, 9)) {
+        eof.shutdownOutput();
+        ws.expect(frame(3, 9, 0));
+      }
+      try (Socket slow = begin(server, link, ws, 10)) {
+        ws.queued = 14 * 1024 * 1024;
+        slow.getOutputStream().write(bytes(16, 1));
+        check(slow.getInputStream().read() == -1, "backpressure leaked");
+        ws.quiet();
+        ws.queued = 0;
+      }
+      try (Socket stalled = begin(server, link, ws, 14)) {
+        challenge(stalled, ws, 14);
+        request(stalled, link, ws, 14);
+        // With no Worker cancellation, even a truncated response must eventually release its slot.
+        new DataOutputStream(stalled.getOutputStream()).writeInt(64);
+        stalled.setSoTimeout(18000);
+        check(stalled.getInputStream().read() == -1, "reply timeout leaked");
+        ws.expect(frame(3, 14, 0));
+      }
+      try (Socket next = begin(server, link, ws, 11)) {
+        challenge(next, ws, 11);
+        complete(next, link, ws, 11);
+      }
+    } finally { link.close(); }
+  }
+
+  private static void reconnect(ServerSocket server) throws Exception {
+    FakeWebSocket old = new FakeWebSocket(), fresh = new FakeWebSocket();
+    ControlLink link = new ControlLink(), replacement = new ControlLink();
+    link.negotiate(ControlLink.CANCEL);
+    try (Socket a = begin(server, link, old, 12); Socket b = begin(server, link, old, 13)) {
+      challenge(a, old, 12);
+      challenge(b, old, 13);
+      request(b, link, old, 13);
+      link.close();
+      check(a.getInputStream().read() == -1 && b.getInputStream().read() == -1, "lost session leaked");
+      check(!link.handle(old, frame(1, 12, 0)), "closed link reopened");
+      try (Socket next = begin(server, replacement, fresh, 12)) {
+        challenge(next, fresh, 12);
+        complete(next, replacement, fresh, 12);
+      }
+      old.quiet();
+    } finally { link.close(); replacement.close(); }
   }
 
   public static void main(String[] args) throws Exception {
-    byte[] id = new byte[16], challenge = new byte[16], request = new byte[80], response = new byte[128];
-    Arrays.fill(id, (byte) 1);
-    Arrays.fill(challenge, (byte) 2);
-    Arrays.fill(request, (byte) 3);
-    Arrays.fill(response, (byte) 4);
     try (ServerSocket listener = new ServerSocket(8891, 4, java.net.InetAddress.getByName("127.0.0.1"))) {
-      Thread peer = new Thread(() -> {
-        try (Socket socket = listener.accept()) {
-          socket.setSoTimeout(5000);
-          DataOutputStream output = new DataOutputStream(socket.getOutputStream());
-          output.write(challenge);
-          output.flush();
-          DataInputStream input = new DataInputStream(socket.getInputStream());
-          int length = input.readInt();
-          check(length == request.length, "request length");
-          byte[] sealed = new byte[length];
-          input.readFully(sealed);
-          check(Arrays.equals(sealed, request), "request bytes");
-          output.writeInt(response.length);
-          output.write(response);
-          output.flush();
-        } catch (Exception error) {
-          throw new RuntimeException(error);
-        }
-      }, "control-peer");
-      peer.start();
-      ControlLink link = new ControlLink();
-      FakeWebSocket socket = new FakeWebSocket();
-      ByteString begin = join(ByteString.of(new byte[]{1}), ByteString.of(id));
-      ByteString sealed = join(ByteString.of(new byte[]{2}), ByteString.of(id), ByteString.of(request));
-      check(link.handle(socket, begin), "begin rejected");
-      ByteString question = await(socket, 1);
-      check(question.size() == 33 && question.getByte(0) == 1 &&
-            question.substring(1, 17).equals(ByteString.of(id)) &&
-            question.substring(17).equals(ByteString.of(challenge)), "challenge forwarded");
-      check(link.handle(socket, sealed), "request rejected");
-      ByteString reply = await(socket, 2);
-      check(reply.size() == 145 && reply.getByte(0) == 2 &&
-            reply.substring(1, 17).equals(ByteString.of(id)) &&
-            reply.substring(17).equals(ByteString.of(response)), "response forwarded");
-      check(!link.handle(socket, join(ByteString.of(new byte[]{3}), ByteString.of(id))), "unknown code accepted");
-      check(!link.handle(socket, sealed), "duplicate request accepted");
-      link.close();
-      peer.join(5000);
+      listener.setSoTimeout(3000);
+      legacy(listener);
+      isolation(listener);
+      reconnect(listener);
     }
-    System.out.println("PASS fixed loopback chamber challenge, sealed request and response forwarding");
+    System.out.println("PASS chamber framing, limits, cancellation, timeout, failure isolation and reconnect");
   }
 }

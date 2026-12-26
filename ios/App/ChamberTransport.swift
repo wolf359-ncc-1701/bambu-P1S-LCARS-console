@@ -119,85 +119,93 @@ final class ChamberTransport: ChamberExchange {
     }
 }
 
-/// One authenticated transaction over the personal Cloudflare relay. The relay carries
-/// only the G7 challenge and sealed request; the chamber key remains in the Keychain.
-final class RemoteChamberTransport: ChamberExchange {
+// Never forward a viewer bearer credential to another origin, including on an upgrade.
+private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+/// One bounded transaction. The relay only sees the request id, the fresh challenge
+/// and opaque boxes. Control requests are never retried after a lost acknowledgement.
+final class RemoteChamberTransport: ChamberExchange, @unchecked Sendable {
     private let session: URLSession
     private let task: URLSessionWebSocketTask
     private let secret: SymmetricKey
     private let started = DispatchTime.now()
     private let mutation: Bool
+    private let limit: TimeInterval
 
     init(relay: Relay, key: Data, operation: String) throws {
-        guard key.count == 32, let url = URL(string: relay.origin + "/v1/control") else { throw VaultError.invalid }
+        guard key.count == 32, var components = URLComponents(string: relay.origin),
+              components.scheme == "https", components.host != nil else { throw VaultError.invalid }
+        components.scheme = "wss"
+        components.path = "/v1/control"
+        #if targetEnvironment(simulator) && LCARS_SIMULATOR_TEST
+        if relay.origin == "https://loopback.invalid", ProcessInfo.processInfo.arguments.contains("-lcars-smoke") {
+            components.scheme = "ws"
+            components.host = "127.0.0.1"
+            components.port = 18891
+        }
+        #endif
+        guard let url = components.url else { throw VaultError.invalid }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
-        config.timeoutIntervalForRequest = operation == "history" || operation == "files" ? 20 : 12
-        session = URLSession(configuration: config)
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
-                                 timeoutInterval: config.timeoutIntervalForRequest)
+        limit = ["history", "files"].contains(operation) ? 20 : (operation == "control" ? 7 : 9)
+        config.timeoutIntervalForRequest = limit
+        config.timeoutIntervalForResource = limit
+        session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: limit)
         request.setValue("Bearer " + relay.token, forHTTPHeaderField: "Authorization")
         task = session.webSocketTask(with: request)
+        task.maximumMessageSize = 17 + 2_097_152
         secret = SymmetricKey(data: key)
         mutation = operation == "control"
     }
 
     func exchange(_ data: Data) async throws -> Data {
+        // WebSocket timeouts do not enforce a deadline after the HTTP upgrade.
+        let deadline = DispatchWorkItem { [weak self] in self?.cancel() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: deadline)
+        defer { deadline.cancel(); cancel() }
+        return try await withTaskCancellationHandler(operation: { try await transact(data) },
+                                                     onCancel: { self.cancel() })
+    }
+
+    private func transact(_ data: Data) async throws -> Data {
+        try Task.checkCancellation()
         guard data.count <= 8192 - 28 else { throw VaultError.invalid }
         var identifier = [UInt8](repeating: 0, count: 16)
         guard SecRandomCopyBytes(kSecRandomDefault, 16, &identifier) == errSecSuccess else { throw VaultError.invalid }
         let id = Data(identifier)
         task.resume()
-        let challengeMessage = try await receive()
-        guard challengeMessage.count == 33, challengeMessage.first == 1,
-              challengeMessage.dropFirst().prefix(16) == id else { throw VaultError.network }
-        let question = Data(challengeMessage.suffix(16))
+        try await task.send(.data(Data([1]) + id))
+        let question = try await receive(kind: 1, id: id, length: 16...16)
+        try Task.checkCancellation()
         if mutation && DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds > 2_500_000_000 {
             throw VaultError.network
         }
-        guard let sealed = try? AES.GCM.seal(data, using: secret,
+        guard let sealed = try AES.GCM.seal(data, using: secret,
             authenticating: Data("LCARS-G7/1/request".utf8) + question).combined else { throw VaultError.invalid }
-        try await send(Data([2]) + id + sealed)
-        let responseMessage = try await receive()
-        guard responseMessage.count >= 45, responseMessage.first == 2,
-              responseMessage.dropFirst().prefix(16) == id else { throw VaultError.network }
-        let response = Data(responseMessage.suffix(from: 17))
-        let aad = Data("LCARS-G7/1/reply".utf8) + question + response.prefix(12)
-        guard let box = try? AES.GCM.SealedBox(combined: response),
-              let result = try? AES.GCM.open(box, using: secret, authenticating: aad) else {
-            throw VaultError.network
-        }
-        task.cancel(with: .goingAway, reason: nil)
-        return result
+        try await task.send(.data(Data([2]) + id + sealed))
+        let response = try await receive(kind: 2, id: id, length: 28...2_097_152)
+        let aad = Data("LCARS-G7/1/reply".utf8) + question + sealed.prefix(12)
+        return try AES.GCM.open(AES.GCM.SealedBox(combined: response), using: secret, authenticating: aad)
     }
 
     func cancel() {
         task.cancel(with: .goingAway, reason: nil)
-        session.finishTasksAndInvalidate()
+        session.invalidateAndCancel()
     }
 
-    private func receive() async throws -> Data {
-        try await withCheckedThrowingContinuation { callback in
-            task.receive { result in
-                switch result {
-                case .success(.data(let data)): callback.resume(returning: data)
-                case .success(.string): callback.resume(throwing: VaultError.invalid)
-                case .failure: callback.resume(throwing: VaultError.network)
-                @unknown default: callback.resume(throwing: VaultError.invalid)
-                }
-            }
-        }
-    }
-
-    private func send(_ data: Data) async throws {
-        try await withCheckedThrowingContinuation { (callback: CheckedContinuation<Void, Error>) in
-            task.send(.data(data)) { error in
-                if let error { callback.resume(throwing: error) }
-                else { callback.resume() }
-            }
-        }
+    private func receive(kind: UInt8, id: Data, length: ClosedRange<Int>) async throws -> Data {
+        guard case .data(let message) = try await task.receive(),
+              length.contains(message.count - 17), message.first == kind,
+              message.dropFirst().prefix(16) == id else { throw VaultError.network }
+        return Data(message.dropFirst(17))
     }
 }

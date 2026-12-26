@@ -19,6 +19,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
@@ -32,6 +33,7 @@ final class ChamberLink {
   }
 
   private final AtomicFile file;
+  private final File sharing;
   private final Console console;
   private final ChamberLogStore logs;
   private final Semaphore slots = new Semaphore(4);
@@ -46,6 +48,7 @@ final class ChamberLink {
   ChamberLink(Context context, ChamberLogStore logs, Console console) {
     this.logs = logs;
     this.console = console;
+    this.sharing = new File(context.getNoBackupFilesDir(), "lcars-g7.sync");
     this.file = new AtomicFile(new File(context.getNoBackupFilesDir(), "lcars-g7.key"));
     watchdog.setRemoveOnCancelPolicy(true);
     try {
@@ -106,6 +109,7 @@ final class ChamberLink {
         throw failure;
       }
       key = next;
+      revokeSharedAccess();
     }
     listen();
     byte[] code = ChamberWire.random(ChamberWire.KEY_SIZE);
@@ -134,12 +138,33 @@ final class ChamberLink {
   synchronized void disable() {
     stop();
     file.delete();
+    revokeSharedAccess();
   }
 
   synchronized void close() {
     closed = true;
     stop();
     watchdog.shutdownNow();
+  }
+
+  // Optional cloud-device access is explicitly provisioned on the host. It never
+  // grants permission to issue keys or select another printer or thermostat.
+  private void revokeSharedAccess() {
+    // Even an undeletable old record is invalidated by the new generation.
+    new AtomicFile(sharing).delete();
+  }
+
+  private JSONObject sharedAccess(byte[] generation) {
+    if (!current(generation) || !sharing.isFile() || sharing.length() > 1024) return null;
+    try {
+      byte[] bytes = new AtomicFile(sharing).readFully();
+      JSONObject config = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+      if (!MessageDigest.isEqual(MessageDigest.getInstance("SHA-256").digest(generation),
+          Base64.decode(config.getString("generation"), Base64.NO_WRAP)) ||
+          !config.getString("serial").matches("[a-zA-Z0-9_-]{4,64}") ||
+          !config.getString("mac").matches("([0-9A-F]{2}:){5}[0-9A-F]{2}")) return null;
+      return config;
+    } catch (Exception ignored) { return null; }
   }
 
   private void stop() {
@@ -201,22 +226,43 @@ final class ChamberLink {
       out.flush();
       byte[] sealed = ChamberWire.read(new DataInputStream(socket.getInputStream()), ChamberWire.REQUEST_MAX);
       byte[] secret = generation;
-      byte[] plain;
+      byte[] plain = null;
+      JSONObject scope = null;
       try { plain = ChamberWire.open(secret, question, sealed, null); }
       catch (GeneralSecurityException e) {
-        secret = invitation;
-        if (secret == null || SystemClock.elapsedRealtime() > until) return;
-        plain = ChamberWire.open(secret, question, sealed, null);
+        scope = sharedAccess(generation);
+        if (scope != null) {
+          secret = Base64.decode(scope.getString("key"), Base64.NO_WRAP);
+          try { plain = ChamberWire.open(secret, question, sealed, null); }
+          catch (GeneralSecurityException ignored) { scope = null; }
+        }
+        if (plain == null) {
+          secret = invitation;
+          if (secret == null || SystemClock.elapsedRealtime() > until) return;
+          plain = ChamberWire.open(secret, question, sealed, null);
+        }
       }
       JSONObject request = new JSONObject(new String(plain, StandardCharsets.UTF_8));
       if (!current(generation) || SystemClock.elapsedRealtime() > expires) return;
       String op = request.getString("op");
       String result;
-      if (secret != generation) {
+      request.remove("binding");
+      if (scope != null) {
+        JSONObject binding = new JSONObject().put("serial", scope.getString("serial")).put("mac", scope.getString("mac"));
+        request.put("binding", binding);
+        if ("files".equals(op) || "history".equals(op)) {
+          String check = new JSONObject().put("op", "scope").put("binding", binding).toString();
+          if (!"ok".equals(console.receive(check, expires, generation))) return;
+        }
+      }
+      if (secret != generation && scope == null) {
         if (!"pair".equals(op)) return;
         result = exchange(secret, generation);
-      } else if ("state".equals(op) || "control".equals(op)) {
+      } else if ("state".equals(op) || "control".equals(op) || "progress".equals(op)) {
         result = console.receive(request.toString(), expires, generation);
+        if ("state".equals(op) && request.optBoolean("probe") && result != null && !result.isEmpty()) {
+          result = new JSONObject(result).put("address", address()).toString();
+        }
       } else if ("files".equals(op)) {
         result = logs.listFilesJson();
       } else if ("history".equals(op) && history.tryAcquire()) {

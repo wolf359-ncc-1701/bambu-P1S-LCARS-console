@@ -21,9 +21,11 @@ dest="$PWD/../dist/ios"
 for variant in Full Lite; do
   if [[ "$variant" == Lite ]]; then
     mv "$stage/Payload/LCARS.app/PlugIns" "$stage/excluded-extensions"
+    /usr/libexec/PlistBuddy -c 'Delete :BGTaskSchedulerPermittedIdentifiers' "$stage/Payload/LCARS.app/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Delete :UIBackgroundModes' "$stage/Payload/LCARS.app/Info.plist"
     /usr/libexec/PlistBuddy -c 'Delete :NSSupportsLiveActivities' "$stage/Payload/LCARS.app/Info.plist"
   fi
-  out="$dest/P1S-LCARS-1.0.2-$variant-unsigned.ipa"
+  out="$dest/P1S-LCARS-1.0.3-$variant-unsigned.ipa"
   (cd "$stage" && /usr/bin/zip -qr -X -y "$stage/$variant.ipa" Payload)
   cp "$stage/$variant.ipa" "$out"
   unzip -tq "$out"

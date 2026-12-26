@@ -1,5 +1,5 @@
 <template>
-  <div class="home" :class="{ idle: !printing }" :style="{ '--xa': `${xa}px` }">
+  <div class="home" :class="{ idle: !printing && !stale }" :style="{ '--xa': `${xa}px` }">
     <!-- ===== the chamber camera as a viewscreen (LAN mode), on top; tap to enlarge ===== -->
     <LViewscreen v-if="showCam" class="msd stg" data-o="1" top :folded="camFolded" :w="L.lw" :h="L.camH" :paused="standby.on || camBig" @press="camPress" />
     <!-- ===== without a camera: the MSD, a cutaway of the printer, every region a system ===== -->
@@ -115,18 +115,24 @@
     </div>
 
     <!-- ===== mission readouts ===== -->
-    <template v-if="printing">
+    <template v-if="printing || stale">
       <div class="task stg" data-o="2" :style="R.task">
-        <div class="task-name ell">{{ taskName }}</div>
-        <div class="task-state"><span class="c-c4">{{ stageCode }}</span> {{ printStateLabel }}</div>
+        <template v-if="stale">
+          <div class="task-name ell" role="status">{{ staleLabel }}</div>
+          <div class="task-state">{{ staleTime }} · {{ stale.phase }}</div>
+        </template>
+        <template v-else>
+          <div class="task-name ell">{{ taskName }}</div>
+          <div class="task-state"><span class="c-c4">{{ stageCode }}</span> {{ printStateLabel }}</div>
+        </template>
       </div>
       <div class="pct stg" data-o="3" :style="R.pct">
         <span ref="pctEl" class="num pct-n" :class="pctFlash">{{ printPercent }}</span><span class="pct-u">%</span>
       </div>
       <div class="facts stg" data-o="3" :style="R.facts">
-        <div class="fact"><span class="fk">{{ t('x.layer') }}</span><span v-tick="device?.layer_num" class="num fv c-o5">{{ device?.layer_num ?? 0 }}<span class="fd">/{{ device?.total_layer_num ?? 0 }}</span></span></div>
+        <div class="fact"><span class="fk">{{ t('x.layer') }}</span><span v-tick="device?.layer_num" class="num fv c-o5">{{ stale ? stale.layer ?? '—' : device?.layer_num ?? 0 }}<span class="fd">/{{ stale ? stale.layers ?? '—' : device?.total_layer_num ?? 0 }}</span></span></div>
         <div class="fact"><span class="fk">{{ t('x.t_minus') }}</span><span class="num fv c-c5">{{ remaining }}</span></div>
-        <div class="fact"><span class="fk">{{ t('x.eta') }}</span><span class="num fv c-c5">{{ eta }}</span></div>
+        <div class="fact"><span class="fk">{{ t('x.eta') }}</span><span class="num fv c-c5">{{ stale ? '—' : eta }}</span></div>
       </div>
       <!-- the job's model, cut out of its cover, at the right end of the progress block -->
       <div v-if="cut" class="thumb stg" data-o="4" :style="R.thumb">
@@ -233,6 +239,7 @@ import LSkip from '../components/LSkip.vue'
 import { lanTarget } from '../../printer'
 import { demo } from '../demo'
 import { ios } from '../ios'
+import { recentPrint } from '../iosRecovery'
 import LViewscreen from '../components/LViewscreen.vue'
 import LCodeElbow from '../components/LCodeElbow.vue'
 import LPbar from '../components/LPbar.vue'
@@ -242,7 +249,14 @@ import { SENSITIVE, SlotPicker, type BlockId, type SlotCtx, type Tier } from '..
 const { t, locale } = useI18n()
 const router = useRouter()
 const { device, systems: sys, connected, printing, condition } = usePlant()
-const { isPaused, printPercent, printStateLabel, showPrintActions } = usePrintState(device)
+const { isPaused: livePaused, printPercent: livePercent, printStateLabel, showPrintActions } = usePrintState(device)
+// Snapshot values are readouts only. Never use them as a device or derive an ETA from them.
+const stale = computed(() => ios && !demo.on && !connected.value ? recentPrint.value : undefined)
+const staleLabel = computed(() => locale.value === 'zh-Hant' ? '上次列印 · 資料已過期 · 唯讀' :
+  locale.value.startsWith('zh') ? '上次打印 · 数据已过期 · 只读' : 'LAST PRINT · STALE · READ ONLY')
+const staleTime = computed(() => stale.value ? new Date(stale.value.at).toTimeString().slice(0, 8) : '')
+const printPercent = computed(() => stale.value?.percent ?? livePercent.value)
+const isPaused = computed(() => stale.value ? stale.value.phase === 'PAUSE' : livePaused.value)
 
 const HULL = 'M24 50 H186 Q196 50 196 60 V250 Q196 258 188 258 H22 Q14 258 14 250 V60 Q14 50 24 50 Z'
 const TIP = 104 // nozzle tip height in the cutaway (head at rest)
@@ -460,7 +474,8 @@ watch(showCam, (on) => {
 const taskName = computed(() => device.value?.subtask_name || t('x.unnamed'))
 const stageCode = computed(() => (locale.value.startsWith('zh') ? '' : `STG ${String(device.value?.stg_cur ?? 255).padStart(3, '0')}`))
 const remaining = computed(() => {
-  const m = device.value?.mc_remaining_time ?? 0
+  const m = stale.value ? stale.value.minutes : device.value?.mc_remaining_time ?? 0
+  if (m === null) return '—'
   const h = Math.floor(m / 60), mm = m % 60
   if (locale.value.startsWith('zh')) return h ? `${h}${t('x.u_hr')}${String(mm).padStart(2, '0')}${t('x.u_min')}` : `${mm}${t('x.u_min')}`
   return h ? `${h}H${String(mm).padStart(2, '0')}M` : `${mm}M`
@@ -648,7 +663,14 @@ const abort = async (spoken = false) => {
   if (spoken && !job) return
   const response = confirmPanel({ title: t('x.abort_title'), body: t('x.abort_body'), ok: t('x.abort'), cancel: t('x.cancel'), tone: 'r' })
   if (!spoken) {
-    if (await response) client.setStop()
+    // A confirmation opened before suspension must not survive into another job.
+    const dialog = ui.confirm.resolve
+    const unwatch = ios && watch(connected, live => {
+      if (!live && ui.confirm.resolve === dialog) closeConfirm(false)
+    }, { flush: 'sync' })
+    const ok = await response
+    unwatch?.()
+    if (ok && (!ios || connected.value)) client.setStop()
     return
   }
   const dialog = ui.confirm.resolve

@@ -1,3 +1,5 @@
+import { clearIOSPrint } from '../lcars/iosRecovery'
+
 export type DeviceSource = 'china' | 'global' | 'local'
 /* 'auto': the printer's own MQTT first, the cloud broker while that does not answer */
 export type DeviceConnectionMode = 'cloud' | 'local' | 'auto'
@@ -60,6 +62,10 @@ export const getDevices = (): DeviceRecord[] => {
   }
 }
 
+const notifySelection = () => {
+  if (typeof window !== 'undefined' && window.lcarsIOS) window.dispatchEvent?.(new Event('lcars-device-changed'))
+}
+
 export const addDevice = (device: DeviceRecord) => {
   const next = normalizeDevice(device)
   const devices = getDevices()
@@ -70,11 +76,14 @@ export const addDevice = (device: DeviceRecord) => {
     devices.push(next)
   }
   writeDevices(devices)
+  notifySelection()
 }
 
 export const removeDevice = (serial: string) => {
+  if (typeof window !== 'undefined' && window.lcarsIOS && getCurrentDevice()?.serial === serial) clearIOSPrint()
   const next = getDevices().filter(item => item.serial !== serial)
   writeDevices(next)
+  notifySelection()
 }
 
 export const getCurrentDevice = (): DeviceRecord | null => {
@@ -89,5 +98,7 @@ export const getCurrentDevice = (): DeviceRecord | null => {
 }
 
 export const setCurrentDevice = (serial: string) => {
+  if (typeof window !== 'undefined' && window.lcarsIOS && getCurrentDevice()?.serial !== serial) clearIOSPrint()
   localStorage.setItem(CURRENT_DEVICE_KEY, serial)
+  notifySelection()
 }

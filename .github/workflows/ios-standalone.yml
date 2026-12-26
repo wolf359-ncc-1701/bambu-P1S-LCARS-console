@@ -18,7 +18,7 @@ jobs:
     env:
       LCARS_IOS: "1"
       LEGACY: "0"
-      TAG_NAME: "V1.0.2-iOS"
+      TAG_NAME: "V1.0.3-iOS"
       LCARS_BUILD: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v6
@@ -29,6 +29,9 @@ jobs:
           node-version: 22
       - name: Tools
         run: |
+          if [[ "$(xcodebuild -version | head -1 | cut -d' ' -f2 | cut -d. -f1)" -lt 26 ]]; then
+            sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"
+          fi
           xcodebuild -version
           ruby -v
           xcodebuild -showsdks

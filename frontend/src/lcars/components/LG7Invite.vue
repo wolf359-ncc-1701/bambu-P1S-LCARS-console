@@ -1,7 +1,7 @@
 <template>
-  <LBtn v-if="!sheet" class="invite" :label="zh ? '配对 iPhone' : 'PAIR IPHONE'" tone="c2" shape="pr" :disabled="demo.on" @press="open" />
+  <LBtn v-if="!sheet" class="invite" :label="zh ? '仓温共享' : 'SHARING'" tone="c2" shape="pr" :disabled="demo.on" @press="open" />
   <div v-else class="sheet">
-    <div class="top"><span>{{ zh ? '仓温控制' : 'CHAMBER CONTROL' }}</span><i></i>G7 • LAN</div>
+    <div class="top"><span>{{ zh ? '仓温控制' : 'CHAMBER CONTROL' }}</span><i></i>G7 • SYNC</div>
     <div class="qr">
       <img v-if="src" :src="src" alt="G7 QR" />
       <span v-else class="num">G7</span>
@@ -48,8 +48,8 @@ const state = computed(() => {
 const help = computed(() => {
   if (src.value) return zh.value ? '用 iPhone 在设置 → 仓温扫码。配对码仅可使用一次。'
     : 'SCAN IN IPHONE SETTINGS → CHAMBER. THIS CODE WORKS ONCE.'
-  return zh.value ? '允许同一局域网内的 iPhone 控制仓温。恒温由本机执行。'
-    : 'PAIR AN IPHONE ON THIS LAN. THIS G7 RUNS THE CONTROLLER.'
+  return zh.value ? '本机执行恒温。已授权的设备自动同步，局域网也可以使用配对码。'
+    : 'THIS G7 RUNS THE CONTROLLER. AUTHORIZED DEVICES SYNC AUTOMATICALLY. LAN QR IS OPTIONAL.'
 })
 const clear = () => {
   current++

@@ -7,6 +7,8 @@ import { lcarsRoutes } from './lcars/routes'
 import { lcarsMessages } from './lcars/i18n'
 import { vAmb, vTick } from './lcars/ambient'
 import { getCurrentDevice } from './utils/device'
+import { installIOSLifecycle } from './lcars/iosLifecycle'
+import { rememberIOSPage } from './lcars/iosRecovery'
 import './styles/theme.css'
 import './lcars/lcars.css'
 import { installChromeLayoutDiffRuntime } from './chrome-layout-diff/runtime'
@@ -44,7 +46,7 @@ const connectCurrentPrinter = () => {
   }
 }
 
-window.__P1ScreenOnAppLifecycle = (state: AppLifecycleState) => {
+const defaultLifecycle = (state: AppLifecycleState) => {
   if (state === 'background') {
     if (backgroundDisconnectTimer !== undefined) {
       window.clearTimeout(backgroundDisconnectTimer)
@@ -74,6 +76,12 @@ const router = createRouter({
   history: createWebHashHistory(),
   routes: lcarsRoutes,
 })
+if (window.lcarsIOS) {
+  rememberIOSPage(router)
+  installIOSLifecycle(connectCurrentPrinter)
+} else {
+  window.__P1ScreenOnAppLifecycle = defaultLifecycle
+}
 
 // After an update, a cached entry may point at chunk names that no longer exist:
 // reload once to pick up the new build instead of leaving a dead page.
@@ -101,4 +109,4 @@ window.addEventListener('contextmenu', (event) => {
   event.preventDefault()
 })
 
-connectCurrentPrinter()
+if (!window.lcarsIOS || !document.hidden) connectCurrentPrinter()

@@ -83,6 +83,38 @@ it('runs paired edits on G7 once, rejecting expired, stale or out-of-range comma
   expect(control({ kind: 'editPlan', id: plan.id, field: 'daily', value: false }).state.plan[0].daily).toBe(false)
   expect(control({ kind: 'deletePlan', value: plan.id }).state.plan).toHaveLength(0)
 })
+it('scopes automatic peers to one printer and heater, and exports only fresh job progress', async () => {
+  const { host, state } = await fakePeer()
+  const binding = { serial: 'fake', mac }
+  const query = (op: string, scope: unknown, extra = {}) =>
+    host(JSON.stringify({ op, binding: scope, ...extra }), Date.now() + 1000)
+  expect(query('scope', binding)).toBe('ok')
+  for (const wrong of [{...binding, serial: 'other'}, {...binding, mac: 'other'}]) {
+    expect(query('control', wrong, { revision: state().revision, action: { kind: 'hold' } })).toBe('')
+    expect(query('state', wrong)).toBe('')
+    expect(query('scope', wrong)).toBe('')
+    expect(query('progress', wrong)).toBe('')
+  }
+  expect(api.chamber.hold.on).toBe(false)
+  const p = { ...report('RUNNING'), subtask_name: 'private name', subtask_id: 'b', mc_percent: 76,
+    layer_num: 93, total_layer_num: 138, mc_remaining_time: 43 }
+  api.chamberPrintReport(p)
+  const progress = () => JSON.parse(query('progress', binding))
+  expect(progress().print).toBeNull()
+  Object.assign(sim, { mqttClient: sim.broker, lastPrintStatusAt: Date.now() })
+  try {
+    expect(progress().print).toEqual({ job: 'fake|a|b', phase: 'RUNNING', percent: 76, layer: 93, layers: 138, minutes: 43, age: 0 })
+    sim.isDemo = true
+    expect(progress().print).toBeNull()
+    sim.isDemo = false
+    vi.setSystemTime(Date.now() + 31000)
+    expect(progress().print).toBeNull()
+  } finally {
+    Reflect.deleteProperty(sim, 'lastPrintStatusAt')
+    Reflect.deleteProperty(sim, 'mqttClient')
+  }
+})
+
 it('rechecks the current job, user changes, sensor health, demo and connection at execution', async () => {
   const { state, control } = await fakePeer()
   api.chamberPrintReport(report('RUNNING'))

@@ -21,7 +21,7 @@ import VisionKit
         let host: String
         let key: Data
         init(_ ip: String, _ secret: Data) throws {
-            guard ChamberTransport.valid(ip), secret.count == 32 else { throw VaultError.invalid }
+            guard (ip.isEmpty || ChamberTransport.valid(ip)), secret.count == 32 else { throw VaultError.invalid }
             host = ip
             key = secret
         }
@@ -29,24 +29,65 @@ import VisionKit
     private var peer: Peer?
     private let name = "chamber-lan-v1"
 
+    // A saved LAN peer is an optional fallback. The implicit peer only exists
+    // in this login session, and is bound to the selected relay and printer.
+    private var automatic: Peer?
+    private var chosen: Peer?
+    private var selected = ""
+    private var source: Relay?
+    private var useRelay = false
+    private var nextLocalTry = Date.distantPast
+    private var nextAuthentication = Date.distantPast
+    private var sessionExpires = Date.distantPast
+    private var recentRevision = ""
+    private var verifiedAt = Date.distantPast
+    private let disabled = "lcars.shared.off"
+
     func load() throws -> String {
         let raw = try Vault.read(name)
         if raw.isEmpty { peer = nil; return "" }
-        let saved = try JSONDecoder().decode(Peer.self, from: Data(raw.utf8))
+        guard let saved = try? JSONDecoder().decode(Peer.self, from: Data(raw.utf8)) else { peer = nil; return "" }
+        guard ChamberTransport.valid(saved.host), saved.key.count == 32 else { peer = nil; return "" }
         peer = try Peer(saved.host, saved.key)
         return saved.host
     }
 
     func suspend() {
         epoch += 1
+        recentRevision = ""
         links.values.forEach { $0.cancel() }
         links.removeAll()
     }
 
-    func forget() throws {
+    func resetSource() {
         suspend()
+        chosen = nil
+        automatic = nil
+        source = nil
+        selected = ""
+        nextLocalTry = .distantPast
+        nextAuthentication = .distantPast
+        sessionExpires = .distantPast
+    }
+
+    func select(_ serial: String, relay: Relay?, retry: Bool) throws -> String {
+        guard !writing, !pairing else { throw VaultError.invalid }
+        resetSource()
+        selected = serial
+        if retry { UserDefaults.standard.removeObject(forKey: disabled) }
+        if let relay, relay.serial == serial, !UserDefaults.standard.bool(forKey: disabled),
+           !(try Vault.read("cloud")).isEmpty {
+            source = relay
+            return "G7"
+        }
+        return peer?.host ?? ""
+    }
+
+    func forget() throws {
+        resetSource()
         try Vault.put(name, "")
         peer = nil
+        UserDefaults.standard.set(true, forKey: disabled)
     }
 
     private func query(_ p: Peer, _ request: [String: Any], relay: Relay? = nil) async throws -> [String: Any] {
@@ -57,6 +98,7 @@ import VisionKit
         if let relay {
             client = try RemoteChamberTransport(relay: relay, key: p.key, operation: op)
         } else {
+            guard !p.host.isEmpty else { throw VaultError.invalid }
             client = try ChamberTransport(host: p.host, key: p.key, operation: op)
         }
         let mine = epoch
@@ -70,19 +112,123 @@ import VisionKit
         return value
     }
 
-    func request(_ message: [String: Any], relay: Relay?) async throws -> Any {
-        guard let peer, let request = message["request"] as? [String: Any],
-              let op = request["op"] as? String, ["state", "control", "history", "files"].contains(op)
-            else { throw VaultError.invalid }
-        if op == "control" {
-            guard !writing, !pairing else { throw VaultError.invalid }
-            writing = true
-        }
-        defer { if op == "control" { writing = false } }
-        return try await query(peer, request, relay: relay)
+    private func authenticate(_ relay: Relay) async throws -> Peer {
+        if let automatic, Date() < sessionExpires { return automatic }
+        guard Date() >= nextAuthentication else { throw VaultError.network }
+        let mine = epoch
+        nextAuthentication = Date().addingTimeInterval(12)
+        let key = try await SharedPrinter.authenticate(relay, account: Vault.read("cloud"))
+        guard mine == epoch else { throw VaultError.network }
+        let candidate = try Peer(automatic?.host ?? "", key)
+        automatic = candidate
+        sessionExpires = Date().addingTimeInterval(6 * 3600)
+        return candidate
     }
 
-    func pair(_ m: [String: Any]) async throws -> String {
+    // Reads can change transport. A write uses the exact peer and route that
+    // returned the current revision, once. Lost acknowledgements are never replayed.
+    private func read(_ p: Peer, _ request: [String: Any], via relay: Relay?) async throws -> ([String: Any], Bool) {
+        let mine = epoch
+        let localFirst = !p.host.isEmpty && (relay == nil || Date() >= nextLocalTry)
+        if localFirst {
+            do { return (try await query(p, request), false) }
+            catch {
+                guard mine == epoch, relay != nil else { throw error }
+                nextLocalTry = Date().addingTimeInterval(90)
+            }
+        }
+        guard let relay else { throw VaultError.network }
+        do { return (try await query(p, request, relay: relay), true) }
+        catch {
+            guard mine == epoch, !p.host.isEmpty, !localFirst else { throw error }
+            let result = try await query(p, request)
+            nextLocalTry = .distantPast
+            return (result, false)
+        }
+    }
+
+    private func take(_ response: [String: Any], from p: Peer, remote: Bool) throws -> [String: Any] {
+        guard let revision = response["revision"] as? String, !revision.isEmpty,
+              let serial = response["serial"] as? String, (selected.isEmpty || selected == serial),
+              response["state"] is [String: Any] else { throw VaultError.network }
+        var answer = response
+        answer["route"] = remote ? "relay" : "lan"
+        answer.removeValue(forKey: "address")
+        var verified = p
+        if let ip = response["address"] as? String, ChamberTransport.valid(ip) {
+            verified = try Peer(ip, p.key)
+            if automatic?.key == p.key { automatic = verified }
+        }
+        chosen = verified
+        useRelay = remote
+        verifiedAt = Date()
+        recentRevision = revision
+        return answer
+    }
+
+    func request(_ message: [String: Any], relay: Relay?) async throws -> Any {
+        guard var request = message["request"] as? [String: Any],
+              let op = request["op"] as? String, ["state", "control", "history", "files"].contains(op)
+            else { throw VaultError.invalid }
+        let remote = relay?.serial == selected ? relay : nil
+        if op == "control" {
+            let age = Date().timeIntervalSince(verifiedAt)
+            guard !writing, !pairing, let chosen, !recentRevision.isEmpty, age >= 0, age < 6.5,
+                  recentRevision == request["revision"] as? String, !useRelay || remote != nil else { throw VaultError.invalid }
+            // A pre-command state read must never restore its old revision.
+            suspend()
+            writing = true
+            defer { writing = false }
+            let response = try await query(chosen, request, relay: useRelay ? remote : nil)
+            return try take(response, from: chosen, remote: useRelay)
+        }
+        if op != "state" {
+            guard let chosen else { throw VaultError.network }
+            return try await query(chosen, request, relay: useRelay ? remote : nil)
+        }
+        guard !writing, !pairing else { throw VaultError.invalid }
+        let mine = epoch
+        if let source {
+            do {
+                var p = try await authenticate(source)
+                if p.host.isEmpty && chosen?.key != p.key {
+                    // Discover the private route only inside an authenticated response.
+                    let proof = try await query(p, ["op":"state","probe":true], relay: source)
+                    guard proof["serial"] as? String == selected, proof["revision"] is String else {
+                        throw VaultError.network
+                    }
+                    if let ip = proof["address"] as? String, ChamberTransport.valid(ip) {
+                        p = try Peer(ip, p.key)
+                        automatic = p
+                    }
+                    // Present the first sample immediately. The next poll fetches the chart.
+                    if mine == epoch, !writing { return try take(proof, from: p, remote: true) }
+                    throw VaultError.network
+                }
+                let (response, remote) = try await read(p, request, via: source)
+                guard mine == epoch, !writing else { throw VaultError.network }
+                return try take(response, from: p, remote: remote)
+            } catch {
+                guard mine == epoch, !writing, peer != nil else { throw error }
+            }
+        }
+        guard let peer else { throw VaultError.invalid }
+        request.removeValue(forKey: "binding")
+        let (response, routed) = try await read(peer, request, via: remote)
+        guard mine == epoch, !writing else { throw VaultError.network }
+        return try take(response, from: peer, remote: routed)
+    }
+
+    // Frozen credentials for a user-started, read-only job. No WebKit or Keychain
+    // access while locked, and no ability to construct a command from the widget.
+    func progressSource() throws -> JobSource {
+        guard let chosen, !selected.isEmpty, !recentRevision.isEmpty,
+              Date().timeIntervalSince(verifiedAt) < 15 else { throw VaultError.unavailable }
+        return JobSource(serial: selected, host: chosen.host, key: chosen.key,
+                         relay: source, preferRemote: useRelay)
+    }
+
+    func pair(_ m: [String: Any], relay: Relay?) async throws -> String {
         guard !pairing, !writing, let source = m["source"] as? String else { throw VaultError.invalid }
         pairing = true
         defer { pairing = false }
@@ -95,9 +241,8 @@ import VisionKit
             let data = try await choose(qr: qr)
             guard data.count <= 2048, let object = try JSONSerialization.jsonObject(with: data) as? [String: String],
                   object.count == 3, object["type"] == "LCARS-G7/1", let host = object["host"],
-                  let encoded = object[qr ? "pair" : "key"], let secret = Data(base64Encoded: encoded) else {
-                throw VaultError.invalid
-            }
+                  ChamberTransport.valid(host), let encoded = object[qr ? "pair" : "key"],
+                  let secret = Data(base64Encoded: encoded) else { throw VaultError.invalid }
             let offered = try Peer(host, secret)
             if qr {
                 let reply = try await query(offered, ["op":"pair"])
@@ -105,12 +250,16 @@ import VisionKit
                 candidate = try Peer(host, issued)
             } else { candidate = offered }
         }
-        // A failed import, wrong subnet, or changed DHCP lease must not lose the working key.
-        let proof = try await query(candidate, ["op":"state", "probe":true])
-        guard proof["revision"] is String, proof["state"] is [String: Any] else { throw VaultError.network }
+        let remote = source == "file" && relay?.serial == selected ? relay : nil
+        let (proof, _) = try await read(candidate, ["op":"state", "probe":true], via: remote)
+        guard proof["revision"] is String, proof["state"] is [String: Any],
+              selected.isEmpty || proof["serial"] as? String == selected else { throw VaultError.network }
         try Vault.put(name, String(decoding: JSONEncoder().encode(candidate), as: UTF8.self))
-        suspend()
+        let printer = selected
+        resetSource()
+        selected = printer
         peer = candidate
+        UserDefaults.standard.set(true, forKey: disabled)
         return candidate.host
     }
 

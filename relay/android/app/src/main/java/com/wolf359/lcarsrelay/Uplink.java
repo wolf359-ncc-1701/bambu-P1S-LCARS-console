@@ -17,7 +17,7 @@ public final class Uplink extends Service {
     static volatile boolean running;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService frames = Executors.newSingleThreadExecutor();
-    private final ControlLink controls = new ControlLink();
+    private ControlLink controls;
     private final ExecutorService closes = Executors.newSingleThreadExecutor();
     private OkHttpClient http = new OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false).pingInterval(25,TimeUnit.SECONDS)
@@ -80,9 +80,13 @@ public final class Uplink extends Service {
     private void connect() {
         if (stopped) return;
         Request request = new Request.Builder().url(settings.origin + "/v1/publish")
-                .header("Authorization","Bearer " + settings.token).build();
+                .header("Authorization","Bearer " + settings.token)
+                .header(ControlLink.CAPABILITY, ControlLink.CANCEL).build();
+        final ControlLink link = new ControlLink();
+        controls = link;
         socket = http.newWebSocket(request,new WebSocketListener() {
             @Override public void onOpen(WebSocket s, Response r) {
+                link.negotiate(r.header(ControlLink.CAPABILITY));
                 main.post(() -> {
                     if (stopped || s != socket) return;
                     failures = 0;
@@ -100,7 +104,8 @@ public final class Uplink extends Service {
                 });
             }
             @Override public void onMessage(WebSocket s, ByteString bytes) {
-                if (!controls.handle(s, bytes)) s.close(1003, "invalid control");
+                // A stale or malformed transaction is not a camera transport failure.
+                link.handle(s, bytes);
             }
             @Override public void onClosed(WebSocket s,int code,String reason) { main.post(() -> lost(s,0)); }
             @Override public void onClosing(WebSocket s,int code,String reason) {
@@ -123,6 +128,8 @@ public final class Uplink extends Service {
     private void lost(WebSocket s, int code, String reason) {
         if (stopped || socket != s) return;
         socket = null;
+        controls.close();
+        controls = null;
         until = 0;
         main.removeCallbacks(expire);
         closeCameraAsync();
@@ -212,7 +219,7 @@ public final class Uplink extends Service {
         socket = null;
         if (s != null) s.cancel();
         frames.shutdownNow();
-        controls.close();
+        if (controls != null) controls.close();
         closeCameraAsync();
         closes.shutdown();
         http.dispatcher().cancelAll();

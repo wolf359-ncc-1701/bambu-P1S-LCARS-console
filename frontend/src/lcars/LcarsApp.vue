@@ -136,7 +136,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { autoLink, client, connectPrinter, getPrinterConnectionMode, lanTarget } from '../printer'
-import { bindPrinterClient, unbindPrinterClient } from '../stores/printer'
+import { bindPrinterClient, iosSuspended, unbindPrinterClient } from '../stores/printer'
 import { getCurrentDevice } from '../utils/device'
 import { flick, hitFrom, pulse, unrevealed } from './ambient'
 import { elbow } from './geom'
@@ -425,14 +425,18 @@ const toggleAuto = () => {
    when nobody has touched the screen for ten minutes and nothing is open over the bay. */
 const BOOT_AT = Date.now()
 const REFRESH_AFTER_MS = 12 * 3600 * 1000
-const mayReload = () => !active.value && !demo.on && !align.editing && ui.hold === 0 &&
+const mayReload = () => !ios && !active.value && !demo.on && !align.editing && ui.hold === 0 &&
   !ui.keypad.show && !ui.confirm.show && !ui.chamberHistory && !ui.voiceBrief &&
   !computer.following && voiceWindow.phase === 'hidden' && condition.value !== 'red' &&
   !chamber.hold.on && !chamber.afterPrint && !chamber.timer && !tlDownload.name &&
   !tlDownload.queue.length && !ftpQueue.value && route.path === '/home'
+// Time suspended is not time spent idle at the console.
+if (ios) watch(iosSuspended, suspended => {
+  if (!suspended) lastInput = lastTouch.value = Date.now()
+}, { flush: 'sync' })
 const autoTick = () => {
   now.value = Date.now()
-  if (document.hidden) return
+  if (document.hidden || iosSuspended.value) return
   // aligning the display: nothing may take the screen away, and it counts as use
   // (its controls are outside the stage, so their touches do not reach touched())
   if (align.editing || ui.hold > 0 || ui.voiceBrief || computer.following || voiceWindow.phase !== 'hidden') {
@@ -505,6 +509,7 @@ let jobEndAt = 0
 let dropTimer = 0
 watch(active, (on, was) => {
   window.clearTimeout(dropTimer)
+  if (ios && !connected.value) return // loss of telemetry is not a job ending
   if (on && !was) {
     // a job starts: a sleeping screen comes back (to the standby screen if it is up)
     wakeScreen()

@@ -26,7 +26,7 @@ try {
   let feed,frames=0,cloud='',relay='',subscriptions=0
   const logs=[],errors=[],states=[],controls=[],actions=[],sounds=[]
   const g7=JSON.parse(readFileSync(new URL('./chamber-fixture.json',import.meta.url)))
-  let paired='',reachable=true
+  let paired='',reachable=true,tracking=false,enabled=false,manual=0
   const brokers=new Map()
   p.on('console',m=>{if(m.type()==='error'||m.text().includes('connect failed'))errors.push(m.text().slice(0,120))})
   p.on('pageerror',e=>errors.push(e.message))
@@ -43,7 +43,10 @@ try {
    switch(m.op){
     case 'interaction':return true
     case 'sound':if(m.file)sounds.push(m.file);return true
-    case 'g7Pair':assert.equal(m.source,'file');paired='192.168.1.200';return paired
+    case 'g7Select':
+      if(global && relay && m.serial===relay && cloud)paired='G7'
+      return paired
+    case 'g7Pair':manual++;assert.equal(m.source,'file');paired='192.168.1.200';return paired
     case 'g7Forget':paired='';return true
     case 'g7':{
       assert(paired)
@@ -60,7 +63,7 @@ try {
         actions.push(r.action)
       }
       g7.at=g7.state.seen=Date.now()
-      return structuredClone(g7)
+      return {...structuredClone(g7),route:global?'relay':'lan'}
     }
     case 'bootstrap': return {chamberHost:paired,user:cloud,supported:true,enabled:false,serial:relay,origin:relay?'https://unit.workers.dev':''}
     case 'user': cloud=m.user;if(!cloud)relay='';return true
@@ -109,8 +112,16 @@ try {
     }
     case 'write':brokers.get(m.id)?.parse(Buffer.from(m.bytes,'base64'));return true
     case 'close':brokers.delete(m.id);return true
-    case 'availability':return {supported:true,enabled:false}
-    case 'activity':return m.enabled
+    case 'availability':return {supported:true,enabled,tracking,canTrack:true,trackingState:tracking?'tracking':'idle'}
+    case 'activity':enabled=m.enabled;return enabled
+    case 'followJob':
+      if (m.enabled) {
+        assert.equal(m.report.job,serial+'|77|101')
+        assert.equal(m.report.phase,'RUNNING')
+        assert.equal(paired,'G7')
+      }
+      tracking=m.enabled
+      return true
     case 'status':states.push(m);return true
     case 'relay':assert.equal(m.serial,serial);if(m.token.startsWith('b'))return {status:401};relay=serial;return {status:200,online:true}
     case 'frame': assert.equal(m.serial,relay);frames++;return {status:200,id:'fake-'+frames,age:4,data:image}
@@ -171,6 +182,17 @@ try {
     await p.waitForFunction(()=>document.querySelector('.state').innerText.includes('在线'))
     assert.equal(await key.inputValue(),'')
     assert(!await p.evaluate(()=>JSON.stringify(localStorage).includes('a'.repeat(64))))
+    assert(!tracking)
+    if(global){
+      await p.locator('.ios-pane .track:enabled').waitFor()
+      await p.locator('.ios-pane .track').click()
+      await p.waitForFunction(()=>document.querySelector('.ios-pane .track').innerText.includes('结束'))
+      assert(tracking)
+      await shot('tracking')
+      await p.locator('.ios-pane .track').click()
+      await p.waitForFunction(()=>document.querySelector('.ios-pane .track').innerText.includes('跟踪'))
+      assert(!tracking)
+    }
     await shot('relay')
     await p.evaluate(()=>window.lcarsIOS.navigate('camera'))
     await p.waitForFunction(()=>document.querySelector('.vs img')?.naturalWidth===640)
@@ -179,20 +201,40 @@ try {
     assert(frames>=2)
     feed({gcode_state:'PAUSE',mc_percent:76});await sleep(350)
     await p.evaluate(()=>window.lcarsIOS.navigate('chamber'))
-    await p.locator('.ch .unset .go-cfg').waitFor()
-    await sleep(1200)
-    await p.locator('.ch .unset .go-cfg').click()
-    await p.locator('.g7 .pair-file').waitFor()
-    await sleep(1050)
-    await shot('pairing')
-    await p.locator('.g7 .pair-file').click()
-    await p.waitForFunction(()=>document.querySelector('.g7 .line b')?.innerText.includes('同步'))
-    await sleep(400)
+    if(global){
+      await p.locator('.ch .fan:enabled').waitFor()
+      assert.equal(manual,0)
+      assert.equal(paired,'G7')
+      await sleep(900)
+      await p.locator('.ch .peer-link').click()
+    }else{
+      await p.locator('.ch .unset .go-cfg').waitFor()
+      await sleep(1200)
+      await p.locator('.ch .unset .go-cfg').click()
+      await p.locator('.g7 .more').waitFor()
+      await sleep(950)
+      await p.locator('.g7 .more').click()
+      await p.locator('.g7 .pair-file').waitFor()
+      await sleep(600)
+      await shot('pairing')
+      await p.locator('.g7 .pair-file').click()
+      assert.equal(manual,1)
+    }
+    await p.waitForFunction(()=>document.querySelector('.g7 .line b')?.innerText.includes('已同步'))
+    await sleep(950)
     await shot('paired')
     await p.locator('.g7 .control').click()
     await p.locator('.ch .fan:enabled').waitFor()
     await sleep(1150)
     await shot('chamber')
+    const token=await p.evaluate(()=>window.keepDocument=Math.random())
+    await p.evaluate(()=>window.__P1ScreenOnAppLifecycle('background'))
+    await sleep(260)
+    await p.evaluate(()=>window.__P1ScreenOnAppLifecycle('foreground'))
+    await sleep(620)
+    assert.equal(token,await p.evaluate(()=>window.keepDocument))
+    assert((await p.evaluate(()=>location.hash)).includes('m=chamber'))
+    await p.locator('.ch .fan:enabled').waitFor()
     assert.equal(await p.locator('.ch .fan').getAttribute('aria-pressed'),'false')
     await p.locator('.ch .fan').click()
     await p.locator('.ch .fan[aria-pressed=true]:enabled').waitFor()

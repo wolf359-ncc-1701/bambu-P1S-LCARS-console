@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 import { getCurrentDevice } from '../utils/device'
 import {
   chamber as ch, chamberHistory, chamberLive, restoreChamberMonitor, startChamber, stopChamber,
@@ -7,11 +7,11 @@ import { appendSample, deserializeHistory } from './chamberHistory'
 import { androidPeer, makeChamberHost, type ChamberAction, type Snapshot } from './chamberHost'
 import { chamberLogState } from './chamberLog'
 import { demo } from './demo'
-import { ios } from './ios'
+import { handset, ios } from './ios'
 
 export const peer = reactive({
   host: ios?.chamberHost ?? '', linked: false, writable: false, busy: false, pairing: false,
-  at: 0, revision: '', active: false, serial: '', editing: false, pending: false,
+  route: '', at: 0, revision: '', active: false, serial: '', editing: false, pending: false,
 })
 let epoch = 0
 let nextRead = 0
@@ -22,6 +22,7 @@ let sensorAt = 0
 
 export const samePrinter = () => {
   const selected = getCurrentDevice()?.serial
+  if (peer.host === 'G7') return !!selected && peer.serial === selected && handset.serial === selected
   return !selected || !peer.serial || peer.serial === selected
 }
 
@@ -32,6 +33,7 @@ export const canOperate = () => !!ios && !!peer.host && recent() && peer.writabl
 const drop = () => {
   peer.linked = peer.writable = peer.active = false
   peer.revision = ''
+  peer.route = ''
   ch.link = 'closed'
   ch.online = false
   ch.printer.linked = false
@@ -69,6 +71,7 @@ const apply = (s: Snapshot) => {
     const rows = chamberHistory.value
     since = rows.length ? rows[rows.length - 1].t : 0
   }
+  peer.route = s.route ?? ''
   peer.linked = true
   peer.at = Date.now()
   peer.revision = s.revision
@@ -143,6 +146,7 @@ export const control = async (action: ChamberAction, revision = peer.revision) =
   } finally {
     peer.busy = false
     schedule(300)
+    applyPendingSelection()
   }
 }
 
@@ -162,6 +166,7 @@ export const pairG7 = async (source: 'file' | 'qr' | 'host', host?: string) => {
   } catch { return false } finally {
     peer.pairing = false
     schedule(0)
+    applyPendingSelection()
   }
 }
 
@@ -177,26 +182,83 @@ export const unpairG7 = async () => {
 }
 
 const visibility = () => {
-  if (!peer.host) return
+  if (!peer.host && !peer.pairing) return
   if (document.hidden) {
-    ++epoch
+    if (!peer.pairing) ++epoch
     peer.pending = false
     window.clearTimeout(nextRead)
     drop()
   } else schedule(0)
 }
 
+let unwatch: (() => void) | undefined
+let selection = ''
+let changed = false
+const selectionKey = () => [getCurrentDevice()?.serial ?? '', handset.revision].join('|')
+const reselect = () => {
+  if (selectionKey() !== selection) void selectG7()
+}
+const accountChanged = () => { selection = ''; reselect() }
+
+// A viewer alone grants no control. Native code verifies that this account
+// owns the selected printer and authenticates the G7 before accepting a write.
+export const selectG7 = async (retry = false) => {
+  if (!ios || stopped) return
+  if (peer.busy || peer.pairing) { changed = true; return }
+  const key = selectionKey()
+  const mine = ++epoch
+  peer.pairing = true
+  peer.pending = false
+  window.clearTimeout(nextRead)
+  stopChamber()
+  clearPeer()
+  const serial = getCurrentDevice()?.serial ?? ''
+  try {
+    const value = await ios.call<string>({ op: 'g7Select', serial, retry })
+    if (mine !== epoch || stopped) return
+    selection = key
+    peer.host = ios.chamberHost = typeof value === 'string' ? value : ''
+    if (!peer.host) await restoreChamberMonitor()
+  } catch {
+    if (mine === epoch) {
+      peer.host = ios.chamberHost = ''
+      selection = ''
+      window.clearTimeout(nextRead)
+      nextRead = window.setTimeout(reselect, 3000)
+    }
+  } finally {
+    peer.pairing = false
+    if (mine === epoch && !stopped && selection) schedule(0)
+    applyPendingSelection()
+  }
+}
+const applyPendingSelection = () => {
+  if (!changed || stopped || peer.busy || peer.pairing) return
+  changed = false
+  void selectG7()
+}
+
 export const startSync = () => {
   stopped = false
-  if (!ios && androidPeer()?.chamberPairing) window.__lcarsChamber = makeChamberHost()
-  if (!ios || !peer.host) void startChamber()
-  else { stopChamber(); clearPeer(); void refresh() }
-  if (ios) document.addEventListener('visibilitychange', visibility)
+  if (!ios) {
+    if (androidPeer()?.chamberPairing) window.__lcarsChamber = makeChamberHost()
+    void startChamber()
+    return
+  }
+  document.addEventListener('visibilitychange', visibility)
+  window.addEventListener('lcars-device-changed', reselect)
+  window.addEventListener('lcars-account-changed', accountChanged)
+  unwatch = watch(() => handset.revision, reselect, { flush: 'sync' })
+  void selectG7()
 }
 export const endSync = () => {
   stopped = true
   ++epoch
+  changed = false
+  unwatch?.()
   window.clearTimeout(nextRead)
   document.removeEventListener('visibilitychange', visibility)
+  window.removeEventListener('lcars-device-changed', reselect)
+  window.removeEventListener('lcars-account-changed', accountChanged)
   delete window.__lcarsChamber
 }

@@ -77,7 +77,7 @@
         <div class="kv"><span class="k">{{ t('x.address') }}</span><span class="v url">{{ brokerUrl(brokerDraft) }}</span></div>
         <div v-if="ios" class="kv">
           <span class="k">G7</span>
-          <LBtn class="br b1" tone="c2" shape="pr" :label="locale.startsWith('zh') ? '配对 G7' : 'PAIR G7'" @press="monitor = false" />
+          <LBtn class="br b1" tone="c2" shape="pr" :label="locale.startsWith('zh') ? '仓温共享' : 'G7 LINK'" @press="monitor = false" />
         </div>
         <div v-else class="kv"><span class="k">{{ t('x.ch_log_store') }}</span><span class="v num">{{ logSummary }}</span></div>
         <div v-if="macDraft && !macOk" class="cap c-o4 mac-bad">{{ t('x.ch_mac_bad') }}</div>

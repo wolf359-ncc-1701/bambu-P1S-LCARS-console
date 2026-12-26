@@ -1,3 +1,5 @@
+import { clearIOSPrint } from '../lcars/iosRecovery'
+
 export type ServerRegion = 'china' | 'global'
 
 export type UserRecord = {
@@ -44,13 +46,19 @@ export const getCloudUser = (): UserRecord | null => {
 export const setCloudUser = (user: UserRecord) => {
   const json = JSON.stringify(normalizeCloudUser(user))
   const app = window.lcarsIOS
-  if (app) return app.call({ op: 'user', user: json }).then(() => { app.user = json })
+  if (app) {
+    clearIOSPrint()
+    return app.call({ op: 'user', user: json }).then(() => { app.user = json; window.dispatchEvent?.(new Event('lcars-account-changed')) })
+  }
   localStorage.setItem(CLOUD_USER_STORAGE_KEY, json)
 }
 
 export const removeCloudUser = () => {
   const app = window.lcarsIOS
-  if (app) return app.call({ op: 'user', user: '' }).then(() => { app.user = '' })
+  if (app) {
+    clearIOSPrint()
+    return app.call({ op: 'user', user: '' }).then(() => { app.user = ''; window.dispatchEvent?.(new Event('lcars-account-changed')) })
+  }
   localStorage.removeItem(CLOUD_USER_STORAGE_KEY)
 }
 

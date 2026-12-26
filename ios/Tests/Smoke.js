@@ -42,6 +42,8 @@
     }
     await app.call({ op: 'user', user: '{"test":true}' })
     if ((await app.call({op:'bootstrap'})).user !== '{"test":true}') throw Error('keychain')
+    await app.call({ op: 'user', user: JSON.stringify({region:'china',accessToken:'fixture'}) })
+    if (!await app.call({op:'testShared'})) throw Error('shared G7 session')
     await app.call({ op: 'user', user: '' })
     await app.call({ op: 'testNavigate', target: 'p1slcars://chamber' })
     await wait(() => location.hash.includes('/control?m=chamber') && document.querySelector('.ch .unset'))
@@ -53,6 +55,9 @@
     if (audio !== true) throw Error('native audio could not play')
     if (document.querySelector('.cf') || document.querySelector('.kp')) throw Error('confirmation opened')
     document.querySelector('.ch .go-cfg').click()
+    await wait(() => document.querySelector('.g7 .more'))
+    await sleep(900)
+    document.querySelector('.g7 .more').click()
     await wait(() => document.querySelector('.g7 .pair-file'))
     await sleep(1200)
     document.querySelector('.g7 .pair-file').click()
@@ -78,7 +83,7 @@
     await snapshot('chamber')
     const activity = await app.call({ op: 'testActivity' })
     if (activity.includes('missing')) throw Error(activity)
-    report('PASS WKWebView ' + width + 'x' + height + ' fonts=' + document.fonts.size + ' home, keychain, transport restrictions, playback, paired G7 (Java + CryptoKit), chamber control, camera setup, cloud login, navigation intent · ' + activity)
+    report('PASS WKWebView ' + width + 'x' + height + ' fonts=' + document.fonts.size + ' home, keychain, transport restrictions, playback, automatic G7 + progress via WebSocket, paired G7 (Java + CryptoKit), chamber control, camera setup, cloud login, navigation intent · ' + activity)
   }
   window.addEventListener('DOMContentLoaded', () => { start().catch(e => report(String(e))) })
 })()

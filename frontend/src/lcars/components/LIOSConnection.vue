@@ -7,13 +7,15 @@
       <LBtn :label="z ? '重连' : 'RELINK'" tone="c3" shape="pr" :disabled="!serial" @press="$emit('reconnect')" />
     </div>
     <div class="follow">
-      <span class="lbl">{{ z ? '灵动岛 · 实时活动' : 'LIVE ACTIVITIES' }}</span>
-      <span v-if="handset.activityProblem" class="c-o4">{{ z ? '请重新开启' : 'RESTART' }}</span>
-      <span v-else-if="!handset.supported" class="c-g5">{{ z ? '未授权或精简版' : 'DISABLED / LITE' }}</span>
+      <span class="lbl">{{ z ? '灵动岛' : 'LIVE' }}</span>
+      <span role="status" class="ell" :class="trackProblem ? 'c-o4' : 'c-g5'">{{ trackNote }}</span>
+      <LBtn v-if="handset.supported && canTrack" class="track"
+        :label="tracking ? (z ? '结束跟踪' : 'STOP') : (z ? '跟踪本单' : 'TRACK JOB')"
+        :tone="tracking ? 'o3' : 'c3'" :disabled="sending || (!tracking && !ready)" @press="track" />
       <LBtn class="toggle" :label="handset.enabled ? t('x.lm_on') : t('x.lm_off')" shape="pr"
             :tone="handset.enabled ? 'c3' : 'g3'" :disabled="!handset.supported" @press="toggle" />
     </div>
-    <div class="camera-h"><span class="lbl">{{ z ? 'G7 摄像头' : 'G7 CAMERA' }}</span>
+    <div class="camera-h"><span class="lbl">{{ z ? 'G7 画面与仓温' : 'G7 LINK' }}</span>
       <span class="state ell" role="status" :class="failed ? 'c-o4' : 'c-c4'">{{ note }}</span>
     </div>
     <label><span>HTTPS</span><input v-model.trim="origin" :disabled="busy" @input="message = ''" maxlength="255" inputmode="url" autocomplete="off"
@@ -37,8 +39,11 @@ import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import LBtn from './LBtn.vue'
-import { ios, handset, followPrint, resetRelay, validViewer, viewerFields } from '../ios'
+import { ios, handset, followPrint, printReport, resetRelay, validViewer, viewerFields } from '../ios'
 import { restartCamera, setCamEnabled } from '../camera'
+import { client } from '../../printer'
+import { peer, recent, samePrinter } from '../chamberPeer'
+import { demo } from '../demo'
 import { confirmPanel } from '../ui'
 
 const props = defineProps<{serial: string, name: string, online: boolean}>()
@@ -77,7 +82,7 @@ const note = computed(() => {
   if (!props.serial) return z.value ? '先登录并添加设备' : 'ADD A CLOUD PRINTER'
   if (linked.value) return z.value ? '已绑定本机' : 'LINKED'
   if (handset.serial) return z.value ? '已绑定其他设备' : 'OTHER PRINTER'
-  return z.value ? '可选 · 只传画面' : 'OPTIONAL · VIDEO ONLY'
+  return z.value ? '保存后自动同步' : 'SAVE TO SYNC'
 })
 const toggle = async () => {
   try { await followPrint(!handset.enabled) } catch { handset.activityProblem = true }
@@ -87,7 +92,7 @@ const watchCamera = () => {
   void router.replace('/home?v=camera')
 }
 const forget = async () => {
-  if (!ios || !await confirmPanel({ title: 'G7', body: z.value ? '清除摄像头连接？' : 'CLEAR CAMERA LINK?',
+  if (!ios || !await confirmPanel({ title: 'G7', body: z.value ? '清除画面与仓温共享连接？' : 'CLEAR G7 LINK?',
     ok: z.value ? '清除' : 'CLEAR', cancel: z.value ? '取消' : 'CANCEL' })) return
   try {
     await ios.call({ op: 'forget' })
@@ -105,7 +110,7 @@ const save = async () => {
     message.value = z.value ? '请检查域名和密钥格式' : 'CHECK HTTPS OR KEY'
     return
   }
-  if (handset.serial && !linked.value && !await confirmPanel({ title: 'G7', body: z.value ? '替换原有摄像头绑定？' : 'REPLACE CAMERA LINK?',
+  if (handset.serial && !linked.value && !await confirmPanel({ title: 'G7', body: z.value ? '替换原有 G7 连接？' : 'REPLACE G7 LINK?',
     ok: z.value ? '确定' : 'OK', cancel: z.value ? '取消' : 'CANCEL' })) return
   const serial = props.serial
   busy.value = true
@@ -128,12 +133,69 @@ const save = async () => {
     message.value = z.value ? '无法连接 · 检查 HTTPS' : 'CHECK HTTPS'
   } finally { busy.value = false }
 }
-const availability = () => {
-  if (!document.hidden) void ios?.call<{supported: boolean, enabled: boolean}>({op: 'availability'})
-    .then(result => { handset.enabled = result.enabled; handset.supported = result.supported }).catch(() => {})
+const tracking = ref(false)
+const sending = ref(false)
+const canTrack = ref(false)
+const trackProblem = ref(false)
+const trackState = ref('')
+const now = ref(Date.now())
+const report = computed(() => printReport(client.device?.print, props.serial, props.online, client.lastPrintStatusAt, now.value))
+const active = computed(() => !!report.value?.job && ['RUNNING', 'PREPARE', 'PAUSE'].includes(report.value.phase))
+const ready = computed(() => active.value && !demo.on && !peer.pairing && !peer.busy && recent() && samePrinter())
+const trackNote = computed(() => {
+  const zh = z.value
+  if (!handset.supported) return zh ? '未授权或精简版' : 'DISABLED / LITE'
+  if (handset.activityProblem) return zh ? '请重新开启' : 'RESTART'
+  if (sending.value || trackState.value === 'starting') return zh ? '正在请求' : 'STARTING'
+  if (tracking.value) return trackState.value === 'reconnecting' ? (zh ? '重连中' : 'RELINKING') : (zh ? '跟踪中' : 'TRACKING')
+  if (trackProblem.value) return zh ? '后台已结束' : 'TASK ENDED'
+  if (!canTrack.value) return zh ? '前台更新' : 'FOREGROUND'
+  if (!active.value) return zh ? '等待打印' : 'NO PRINT'
+  if (!ready.value) return zh ? '等待 G7' : 'WAIT FOR G7'
+  return zh ? '可后台更新' : 'READY'
+})
+interface Availability {supported: boolean, enabled: boolean, canTrack?: boolean, tracking?: boolean, trackingState?: string}
+let interval = 0
+let request = 0
+const availability = async () => {
+  if (document.hidden || !ios || sending.value) return
+  now.value = Date.now()
+  const mine = ++request
+  try {
+    const result = await ios.call<Availability>({op: 'availability'})
+    if (mine !== request) return
+    handset.enabled = result.enabled
+    handset.supported = result.supported
+    canTrack.value = !!result.canTrack
+    tracking.value = !!result.tracking
+    trackState.value = result.trackingState ?? ''
+    trackProblem.value = ['denied','offline','expired'].includes(trackState.value)
+  } catch { /* keep the last confirmed state */ }
 }
-onMounted(() => { availability(); document.addEventListener('visibilitychange', availability) })
-onBeforeUnmount(() => { token.value = ''; document.removeEventListener('visibilitychange', availability) })
+const track = async () => {
+  if (!ios || sending.value || (!tracking.value && !ready.value)) return
+  sending.value = true
+  ++request
+  try {
+    const enabled = !tracking.value
+    await ios.call({ op: 'followJob', enabled, report: enabled ? report.value : undefined })
+    if (enabled) handset.activityProblem = false
+  } catch { trackProblem.value = true } finally {
+    sending.value = false
+    void availability()
+  }
+}
+onMounted(() => {
+  void availability()
+  interval = window.setInterval(availability, 2000)
+  document.addEventListener('visibilitychange', availability)
+})
+onBeforeUnmount(() => {
+  ++request
+  token.value = ''
+  window.clearInterval(interval)
+  document.removeEventListener('visibilitychange', availability)
+})
 </script>
 
 <style scoped>
@@ -141,8 +203,9 @@ onBeforeUnmount(() => { token.value = ''; document.removeEventListener('visibili
 .iphone-head,.follow,.camera-h,label,.commands { display: grid; align-items: center; column-gap: 4px; }
 .iphone-head { grid-template-columns: 90px minmax(0,1fr) 76px 70px; }
 .ios-pane :deep(.lb) { position: relative; inset: auto; width: 100%; height: 100%; font-size: 15px; }
-.follow { grid-template-columns: auto 1fr 88px; border-bottom: 2px solid var(--g2); padding-bottom: 4px; }
-.toggle { grid-column: 3; }
+.follow { grid-template-columns: auto minmax(0,1fr) 102px 70px; border-bottom: 2px solid var(--g2); padding-bottom: 4px; }
+.track { grid-column: 3; }
+.toggle { grid-column: 4; }
 .follow span+span,.state { text-align: right; font-size: 13px; }
 .camera-h { grid-template-columns: 115px minmax(0,1fr); }
 .lbl { color: var(--o4); }

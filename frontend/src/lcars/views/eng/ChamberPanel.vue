@@ -29,8 +29,8 @@
     <template v-if="!configured">
       <div class="unset stg" data-o="2">
         <div class="nm">{{ ios ? peerLabel : t('x.ch_unset') }}</div>
-        <div class="ds">{{ ios ? (langIOS ? '在同一局域网配对 G7' : 'PAIR G7 ON THE SAME LAN') : t('x.ch_cfg') }}</div>
-        <LBtn class="go-cfg" :label="ios ? (langIOS ? '配对 G7' : 'PAIR G7') : t('x.nav_settings')" tone="o3" shape="pr" dot @press="router.replace(ios ? '/setting?v=chamber' : '/setting')" />
+        <div class="ds">{{ ios ? (langIOS ? '登录同一台打印机并连接 G7 画面' : 'LINK THE SAME PRINTER AND G7 CAMERA') : t('x.ch_cfg') }}</div>
+        <LBtn class="go-cfg" :label="ios ? (langIOS ? '仓温共享' : 'G7 LINK') : t('x.nav_settings')" tone="o3" shape="pr" dot @press="router.replace(ios ? '/setting?v=chamber' : '/setting')" />
       </div>
     </template>
 
@@ -188,7 +188,8 @@ const locked = computed(() => demo.on || !!ios && !live.value)
 const taskNote = computed(() => langIOS.value ? '恒温、定时和计划由 G7 执行' : 'HOLD & TIMERS RUN ON G7')
 const peerLabel = computed(() => {
   const zh = langIOS.value
-  if (!peer.host) return zh ? '配对 G7' : 'PAIR G7'
+  if (peer.pairing || (peer.pending && !peer.linked)) return zh ? '连接 G7 中' : 'CONNECTING G7'
+  if (!peer.host) return zh ? '仓温共享' : 'G7 LINK'
   if (peer.busy) return zh ? 'G7 · 等待回报' : 'G7 · PENDING'
   if (peer.linked && !samePrinter()) return zh ? '打印机不符' : 'CHECK PRINTER'
   if (!ready.value) return zh ? 'G7 · 未连接' : 'G7 · OFFLINE'

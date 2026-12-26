@@ -526,7 +526,7 @@ public final class MainActivity extends Activity {
     new android.app.AlertDialog.Builder(this)
         .setTitle(off ? "关闭仓温共享" : rotate ? "重新配对" : "配对 iPhone")
         .setMessage(off ? "所有已配对设备将失去访问权限，G7 继续独立恒温。"
-            : (rotate ? "已有设备和配对文件将失效。 " : "")
+            : (rotate ? "自动共享和已有的配对文件将失效。 " : "")
             + "扫码的设备可以在局域网内控制加热器。请只让自己的 iPhone 扫码。")
         .setNegativeButton(android.R.string.cancel, (d, i) -> pairingResult(""))
         .setOnCancelListener(d -> pairingResult(""))

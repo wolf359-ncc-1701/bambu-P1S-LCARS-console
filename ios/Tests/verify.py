@@ -32,7 +32,7 @@ def verify(src, dest):
         sums={name:sha for sha,name in (row.split() for row in outer.read('SHA256SUMS.txt').decode().splitlines())}
         assert len(sums)==2
         for v in ['Full','Lite']:
-            name='P1S-LCARS-1.0.2-'+v+'-unsigned.ipa'
+            name='P1S-LCARS-1.0.3-'+v+'-unsigned.ipa'
             source=outer.read(name)
             assert digest(source)==sums[name]
             with zipfile.ZipFile(io.BytesIO(source)) as z:
@@ -42,7 +42,7 @@ def verify(src, dest):
                 assert all(n.startswith(base) or n=='Payload/' for n in paths)
                 assert not any(n.endswith(('.p12','.mobileprovision','Smoke.js','web.zip','.env','.jks','.map')) or '/_CodeSignature/' in n or '..' in pathlib.PurePosixPath(n).parts for n in paths)
                 info=plistlib.loads(z.read(base+'Info.plist'))
-                assert info['CFBundleShortVersionString']=='1.0.2'
+                assert info['CFBundleShortVersionString']=='1.0.3'
                 assert info['CFBundleIdentifier']=='com.wolf359.p1slcars'
                 assert info['MinimumOSVersion']=='16.2'
                 assert not info.get('NSAppTransportSecurity',{}).get('NSAllowsArbitraryLoads')
@@ -71,6 +71,8 @@ def verify(src, dest):
                     ext=base+'PlugIns/LCARSWidgets.appex/'
                     props=plistlib.loads(z.read(ext+'Info.plist'))
                     assert info.get('NSSupportsLiveActivities')
+                    assert info['UIBackgroundModes'] == ['processing']
+                    assert info['CFBundleIdentifier']+'.tracking.active' in info['BGTaskSchedulerPermittedIdentifiers']
                     assert props['CFBundleIdentifier']==info['CFBundleIdentifier']+'.widgets'
                     assert props['CFBundleVersion']==info['CFBundleVersion']
                     assert props['CFBundleShortVersionString']==info['CFBundleShortVersionString']
@@ -79,6 +81,7 @@ def verify(src, dest):
                     assert any(n.startswith(ext+'Metadata.appintents/') for n in paths)
                 else:
                     assert not info.get('NSSupportsLiveActivities')
+                    assert 'BGTaskSchedulerPermittedIdentifiers' not in info and 'UIBackgroundModes' not in info
                     assert not any(n.startswith(base+'PlugIns/') for n in paths)
                 print(v,info['CFBundleVersion'],len(data[v]),json.loads(z.read(web+'version.json'))['version'],len(source),digest(source))
             (dest/name).write_bytes(source)
