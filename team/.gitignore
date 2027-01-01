@@ -1,0 +1,12 @@
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+web/dist/
+**/node_modules/
+*.jks
+*.apk
+*.so
+bootstrap.json
+credentials.json
+**/__pycache__/

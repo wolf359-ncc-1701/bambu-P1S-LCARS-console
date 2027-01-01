@@ -1,0 +1,64 @@
+plugins { id 'com.android.application' }
+
+def privateOutput = System.getenv('LCARS_TEAM_BUILD')
+if (privateOutput) { layout.buildDirectory.set(file(privateOutput)) }
+android {
+    namespace 'com.wolf359.lcarsteam'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.wolf359.lcarsteam'
+        minSdk 26
+        targetSdk 36
+        versionCode 10002
+        versionName '1.0.2'
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            debuggable false
+            jniDebuggable false
+        }
+        debug { applicationIdSuffix '.qa' }
+    }
+    // Config and binaries only exist in an owner-controlled build staging area.
+    def stage = System.getenv("LCARS_TEAM_STAGE")
+    if (stage) {
+        sourceSets.main.jniLibs.srcDir(file(stage + '/libs'))
+        sourceSets.main.assets.srcDir(file(stage + '/assets'))
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols.add('**/liblcarslink.so')
+        }
+    }
+}
+tasks.register('checkTeamInputs') {
+    doLast {
+        def stage = System.getenv('LCARS_TEAM_STAGE')
+        if (!stage || !file(stage + '/assets/web/index.html').isFile()
+                || !file(stage + '/assets/bootstrap.json').isFile()
+                || !file(stage + '/libs/arm64-v8a/liblcarslink.so').isFile()) {
+            throw new GradleException('Provision a private LCARS_TEAM_STAGE before assembling the team client.')
+        }
+    }
+}
+tasks.named('preBuild') { dependsOn 'checkTeamInputs' }
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    doFirst {
+        def stage = System.getenv('LCARS_TEAM_STAGE')
+        if (!privateOutput || !stage || !file(stage).name.startsWith('team-build-') ||
+            !file(stage + '/assets/notices/THIRD-PARTY-NOTICES.txt').isFile()) {
+            throw new GradleException('Release builds need a private output path and a provisioned team stage.')
+        }
+    }
+}
+
+dependencies { implementation 'com.squareup.okhttp3:okhttp:4.12.0' }
+def teamWire = tasks.register('generateChamberWire', Sync) {
+    from('../../../android/app/src/main/java/com/bambulab/p1screen/ChamberWire.java')
+    into(layout.buildDirectory.dir('generated/teamWire'))
+    filter { String line -> line.replace('package com.bambulab.p1screen;', 'package com.wolf359.lcarsteam;') }
+}
+android.sourceSets.main.java.srcDir(layout.buildDirectory.dir('generated/teamWire').get().asFile)
+tasks.named('preBuild') { dependsOn teamWire }
