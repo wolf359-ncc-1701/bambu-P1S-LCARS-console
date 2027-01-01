@@ -66,8 +66,15 @@ jobs:
       - name: Select signing variant
         env:
           STORE: ${{ secrets.SIGNING_KEY_STORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           if [[ -n "$STORE" ]]; then
+            if [[ -z "$SIGNING_STORE_PASSWORD" || -z "$SIGNING_KEY_ALIAS" || -z "$SIGNING_KEY_PASSWORD" ]]; then
+              echo "::error::Complete the Android signing secrets before building a signed release."
+              exit 1
+            fi
             printf '%s' "$STORE" | base64 --decode > android/keystore.jks
             test -s android/keystore.jks
             echo "VARIANT=release" >> "$GITHUB_ENV"
@@ -76,6 +83,10 @@ jobs:
             echo "VARIANT=debug" >> "$GITHUB_ENV"
           fi
       - name: Assemble and verify Android
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           cd android
           bash gradlew :app:testVoiceModel ":app:assemble${VARIANT^}" --no-daemon

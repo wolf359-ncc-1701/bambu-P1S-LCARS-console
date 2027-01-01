@@ -2,6 +2,13 @@ plugins {
   id 'com.android.application'
 }
 
+// Resolve signing inputs outside the checkout. Unsigned releases can be signed offline.
+def releaseStore = rootProject.file(System.getenv('SIGNING_STORE_FILE') ?: 'keystore.jks')
+def releaseStorePassword = System.getenv('SIGNING_STORE_PASSWORD')
+def releaseKeyAlias = System.getenv('SIGNING_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('SIGNING_KEY_PASSWORD')
+def canSign = releaseStore.isFile() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
 android {
   namespace 'com.bambulab.p1screen'
   compileSdk 36
@@ -16,11 +23,13 @@ android {
   }
 
   signingConfigs {
-    release {
-      storeFile file('../keystore.jks')
-      storePassword 'bambulab'
-      keyAlias 'key0'
-      keyPassword 'bambulab'
+    if (canSign) {
+      release {
+        storeFile releaseStore
+        storePassword releaseStorePassword
+        keyAlias releaseKeyAlias
+        keyPassword releaseKeyPassword
+      }
     }
   }
 
@@ -29,14 +38,11 @@ android {
       minifyEnabled false
       // Keep ephemeral CI installs separate from a user's locally signed console.
       if (System.getenv('LCARS_PREVIEW') == '1') applicationIdSuffix '.preview'
-      // the release keystore is not in the repository; without it a debug build signs
-      // with the SDK's debug key (an APK signed so cannot update one signed with the
-      // release key: uninstall that first)
-      signingConfig file('../keystore.jks').exists() ? signingConfigs.release : signingConfigs.debug
+      if (canSign && System.getenv('LCARS_PREVIEW') != '1') signingConfig signingConfigs.release
     }
     release {
       minifyEnabled true
-      signingConfig signingConfigs.release
+      if (canSign) signingConfig signingConfigs.release
     }
   }
 
