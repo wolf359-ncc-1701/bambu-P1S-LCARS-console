@@ -41,12 +41,15 @@ public final class WsTlsBridge extends NanoWSD.WebSocket {
       URI target = parseTargetUri(getHandshakeRequest());
       Log.d(TAG, "Connecting to TLS target: " + target.getHost() + ":" + target.getPort());
       SSLSocketFactory sslSocketFactory = createInsecureTlsSocketFactory();
-      tlsSocket = (SSLSocket) sslSocketFactory.createSocket(target.getHost(), target.getPort());
-      tlsSocket.startHandshake();
-      tlsOutput = tlsSocket.getOutputStream();
-      Log.d(TAG, "TLS handshake successful, protocol=" + tlsSocket.getSession().getProtocol());
+      // closeBridge can clear the field before the new reader is scheduled.
+      // Keep this connection's identity for the entire lifetime of its reader.
+      final SSLSocket socket = (SSLSocket) sslSocketFactory.createSocket(target.getHost(), target.getPort());
+      tlsSocket = socket;
+      socket.startHandshake();
+      tlsOutput = socket.getOutputStream();
+      Log.d(TAG, "TLS handshake successful, protocol=" + socket.getSession().getProtocol());
 
-      Thread upstreamReader = new Thread(() -> pumpTlsToWebSocket(tlsSocket), "tls-reader");
+      Thread upstreamReader = new Thread(() -> pumpTlsToWebSocket(socket), "tls-reader");
       upstreamReader.setDaemon(true);
       upstreamReader.start();
     } catch (Exception e) {
@@ -92,6 +95,7 @@ public final class WsTlsBridge extends NanoWSD.WebSocket {
   }
 
   private void pumpTlsToWebSocket(SSLSocket socket) {
+    if (closed) return;
     Log.d(TAG, "Starting TLS to WS pump");
     try (InputStream inputStream = socket.getInputStream()) {
       byte[] buffer = new byte[4096];
