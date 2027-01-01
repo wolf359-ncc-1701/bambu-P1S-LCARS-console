@@ -4,6 +4,13 @@ plugins {
 
 def preview = new groovy.json.JsonSlurper().parse(rootProject.file('../preview.json'))
 
+// Resolve signing inputs outside the checkout. Unsigned releases can be signed offline.
+def releaseStore = rootProject.file(System.getenv('SIGNING_STORE_FILE') ?: 'keystore.jks')
+def releaseStorePassword = System.getenv('SIGNING_STORE_PASSWORD')
+def releaseKeyAlias = System.getenv('SIGNING_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('SIGNING_KEY_PASSWORD')
+def canSign = releaseStore.isFile() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
 android {
   namespace 'com.bambulab.p1screen'
   compileSdk 36
@@ -18,11 +25,13 @@ android {
   }
 
   signingConfigs {
-    release {
-      storeFile file('../keystore.jks')
-      storePassword 'bambulab'
-      keyAlias 'key0'
-      keyPassword 'bambulab'
+    if (canSign) {
+      release {
+        storeFile releaseStore
+        storePassword releaseStorePassword
+        keyAlias releaseKeyAlias
+        keyPassword releaseKeyPassword
+      }
     }
   }
 
@@ -33,7 +42,7 @@ android {
     }
     release {
       minifyEnabled true
-      signingConfig signingConfigs.release
+      if (canSign) signingConfig signingConfigs.release
     }
   }
 
