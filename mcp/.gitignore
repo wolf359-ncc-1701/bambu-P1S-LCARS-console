@@ -1,0 +1,8 @@
+node_modules/
+*.sqlite*
+*.key
+grant.json
+team.json
+.env*
+*.zip
+*.tar.gz

@@ -1,0 +1,21 @@
+{
+  "name": "p1s-lcars-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node main.mjs",
+    "test": "node --test test/actions.mjs test/bridge.mjs",
+    "doctor": "node doctor.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "https-proxy-agent": "9.1.2",
+    "socks-proxy-agent": "10.1.1",
+    "ws": "8.23.4",
+    "zod": "4.6.7"
+  }
+}
