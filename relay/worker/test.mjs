@@ -6,11 +6,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { readFile } from 'node:fs/promises'
 
 const key = () => randomBytes(32).toString('hex')
-const view = key(), upload = key()
+const view = key(), upload = key(), teamKey = key()
 const script = await readFile(new URL('worker.mjs', import.meta.url), 'utf8')
-function fixture(v=view, p=upload, source=script) {
+function fixture(v=view, p=upload, source=script, team=teamKey) {
   return new Miniflare(convertV4MiniflareOptions({ name: 'relay-test', modules: true, script:source, compatibilityDate:'2025-09-01',
-    durableObjects:{ CAMERA: { className:'Camera', useSQLite:true } }, bindings:{VIEW_TOKEN:v,PUBLISH_TOKEN:p} }))
+    durableObjects:{ CAMERA: { className:'Camera', useSQLite:true } }, bindings:{VIEW_TOKEN:v,PUBLISH_TOKEN:p,TEAM_TOKEN:team} }))
 }
 function get(mf, path, token, headers={}, method='GET') {
   if (token) headers.Authorization = 'Bearer ' + token
@@ -356,4 +356,86 @@ test('a disconnected phone behind a half-open proxy cannot report online indefin
   await delay(1900)
   assert.equal(await online(),true)
   await finish(legacy, await begin(m, legacy))
+})
+
+const teamCap = { 'X-LCARS-Team': 'gate-v1' }
+async function teamClient(m) {
+  const res=await get(m, '/v1/team',teamKey,{...ws})
+  assert.equal(res.status,101)
+  res.webSocket.accept()
+  return res.webSocket
+}
+async function teamRound(g,guest) {
+  const id=randomBytes(16)
+  await forward(guest,g,packet(17,id))
+  await forward(g,guest,packet(17,id,16))
+  await forward(guest,g,packet(18,id,60))
+  await forward(g,guest,packet(18,id,80))
+}
+
+test('team admission is independent and a legacy publisher never receives team bytes', async t=>{
+  const m=fixture()
+  t.after(()=>m.dispose())
+  for(const token of [null,view,upload,key()]) assert.equal((await get(m,'/v1/team',token,{...ws})).status,401)
+  for(const path of ['/v1/publish','/v1/control','/v1/frame.jpg','/v1/status'])
+    assert.equal((await get(m,path,teamKey,{...ws})).status,401)
+  assert.equal((await get(m,'/v1/team',teamKey)).status,426)
+  assert.equal((await get(m,'/v1/team',teamKey,{...ws,Origin:'https://other.invalid'})).status,403)
+  assert.equal((await get(m,'/v1/team?x=y',teamKey,{...ws})).status,403)
+  const p=await connect(m,true,capability)
+  assert.equal((await get(m,'/v1/team',teamKey,{...ws})).status,503)
+  await finish(p,await begin(m,p))
+  for (const k of [view,upload,'']) {
+    const broken = fixture(view,upload,script,k)
+    try {
+      assert.equal((await get(broken,'/v1/team',k,{...ws})).status,503)
+      assert.equal((await get(broken,'/v1/status',view)).status,200)
+    } finally { await broken.dispose() }
+  }
+})
+test('team persistent transaction and owner traffic survive hibernation; no frame crossover', async t=>{
+  const m=fixture()
+  t.after(()=>m.dispose())
+  const p=await connect(m,true,{...teamCap,...capability})
+  const guest=await teamClient(m)
+  const owner=await begin(m,p)
+  await teamRound(p,guest)
+  await hibernate(m)
+  await teamRound(p,guest)
+  await finish(p,owner)
+  const id=randomBytes(16)
+  await forward(guest,p,packet(17,id))
+  p.send(packet(1,id,16).buffer)
+  await forward(p,guest,packet(17,id,16))
+  await forward(guest,p,packet(18,id,28))
+  await forward(p,guest,packet(18,id,28))
+  const invalid=closed(guest)
+  guest.send(packet(17,id).buffer)
+  assert.equal(await invalid,1003)
+  assert.equal((await (await get(m,'/v1/status',view)).json()).publisher,true)
+})
+test('each lane rejects the other protocol, bounds payload and cancels only its own request', async t=>{
+  const m=fixture()
+  t.after(()=>m.dispose())
+  const p=await connect(m,true,{...teamCap,...capability})
+  for (const [client,code] of [[await teamClient(m),1],[await connect(m),17]]) {
+    const failure=closed(client)
+    client.send(packet(code,randomBytes(16)).buffer)
+    assert.equal(await failure,1003)
+  }
+  const censored=await teamClient(m)
+  const id=randomBytes(16)
+  await forward(censored,p,packet(17,id))
+  await forward(p,censored,packet(17,id,16))
+  const reject=closed(censored)
+  const abort=received(p)
+  censored.send(packet(18,id,1025).buffer)
+  assert.equal(await reject,1003)
+  assert.deepEqual(await abort,packet(19,id))
+  const clients=[]
+  for (let i=0;i<20;i++) clients.push(await teamClient(m))
+  assert.equal((await get(m,'/v1/team',teamKey,{...ws})).status,429)
+  await finish(p,await begin(m,p))
+  await teamRound(p,clients[0])
+  for(const c of clients)c.close()
 })

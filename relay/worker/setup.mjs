@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { setTimeout as delay } from 'node:timers/promises'
-import { current, pending, makePair, validate, deploymentURL, put, finish, checkAccess } from './pair.mjs'
+import { current, pending, makePair, validate, deploymentURL, put, finish, checkAccess, deploymentSecrets } from './pair.mjs'
 
 const root = fileURLToPath(new URL('.',import.meta.url))
 const cli = join(root,'node_modules','wrangler','bin','wrangler.js')
@@ -22,6 +22,7 @@ function wrangler(args, extra={}, capture=false) {
   // Keep the role keys out of all process arguments, shell history and environment overlays.
   delete env.PUBLISH_TOKEN
   delete env.VIEW_TOKEN
+  delete env.TEAM_TOKEN
   const p = spawnSync(process.execPath,[cli,...args],{
     cwd:root,env,stdio:capture?'pipe':'inherit',encoding:'utf8',windowsHide:true
   })
@@ -54,8 +55,7 @@ async function chooseAccount(id) {
 async function deploy(pair,dir,dry=false) {
   const scratch = mkdtempSync(join(dir,'wrangler-'))
   try {
-    const {PUBLISH_TOKEN,VIEW_TOKEN} = pair
-    put(scratch,'secrets.json',{PUBLISH_TOKEN,VIEW_TOKEN})
+    put(scratch,'secrets.json',deploymentSecrets(dir,pair))
     const out = join(scratch,'result.ndjson')
     const args = ['deploy','--name',pair.name,'--config','wrangler.jsonc',
       '--var','CHANNEL:'+pair.channel,'--secrets-file',join(scratch,'secrets.json')]

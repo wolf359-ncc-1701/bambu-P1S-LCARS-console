@@ -1,9 +1,9 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync, readFileSync, rmSync, unlinkSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {current, pending, validate, makePair, finish, put, checkAccess, deploymentURL} from './pair.mjs'
+import {current, pending, validate, makePair, finish, put, checkAccess, deploymentSecrets, deploymentURL} from './pair.mjs'
 
 function pair() {
   const r = makePair()
@@ -59,4 +59,25 @@ test('status check does not request camera frames or accept redirects',async()=>
   await assert.rejects(checkAccess(p,async()=>Response.json({})))
   await assert.rejects(checkAccess(p,async()=>new Response(null,{status:302})))
   await assert.rejects(checkAccess(p,async()=>new Response(null,{status:401})))
+})
+
+test('optional team relay stays scoped to this Worker and outside both owner exports',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'lcars-roles-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const p=pair(), target=join(dir,'team')
+  const initial={VIEW_TOKEN:p.VIEW_TOKEN,PUBLISH_TOKEN:p.PUBLISH_TOKEN}
+  finish(dir,p)
+  assert.deepEqual(deploymentSecrets(dir,p),initial)
+  mkdirSync(target)
+  const team={origin:p.origin,TEAM_TOKEN:pair().VIEW_TOKEN}
+  put(target,'cloud.json',team)
+  assert.deepEqual(deploymentSecrets(dir,p),{...initial,TEAM_TOKEN:team.TEAM_TOKEN})
+  assert.deepEqual(current(dir),p)
+  put(target,'cloud.json',{...team,paused:true})
+  assert.deepEqual(deploymentSecrets(dir,p),{...initial,TEAM_TOKEN:'paused'})
+  for(const change of [{origin:pair().origin},{TEAM_TOKEN:p.VIEW_TOKEN},{TEAM_TOKEN:p.PUBLISH_TOKEN},
+      {TEAM_TOKEN:'invalid'},{paused:'no'},{local:'no'}]){
+    put(target,'cloud.json',{...team,...change})
+    assert.throws(()=>deploymentSecrets(dir,p))
+  }
 })

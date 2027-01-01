@@ -32,6 +32,11 @@ final class Settings {
         return generator.generateKey();
     }
     void save(Context context) throws Exception {
+        if (TeamGate.file(context).exists()) {
+            Settings old = read(context);
+            if (old == null || !old.pin.equals(pin) || !old.code.equals(code) || !old.ip.equals(ip))
+                TeamGate.revoke(context);
+        }
         String json = new JSONObject().put("ip", ip).put("code", code).put("origin",origin)
             .put("token",token).put("pin",pin).put("proxy",useProxy).toString();
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
@@ -50,6 +55,7 @@ final class Settings {
         return new Settings(json.getString("ip"), json.getString("code"), json.getString("origin"), json.getString("token"), json.getString("pin"), json.optBoolean("proxy",false));
     }
     static void forget(Context context) throws Exception {
+        TeamGate.revoke(context);
         if (!context.getSharedPreferences("camera",0).edit().clear().commit()) throw new java.io.IOException();
         KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
         keys.load(null);

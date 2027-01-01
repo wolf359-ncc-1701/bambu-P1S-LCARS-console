@@ -66,6 +66,21 @@ export function current(dir) {
       'VIEW_TOKEN' in g || 'PUBLISH_TOKEN' in i) throw Error('请恢复完整且未改动的两份配置。')
   return validate({...meta,PUBLISH_TOKEN:g.PUBLISH_TOKEN,VIEW_TOKEN:i.VIEW_TOKEN})
 }
+// An optional, separate team role. Never place this token in the original
+// owner exports or enroll a different Worker with it.
+export function deploymentSecrets(dir,pair) {
+  const {PUBLISH_TOKEN,VIEW_TOKEN} = validate(pair,false)
+  const out = {PUBLISH_TOKEN,VIEW_TOKEN}
+  const team = read(join(dir,'team'),'cloud.json')
+  if (team === null) return out
+  if (!pair.origin || team.origin !== pair.origin || !role(team.TEAM_TOKEN) ||
+      [PUBLISH_TOKEN,VIEW_TOKEN].includes(team.TEAM_TOKEN) ||
+      Object.keys(team).some(k=>!['origin','TEAM_TOKEN','paused'].includes(k)) ||
+      ('paused' in team && typeof team.paused !== 'boolean')) throw Error('队内中继配置与当前服务不匹配。')
+  // Explicitly overwrite an old role when suspended, even with --keep-vars.
+  out.TEAM_TOKEN = team.paused ? 'paused' : team.TEAM_TOKEN
+  return out
+}
 export function pending(dir) {
   const value = read(dir,'pending.json')
   return value ? validate(value,false) : null
