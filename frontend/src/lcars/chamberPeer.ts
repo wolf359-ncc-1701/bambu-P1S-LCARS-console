@@ -4,7 +4,7 @@ import {
   chamber as ch, chamberHistory, chamberLive, restoreChamberMonitor, startChamber, stopChamber,
 } from './chamber'
 import { appendSample, deserializeHistory } from './chamberHistory'
-import { androidPeer, makeChamberHost, type ChamberAction, type Snapshot } from './chamberHost'
+import { androidPeer, makeChamberHost, type TeamHost, type ChamberAction, type Snapshot } from './chamberHost'
 import { chamberLogState } from './chamberLog'
 import { demo } from './demo'
 import { handset, ios } from './ios'
@@ -238,10 +238,10 @@ const applyPendingSelection = () => {
   void selectG7()
 }
 
-export const startSync = () => {
+export const startSync = (team?: () => TeamHost) => {
   stopped = false
   if (!ios) {
-    if (androidPeer()?.chamberPairing) window.__lcarsChamber = makeChamberHost()
+    if (androidPeer()?.chamberPairing) window.__lcarsChamber = makeChamberHost(team?.())
     void startChamber()
     return
   }

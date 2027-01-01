@@ -112,7 +112,8 @@ export const applyAction = (a: ChamberAction, active: boolean) => {
   return true
 }
 
-export const makeChamberHost = () => {
+export type TeamHost = ReturnType<typeof import('./teamHost').makeTeamHost>
+export const makeChamberHost = (team?: TeamHost) => {
   const instance = Array.from(crypto.getRandomValues(new Uint32Array(3))).join('-')
   let counter = 0
   let last = ''
@@ -133,6 +134,7 @@ export const makeChamberHost = () => {
     // as dispatch so a device switch cannot race a queued heater command.
     if (req?.binding && (req.binding.serial !== chamberAuthority().serial ||
         req.binding.mac !== ch.config.mac || ch.config.broker !== 'cloud')) return ''
+    if (req?.op === 'team') return team && req.binding ? JSON.stringify(team(req, expires)) : ''
     if (req?.op === 'scope') return req.binding ? 'ok' : ''
     if (req?.op === 'progress') return JSON.stringify({ serial: chamberAuthority().serial, print: chamberPrintProgress() })
     if (req?.op !== 'state' && req?.op !== 'control') return ''

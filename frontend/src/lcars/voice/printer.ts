@@ -41,7 +41,7 @@ const fans = [
   { id: 'chamberFan', type: FanType.Chamber, label: 'fan_chamber' },
 ]
 const namedFan = (id: Command) => fans.find(f => id === f.id + 'Set' || id === f.id + 'Status')
-const readFan = (type: FanType, p: DevicePrint) => {
+export const readFan = (type: FanType, p: DevicePrint) => {
   const gear = valueOf(p.fan_gear)
   if (gear == null || !Number.isInteger(gear) || gear < 0 || gear > 0xffffffff) return null
   return Math.round(((gear >>> ((type - 1) * 8)) & 255) * 100 / 255)

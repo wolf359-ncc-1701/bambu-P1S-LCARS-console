@@ -147,6 +147,7 @@ import { closeChamberHistory, notice, ui } from './ui'
 import { dropGcode, ensureGcode, gcodeIndex } from './gcode'
 import { isNight } from './night'
 import { chamber, chamberPrintReport, onChamberAfterPrint } from './chamber'
+import { makeTeamHost } from './teamHost'
 import { endSync, startSync } from './chamberPeer'
 import { chargePref, initKiosk, kiosk, setLight, wake, wakeScreen, type Light } from './kiosk'
 import { AFTER_JOB_MS, STANDBY_AFTER_MS, enterStandby, exitStandby, standby } from './standby'
@@ -630,7 +631,7 @@ onMounted(() => {
     void router.isReady().then(() => app.call({ op: 'ready' }))
     islandTimer = window.setInterval(updateIsland, 5000)
   }
-  startSync()
+  startSync(() => makeTeamHost({ device, connected, condition }))
   onChamberAfterPrint(ok => notice(t(ok ? 'x.ch_after_done' : 'x.ch_after_failed'), ok ? 'o' : 'r'))
   // The legacy English announcements include the word “computer”.
   voice.allowed = () => lang.value === 'en' && !computer.enabled

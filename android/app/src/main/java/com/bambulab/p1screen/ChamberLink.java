@@ -34,6 +34,7 @@ final class ChamberLink {
 
   private final AtomicFile file;
   private final File sharing;
+  private final File companion;
   private final Console console;
   private final ChamberLogStore logs;
   private final Semaphore slots = new Semaphore(4);
@@ -48,6 +49,7 @@ final class ChamberLink {
   ChamberLink(Context context, ChamberLogStore logs, Console console) {
     this.logs = logs;
     this.console = console;
+    this.companion = new File(context.getNoBackupFilesDir(), "lcars-team.sync");
     this.sharing = new File(context.getNoBackupFilesDir(), "lcars-g7.sync");
     this.file = new AtomicFile(new File(context.getNoBackupFilesDir(), "lcars-g7.key"));
     watchdog.setRemoveOnCancelPolicy(true);
@@ -152,6 +154,7 @@ final class ChamberLink {
   private void revokeSharedAccess() {
     // Even an undeletable old record is invalidated by the new generation.
     new AtomicFile(sharing).delete();
+    new AtomicFile(companion).delete();
   }
 
   private JSONObject sharedAccess(byte[] generation) {
@@ -212,6 +215,35 @@ final class ChamberLink {
     try { socket.close(); } catch (IOException ignored) {}
   }
 
+  // A separate, G7-only link key, provisioned outside both APKs. The public
+  // relay, LAN pairing keys and the team APK cannot open this privileged lane.
+  private byte[] localKey(byte[] generation) throws Exception {
+    if (!companion.isFile() || companion.length() > 512) return null;
+    JSONObject cfg = new JSONObject(new String(new AtomicFile(companion).readFully(), StandardCharsets.UTF_8));
+    if (!MessageDigest.isEqual(MessageDigest.getInstance("SHA-256").digest(generation),
+        Base64.decode(cfg.getString("generation"), Base64.NO_WRAP))) return null;
+    byte[] value = Base64.decode(cfg.getString("key"), Base64.NO_WRAP);
+    return value.length == ChamberWire.KEY_SIZE ? value : null;
+  }
+
+  private String queryTeam(JSONObject request, long expires, byte[] generation) throws Exception {
+    String result = console.receive(request.toString(), expires, generation);
+    if (result == null || result.isEmpty()) return null;
+    String ticket = new JSONObject(result).optString("pending");
+    if (ticket.isEmpty()) return result;
+    if (!ticket.matches("[0-9a-f]{32}")) return null;
+    // Await exactly this receipt. Never repeat a command on timeout.
+    String poll = new JSONObject().put("op", "team").put("binding", request.getJSONObject("binding"))
+        .put("call", "result").put("ticket", ticket).toString();
+    while (current(generation) && SystemClock.elapsedRealtime() < expires - 100) {
+      Thread.sleep(85);
+      result = console.receive(poll, expires, generation);
+      if (result == null || result.isEmpty()) return null;
+      if (!new JSONObject(result).has("pending")) return result;
+    }
+    return new JSONObject().put("ok", false).put("error", "unconfirmed").toString();
+  }
+
   private void serve(Socket socket) throws Exception {
     byte[] generation = key;
     if (!current(generation)) return;
@@ -227,6 +259,7 @@ final class ChamberLink {
       byte[] sealed = ChamberWire.read(new DataInputStream(socket.getInputStream()), ChamberWire.REQUEST_MAX);
       byte[] secret = generation;
       byte[] plain = null;
+      boolean team = false;
       JSONObject scope = null;
       try { plain = ChamberWire.open(secret, question, sealed, null); }
       catch (GeneralSecurityException e) {
@@ -234,7 +267,19 @@ final class ChamberLink {
         if (scope != null) {
           secret = Base64.decode(scope.getString("key"), Base64.NO_WRAP);
           try { plain = ChamberWire.open(secret, question, sealed, null); }
-          catch (GeneralSecurityException ignored) { scope = null; }
+          catch (GeneralSecurityException ignored) {
+            if (socket.getInetAddress().isLoopbackAddress() && socket.getLocalAddress().isLoopbackAddress()) {
+              byte[] local = localKey(generation);
+              if (local != null) {
+                try {
+                  plain = ChamberWire.open(local, question, sealed, null);
+                  secret = local;
+                  team = true;
+                } catch (GeneralSecurityException badKey) { /* Try a pending invitation below. */ }
+              }
+            }
+            if (!team) scope = null;
+          }
         }
         if (plain == null) {
           secret = invitation;
@@ -245,6 +290,7 @@ final class ChamberLink {
       JSONObject request = new JSONObject(new String(plain, StandardCharsets.UTF_8));
       if (!current(generation) || SystemClock.elapsedRealtime() > expires) return;
       String op = request.getString("op");
+      if (team != "team".equals(op)) return;
       String result;
       request.remove("binding");
       if (scope != null) {
@@ -255,7 +301,10 @@ final class ChamberLink {
           if (!"ok".equals(console.receive(check, expires, generation))) return;
         }
       }
-      if (secret != generation && scope == null) {
+      if (team) {
+        if (scope == null || !MessageDigest.isEqual(secret, localKey(generation))) return;
+        result = queryTeam(request, expires, generation);
+      } else if (secret != generation && scope == null) {
         if (!"pair".equals(op)) return;
         result = exchange(secret, generation);
       } else if ("state".equals(op) || "control".equals(op) || "progress".equals(op)) {
