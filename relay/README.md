@@ -1,6 +1,6 @@
 # Standalone G7 camera and chamber relay
 
-The [iPhone and G7 guide](../docs/iOS-G7.zh.md) covers personal setup. This branch leaves the Android console, its signing identity, and chamber control on the G7. The new package is `com.wolf359.lcarsrelay`. It only initiates outbound connections. Neither the relay nor the Worker exports the console's web server.
+The [iPhone and G7 guide](../docs/iOS-G7.zh.md) covers personal setup. This branch leaves the Android console, its signing identity, and chamber control on the G7. The companion package is `com.wolf359.lcarsrelay`. It makes outbound connections to the Worker. An optional team gateway also accepts authorized connections on the configured Tailscale interface. Neither the relay nor the Worker exports the console's web server.
 
 ## Transport
 
@@ -10,10 +10,11 @@ The [iPhone and G7 guide](../docs/iOS-G7.zh.md) covers personal setup. This bran
 | `GET /v1/frame.jpg` | `VIEW_TOKEN` | `200 image/jpeg`, `204` if waiting or duplicate, `503` if offline |
 | `GET /v1/publish` with WebSocket upgrade | `PUBLISH_TOKEN` | A single TLS WebSocket. A new publisher replaces the previous one |
 | `GET /v1/control` with WebSocket upgrade | `VIEW_TOKEN` | One authenticated chamber transaction per connection. The Worker relays opaque challenge and AES-GCM frames between iPhone and G7 |
+| `GET /v1/team` with WebSocket upgrade | `TEAM_TOKEN` | Optional team-only channel to the restricted G7 gateway. Requires a provisioned team role and a compatible publisher. |
 
-The 1.1.2 publisher negotiates the `X-LCARS-Heartbeat: ping-v1` header. It sends a text ping every 20 seconds and reconnects after 55 seconds without a pong. The Worker automatically answers without waking the camera. The status response adds `heartbeatAgeMs` for these clients, initially `null`. Requests expire a publisher after 75 seconds of silence. Older publishers retain the original protocol.
+Publishers from 1.1.2 onward negotiate the `X-LCARS-Heartbeat: ping-v1` header. Each sends a text ping every 20 seconds and reconnects after 55 seconds without a pong. The Worker automatically answers without waking the camera. The status response adds `heartbeatAgeMs` for these clients, initially `null`. Requests expire a publisher after 75 seconds of silence. Older publishers retain the original protocol.
 
-Both keys are distinct, 32 random bytes represented by 64 lowercase hex digits. Upload a binary JPEG only after receiving the text message `watch`. Renewals are at least three seconds apart. The request lease is 12 seconds. The object holds only the latest frame in memory for at most 5 seconds, up to 4 MiB. The viewer uses `X-Last-Frame` with the last `X-Frame-Id` UUID and checks `X-Frame-Age` in milliseconds. No query parameter authentication, redirects, proxy routes, HTML viewer or recording. TLS terminates at Cloudflare.
+The publisher and viewer use distinct keys, each made of 32 random bytes represented by 64 lowercase hex digits. The optional team route requires a third independent key. See the [team provisioning guide](../team/README.md#automatic-failover). Upload a binary JPEG only after receiving the text message `watch`. Renewals are at least three seconds apart. The request lease is 12 seconds. The object holds only the latest frame in memory for at most 5 seconds, up to 4 MiB. The viewer uses `X-Last-Frame` with the last `X-Frame-Id` UUID and checks `X-Frame-Age` in milliseconds. No query parameter authentication, redirects, proxy routes, HTML viewer or recording. TLS terminates at Cloudflare.
 
 The chamber route is not a general proxy. Each viewer WebSocket may request one G7 challenge and send one encrypted request. Messages carry a 16-byte request id, are size-bounded, and are forwarded only to the connected publisher. The Android relay then opens `127.0.0.1:8891` on the same phone and passes the existing AES-GCM chamber protocol through unchanged. Cloudflare never receives the chamber key or plaintext action.
 
@@ -64,7 +65,7 @@ The [macOS workflow](../.github/workflows/ios-standalone.yml) installs the appli
 
 ```sh
 npm ci --no-audit --no-fund
-LCARS_IOS=1 LEGACY=0 TAG_NAME=V1.0.2-iOS npm run build:web
+LCARS_IOS=1 LEGACY=0 TAG_NAME=V1.0.3-iOS npm run build:web
 bash ios/package.sh
 bash ios/test-simulator.sh
 ```
